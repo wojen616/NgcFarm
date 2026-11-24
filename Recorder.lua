@@ -7,7 +7,7 @@ local _, ns = ...
 -- kill rate, recorded gold/h and the gold/h the database loot tables predict
 -- for the same mobs. The sample is graded gold / silver / bronze / poor by kills
 -- and recorded time; the better the sample, the more the estimate trusts it.
-local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, MAX_FARMS = 50, DUP_SECONDS = 60, DUP_YARDS = 8,
+local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, MAX_FARMS = 40, DUP_SECONDS = 60, DUP_YARDS = 8,
     SPAWN_MERGE = 15}
 ns.Recorder = R
 -- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
@@ -86,6 +86,7 @@ function R:Start()
     s.spot, s.mode = nil, 'custom'
     self:Sample()
     self:ScanPlates()
+    if R.events then pcall(R.events.RegisterEvent, R.events, 'UNIT_HEALTH') end
     changed()
     R.RefreshViews()
     return true
@@ -108,6 +109,7 @@ function R:Stop(keepSession)
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
     local farm = self:Save(current, s)
     current = nil
+    if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
     changed()
     R.RefreshViews()
     local S = ns.Session
@@ -288,6 +290,21 @@ function R:Finish(s)
     if current and current.session == s then return self:Stop(true) end
 end
 
+function R.PathLength(path)
+    local distance = 0
+    for i = 2, #(path or {}) do
+        local a, b = path[i - 1], path[i]
+        distance = distance + math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
+    end
+    return math.floor(distance + .5)
+end
+
+function R.CompactKills(kills)
+    local out = {}
+    for i, k in ipairs(kills or {}) do out[i] = {id = k.id, name = k.name, x = k.x, y = k.y} end
+    return out
+end
+
 -- Sightings per NPC: {id, name, count}.
 function R.SeenNPCs(sightings)
     local byKey, list = {}, {}
@@ -351,7 +368,9 @@ function R:Save(rec, s)
     local farm = {id = id, name = (rec.zone or 'Custom farm') .. ' ' .. stamp, created = call(time) or 0, started = started,
         zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
         xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
-        kills = rec.kills, path = rec.path, npcs = npcList, items = items, sightings = rec.sightings,
+        -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
+        -- path and the raw sightings are summarised (walked yards, sighting count).
+        kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
         spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
     farms[#farms + 1] = farm
     while #farms > R.MAX_FARMS do table.remove(farms, 1) end
@@ -418,12 +437,8 @@ function R.Evaluate(farm, options)
                 spot = {id = n.id, name = n.name}}
         end
     end
-    row.seenCount = #(farm.sightings or {})
-    local distance = 0
-    for i = 2, #(farm.path or {}) do
-        local a, b = farm.path[i - 1], farm.path[i]
-        distance = distance + math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
-    end
+    row.seenCount = farm.sightingCount or #(farm.sightings or {})
+    local distance = farm.walked or R.PathLength(farm.path)
     row.routeKills = #(farm.kills or {})
     row.killsPerHour = row.routeKills / hours
     row.xpPerHour = (farm.xp or 0) / hours
@@ -455,7 +470,8 @@ local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
 events:RegisterEvent('NAME_PLATE_UNIT_ADDED')
 events:RegisterEvent('NAME_PLATE_UNIT_REMOVED')
-events:RegisterEvent('UNIT_HEALTH')
+-- UNIT_HEALTH fires constantly: listened to only while recording (Start/Stop).
+R.events = events
 events:SetScript('OnEvent', function(_, event, unit)
     if event == 'LOOT_OPENED' then R:OnLoot()
     elseif event == 'NAME_PLATE_UNIT_ADDED' then R.ResetPlate(unit); if current then R:Sight(unit) end

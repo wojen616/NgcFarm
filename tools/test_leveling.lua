@@ -1,4 +1,4 @@
--- Kills-to-level, session XP/h, pause/resume and route markers.
+-- Session XP/h, pause/resume, session window, farm markers and recording.
 -- Run with any Lua 5.1-compatible interpreter (texlua) or via test_leveling.py.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
 local loadchunk = loadstring or load
@@ -112,79 +112,12 @@ end
 local tests, order = {}, {}
 local function test(name, fn) tests[name] = fn; order[#order + 1] = name end
 
-test('classic XP estimate, gray mobs and elites', function()
-    local L = ns.Leveling
-    assert(L.EstimateXP(10, 10) == 95)
-    assert(L.EstimateXP(10, 12) == 104)
-    assert(L.EstimateXP(10, 20) == math.floor(95 * 1.2))
-    assert(L.EstimateXP(10, 8) == math.floor(95 * (1 - 2 / 7)))
-    assert(L.GrayLevel(10) == 4 and L.EstimateXP(10, 4) == 0 and L.EstimateXP(10, 5) > 0)
-    assert(L.GrayLevel(45) == 35 and L.GrayLevel(60) == 51)
-    assert(L.EstimateXP(10, 10, true) == 190)
-    assert(L.EstimateXP(nil, 10) == nil and L.EstimateXP(10, -1) == nil)
-end)
-
-test('kills to level with and without rested XP', function()
-    local K = ns.Leveling.KillsToLevel
-    assert(K(1000, 100, 0) == 10 and K(1001, 100) == 11 and K(0, 100) == 0)
-    assert(K(1000, 100, 300) == 7)   -- 3 doubled kills (600), then 4 normal
-    assert(K(1000, 100, 350) == 7)   -- partial bonus on the 4th kill
-    assert(K(1000, 100, 100000) == 5)
-    assert(K(1000, 0) == nil and K(1000, nil) == nil)
-end)
-
-test('kill messages are parsed without the rested bonus', function()
-    local P = ns.Leveling.ParseXPMessage
-    local name, base = P('Stonetusk Boar dies, you gain 90 experience. (+45 exp Rested bonus)')
-    assert(name == 'Stonetusk Boar' and base == 45)
-    name, base = P('Mangy Wolf dies, you gain 40 experience. (-10 exp Raid penalty)')
-    assert(name == 'Mangy Wolf' and base == 50)
-    name, base = P('Forest Spider dies, you gain 66 experience. (+6 exp group bonus)')
-    assert(name == 'Forest Spider' and base == 60)
-    name, base = P('Forest Spider dies, you gain 60 experience.')
-    assert(name == 'Forest Spider' and base == 60)
-    assert(P('You receive loot: [Light Leather].') == nil and P(nil) == nil)
-end)
-
-test('learned XP replaces the estimate for the current level only', function()
-    local L = ns.Leveling
-    units.target = {name = 'Stonetusk Boar', level = 6}
-    units.u1 = {name = 'Stonetusk Boar', level = 6}
-    local kills, estimated = L:UnitKTL('u1')
-    assert(estimated and kills == L.KillsToLevel(900, L.EstimateXP(10, 6)))
-    levelEvents.scripts.OnEvent(levelEvents, 'CHAT_MSG_COMBAT_XP_GAIN', 'Stonetusk Boar dies, you gain 50 experience.')
-    kills, estimated = L:UnitKTL('u1')
-    assert(not estimated and kills == 18)
-    units.u2 = {name = 'Stonetusk Boar', level = 5}
-    kills, estimated = L:UnitKTL('u2')
-    assert(not estimated and kills == 18, 'falls back to the last value for the same name')
-    player.level = 11
-    kills, estimated = L:UnitKTL('u1')
-    assert(estimated, 'learned value must expire on level-up')
-    units.friend = {name = 'Guard', level = 10, friendly = true}
-    units.other = {name = 'Rogue', level = 10, player = true}
-    assert(L:UnitKTL('friend') == nil and L:UnitKTL('other') == nil and L:UnitKTL('nobody') == nil)
-    player.level = 60
-    assert(L:UnitKTL('u1') == nil, 'no KTL at max level')
-end)
-
 test('mobs that are not farm mobs get no marker (KTL is gone from nameplates)', function()
     ns.Session.Start(true)
     units.gray = {name = 'Kobold Vermin', level = 2}
     local gray = plate('nameplate6', 6, 'Kobold Vermin', 2)
     ns.MobMarkers:AddUnit('nameplate6')
     assert(marker(gray) == nil or not marker(gray):IsShown())
-end)
-
-test('KTL label only while the session runs', function()
-    units.u1 = {name = 'Stonetusk Boar', level = 10}
-    assert(ns.Leveling:Label('u1') == nil)
-    ns.Session.Start(true)
-    assert(ns.Leveling:Label('u1') == 'KTL: ~10')
-    ns.Session.Pause()
-    assert(ns.Leveling:Label('u1') == nil)
-    ns.Session.Start(false)
-    assert(ns.Leveling:Label('u1') == 'KTL: ~10')
 end)
 
 test('session XP per hour counts level-ups and ignores paused time', function()
@@ -580,8 +513,8 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]
-    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 6 and #farm.path == 3 and farm.seconds == 600)
-    assert(#farm.sightings == 2 and farm.seen[1].count == 1)
+    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 6 and farm.walked == 55 and farm.seconds == 600)
+    assert(farm.sightingCount == 2 and farm.seen[1].count == 1 and farm.path == nil and farm.kills[1].t == nil, 'compact save')
     assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
     assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 5 and farm.npcs[2].count == 1)
     -- Spawn points: kills and sightings of one mob at the same spot merge; the boar 40 yd away is its own.

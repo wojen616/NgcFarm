@@ -554,7 +554,7 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 50 farms in SavedVariables.',52,-580)
+    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-580)
 
     heading('SESSION WINDOW',-606)
     label(o,'Font size',22,-634,90,14)
@@ -851,7 +851,7 @@ function UI:Details(row,emptyMessage)
     panel.scroll:SetVerticalScroll(math.min(panel.scroll:GetVerticalScroll(),math.max(0,panel.content:GetHeight()-panel.scroll:GetHeight())))
 end
 
-function UI:Refresh()
+function UI:Refresh(background)
     if not panel or not panel:IsShown() then return end
     UI.dirty=false
     if panel.tab=='history' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshHistory();return end
@@ -898,6 +898,14 @@ function UI:Refresh()
     if custom then
         rows={}
         for _,farm in ipairs(ns.Recorder.List()) do rows[#rows+1]=ns.Recorder.Evaluate(farm,options) end
+    elseif perLoop and background and not ns.Routes.Cached(profile,options) then
+        -- Timer refresh: rank the farm areas in the background (no frame hitch) and
+        -- redraw when that finishes; the current list stays until then.
+        if not UI.ranking then
+            UI.ranking=true
+            ns.Routes.RankAsync(profile,options,function() UI.ranking=false;if panel:IsShown() then UI:Refresh(true) end end)
+        end
+        return
     else rows=perLoop and ns.Routes.Rank(profile,options) or ns.Recommendations.Rank(profile,options) end
     local modeName=modeNames[mode]
     local locked=0
@@ -908,9 +916,11 @@ function UI:Refresh()
         options.showLocked and string.format(' + %d unavailable',locked) or '',NgcFarmDB.fee*100))
     if profile.skill==nil and not options.noSkinning and options.farmType~='cloth' then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
     local selected
-    for i=1,#rows do self:ListRow(i) end
+    -- The list shows the best MAX_LIST farms (frames are created only for those).
+    local shown=math.min(#rows,UI.MAX_LIST)
+    for i=1,shown do self:ListRow(i) end
     for i,b in ipairs(panel.rows) do
-        local row=rows[i]
+        local row=i<=shown and rows[i] or nil
         if row then
             b:Show();b.row=row
             b.title:SetText((row.grade and (ns.Recorder.GradeIcon(row.grade,14)..' ') or '')..(row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
@@ -931,8 +941,12 @@ function UI:Refresh()
             if row.spot.id==panel.selected then selected=row end
         else b:Hide();b.row=nil end
     end
-    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),#rows*94))
+    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),shown*94))
+    if #rows>shown then panel.listHint:SetText(string.format('Top %d of %d  •  ',shown,#rows)..panel.listHint:GetText()) end
     panel.listScroll:SetVerticalScroll(math.min(panel.listScroll:GetVerticalScroll(),math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())))
+    if not selected and panel.selected then
+        for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
+    end
     selected=selected or rows[1]
     panel.selected=selected and selected.spot.id
     for _,b in ipairs(panel.rows) do
@@ -958,6 +972,7 @@ function UI.AverageText(row)
     return v and (money(v)..'/h') or ''
 end
 
+UI.MAX_LIST=100
 -- One row of the left list; rows are created as needed (hundreds of spots).
 function UI:ListRow(i)
     if panel.rows[i] then return panel.rows[i] end
@@ -1342,5 +1357,5 @@ events:SetScript('OnUpdate',function(_,dt)
     if not ((UI.dirty and sinceRefresh>=3) or sinceRefresh>=60) then return end
     if panel.level:HasFocus() or panel.skill:HasFocus() or panel.kph:HasFocus() then return end
     sinceRefresh=0
-    UI:Refresh()
+    UI:Refresh(true)
 end)

@@ -342,10 +342,14 @@ end
 
 -- Events ---------------------------------------------------------------------
 local events = CreateFrame('Frame')
-for _, event in ipairs({'LOOT_OPENED', 'LOOT_CLOSED', 'PLAYER_REGEN_DISABLED', 'PLAYER_REGEN_ENABLED',
-    'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_STOP', 'UNIT_SPELLCAST_FAILED',
-    'UNIT_SPELLCAST_INTERRUPTED'}) do
+for _, event in ipairs({'LOOT_OPENED', 'LOOT_CLOSED', 'PLAYER_REGEN_DISABLED', 'PLAYER_REGEN_ENABLED'}) do
     pcall(events.RegisterEvent, events, event)
+end
+-- Spell casts of the player only (all units' casts would fire constantly).
+for _, event in ipairs({'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_SUCCEEDED', 'UNIT_SPELLCAST_STOP', 'UNIT_SPELLCAST_FAILED',
+    'UNIT_SPELLCAST_INTERRUPTED'}) do
+    if type(events.RegisterUnitEvent) == 'function' then pcall(events.RegisterUnitEvent, events, event, 'player')
+    else pcall(events.RegisterEvent, events, event) end
 end
 events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     if event == 'LOOT_OPENED' then

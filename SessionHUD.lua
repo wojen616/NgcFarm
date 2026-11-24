@@ -69,22 +69,27 @@ function HUD:Refresh()
     if not f or not f:IsShown() then return end
     local r = ns.Session.GetReport()
     f.report = r
+    -- Texts are set only when they change; the layout is redone only then (this runs every second).
+    local dirty = false
+    local function set(line, text)
+        if line.shownText ~= text then line:SetText(text); line.shownText = text; dirty = true; return true end
+    end
     local warning = r.unknown > 0 or r.stale > 0
-    f.value:SetText(money(r.perHour) .. (warning and ' *' or ''))
-    f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
+    set(f.value, money(r.perHour) .. (warning and ' *' or ''))
+    set(f.state, (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
-    f.total:SetText('Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
-    f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
+    set(f.total, 'Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
+    local splitChanged = set(f.split, 'Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
-    self:FitSplit()
+    if splitChanged then self:FitSplit() end
     if r.leveling then
         local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
-        f.xp:SetText('XP/h: ' .. thousands(r.xpPerHour) .. eta)
+        set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
-        f.xp:SetText(r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
+        set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
     end
-    f.note:SetText(warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
+    set(f.note, warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
     f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     local Rec = ns.Recorder
     if f.rec then
@@ -94,7 +99,7 @@ function HUD:Refresh()
         else f.rec:Hide() end
     end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
-    self:Layout()
+    if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
 end
 
 local WHITE = 'Interface\\Buttons\\WHITE8X8'

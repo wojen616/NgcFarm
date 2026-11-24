@@ -17,19 +17,39 @@ local nodeCache = {}
 
 -- Nodes of a route: every stored spawn within candidateRadius of its centre,
 -- relative to the centre, nearest first (built once per route and cached).
+-- All stored spawns bucketed into a grid of candidateRadius-sized cells per map
+-- (built once), so a route only looks at the 3x3 cells around its centre.
+local grid
+local function spawnGrid(rd)
+    if grid then return grid end
+    grid = {size = rd.candidateRadius or 800, cells = {}}
+    local size, cells = grid.size, grid.cells
+    for npc, list in pairs(rd.spawns) do
+        for i = 1, #list, 4 do
+            local key = list[i + 3] .. ':' .. math.floor(list[i] / size) .. ':' .. math.floor(list[i + 1] / size)
+            local cell = cells[key]
+            if not cell then cell = {}; cells[key] = cell end
+            cell[#cell + 1] = {npc, list[i], list[i + 1], list[i + 2]}
+        end
+    end
+    return grid
+end
+
 local function routeNodes(anchor)
     local rd = ns.RouteData
     local data = rd and rd.routes and rd.routes[anchor]
     if type(data) ~= 'table' or type(rd.spawns) ~= 'table' then return nil end
     if not nodeCache[anchor] then
+        local g = spawnGrid(rd)
         local nodes, limit = {}, (rd.candidateRadius or 800) ^ 2
-        for npc, list in pairs(rd.spawns) do
-            for i = 1, #list, 4 do
-                if list[i + 3] == data.map then
-                    local dx, dy = list[i] - data.x, list[i + 1] - data.y
+        local cx, cy = math.floor(data.x / g.size), math.floor(data.y / g.size)
+        for gx = cx - 1, cx + 1 do
+            for gy = cy - 1, cy + 1 do
+                for _, p in ipairs(g.cells[data.map .. ':' .. gx .. ':' .. gy] or {}) do
+                    local dx, dy = p[2] - data.x, p[3] - data.y
                     local d2 = dx * dx + dy * dy
                     if d2 <= limit then
-                        nodes[#nodes + 1] = {npc = npc, x = dx, y = dy, respawn = list[i + 2], distance = math.sqrt(d2)}
+                        nodes[#nodes + 1] = {npc = p[1], x = dx, y = dy, respawn = p[4], distance = math.sqrt(d2)}
                     end
                 end
             end

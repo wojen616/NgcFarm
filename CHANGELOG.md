@@ -1,0 +1,34 @@
+# NgcFarm changelog
+
+## 2.5.0 — milestone (2026-11-24)
+Audit and optimisation of the 2.3–2.4 development builds.
+- Farm areas: spawns are bucketed in a grid, so building a farm area is about 4× faster.
+- Farm list: shows the best 100 farms (fewer frames to build and update); a selected farm stays selected.
+- Window timer refreshes rank the farm areas in the background (no frame hitch every couple of minutes).
+- Session window: texts are set only when they change; the Loot / Skins / Cloth line is fitted only when it changes.
+- Events: player-only spell cast events; nameplate health only while recording; loot patterns cached.
+- Kills-to-level code removed (no longer shown); the leveling module only tracks XP.
+- Recorded farms are saved compactly (kills and spawn points; path and sightings summarised); up to 40 farms.
+
+## 2.4 (development)
+- Experimental recording rebuilt: Rec / Stop in the session window, spawn points from kills and nameplate
+  sightings, kills from nameplate deaths, graded samples (gold / silver / bronze / poor), X to delete.
+- While recording, no chosen farm applies (no markers, map shows the recording).
+- Stop recording ends the farming session.
+- Session window: Total only option, wrapped lines no longer overlap, Loot / Skins / Cloth fits one line.
+- Fixed: "blocked from an action only available to the Blizzard UI" (combat log is off limits).
+
+## 2.3 (development)
+- Farm type: Skinning, Cloth, Cloth + Skinning (about 270 cloth farms).
+- Nameplates: small gold X for farm mobs instead of [SG]; KTL removed.
+- Session window: Skins / Cloth only when that farming is on; XP/h line optional.
+- Show unavailable: reachable locked farms are mixed into the ranking.
+
+## 2.2 — milestone
+- Logo, addon icon, minimap icon, main window button in the session window.
+
+## 2.1
+- TradeSkillMaster as a price source; header tools; session window opens on first start.
+
+## 2.0
+- Rebrand from Skinning Gold to NgcFarm; EllesmereUI-style interface; window scale.

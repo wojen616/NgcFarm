@@ -223,6 +223,7 @@ local function lootPattern(format)
         :gsub('\001', '(.-)'):gsub('\002', '(%%d+)') .. '$'
 end
 
+local lootPatterns = {}
 local frame = CreateFrame('Frame')
 frame:RegisterEvent('ADDON_LOADED')
 frame:RegisterEvent('CHAT_MSG_LOOT')
@@ -250,8 +251,12 @@ frame:SetScript('OnEvent', function(_, event, arg)
         if arg == nil or arg == 'player' then S.UpdateXP() end
     elseif event == 'CHAT_MSG_LOOT' and session and not session.minutes then
         local link, count
-        local multiple = lootPattern(LOOT_ITEM_SELF_MULTIPLE)
-        local single = lootPattern(LOOT_ITEM_SELF)
+        -- Patterns are built once per localized format string.
+        if lootPatterns.multipleFormat ~= LOOT_ITEM_SELF_MULTIPLE or lootPatterns.singleFormat ~= LOOT_ITEM_SELF then
+            lootPatterns = {multipleFormat = LOOT_ITEM_SELF_MULTIPLE, singleFormat = LOOT_ITEM_SELF,
+                multiple = lootPattern(LOOT_ITEM_SELF_MULTIPLE), single = lootPattern(LOOT_ITEM_SELF)}
+        end
+        local multiple, single = lootPatterns.multiple, lootPatterns.single
         if multiple then link, count = arg:match(multiple) end
         if not link and single then link = arg:match(single) end
         local id = P.ItemID(link)

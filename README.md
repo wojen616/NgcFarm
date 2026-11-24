@@ -5,7 +5,7 @@ NgcFarm shows *where* your character makes the most gold and tracks *how much*
 you are really making while you farm.
 
 > Formerly **Skinning Gold** (1.x). Version 2.0 is the rebrand to NgcFarm with a
-> new interface.
+> new interface. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
@@ -114,7 +114,7 @@ Main modules:
 | `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
 | `Spots.lua`, `SpotsExtra.lua`, `SpawnCounts.lua`, `RouteData.lua` | farm data (generated, see tools) |
 | `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, KTL |
+| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
 | `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
 | `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window, map drawing, main window |
 
