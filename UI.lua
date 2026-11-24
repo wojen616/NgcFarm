@@ -291,9 +291,12 @@ function UI:DataBaseText()
     else
         parts = 'Drops/spawns: checked '..tostring(rd.checked or '?')
     end
+    -- Written into RouteData.lua by NgcFarm Downloader after every successful update.
+    local tool = checkedStamp(rd.toolUpdated)
+    if tool then parts = parts..'; updated by NgcFarm Downloader '..tool end
     local age = math.max(spawnAge or 0, lootAge or 0)
     if (not spawns and not loot) or age > 30 then
-        return '  |cffffd27a•  '..parts..' (Classic baseline) — run tools/update_data.py|r'
+        return '  |cffffd27a•  '..parts..' (Classic baseline) — update with NgcFarm Downloader|r'
     end
     return '  |cff8f8f94•  '..parts..' (Classic baseline)|r'
 end

@@ -733,10 +733,15 @@ test('drop/spawn data line reads the last source check in local time', function(
     local expected = os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = 19, min = 55}) + offset)
     local text = ns.UI:DataBaseText()
     assert(text:find('spawns checked ' .. expected, 1, true) and text:find('|cff8f8f94', 1, true), text)
-    assert(not text:find('update_data', 1, true))
+    assert(not text:find('NgcFarm Downloader', 1, true), text)        -- no tool stamp: nothing about it
+    ns.RouteData.toolUpdated = '2026-11-23 20:30Z'
+    expected = os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = 20, min = 30}) + offset)
+    text = ns.UI:DataBaseText()
+    assert(text:find('updated by NgcFarm Downloader ' .. expected, 1, true) and text:find('|cff8f8f94', 1, true), text)
+    ns.RouteData.toolUpdated = nil
     ns.RouteData.spawnsChecked = '2026-09-01 10:00Z'                     -- older than 30 days
     text = ns.UI:DataBaseText()
-    assert(text:find('|cffffd27a', 1, true) and text:find('run tools/update_data.py', 1, true), text)
+    assert(text:find('|cffffd27a', 1, true) and text:find('update with NgcFarm Downloader', 1, true), text)
     ns.RouteData.spawnsChecked, ns.RouteData.lootChecked = nil, nil      -- old data without stamps
     assert(ns.UI:DataBaseText():find('Drops/spawns: checked ' .. ns.RouteData.checked, 1, true))
 end)

@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 2.5.2 (2026-11-25)
+- Main window data line shows when NgcFarm Downloader last updated the farm data
+  ("updated by NgcFarm Downloader 25.11 00:35"); outdated data now points to NgcFarm Downloader.
+
 ## 2.5.0 — milestone (2026-11-24)
 Audit and optimisation of the 2.3–2.4 development builds.
 - Farm areas: spawns are bucketed in a grid, so building a farm area is about 4× faster.
