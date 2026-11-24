@@ -55,7 +55,7 @@ Built for **WoW Forever** (Classic-era world).
 - Works with **OpenMap**'s stitched map and adds a toggle to its menu.
 
 **Prices**
-- Uses **Blackthornes TS** or **Auctionator** – your choice in Options.
+- Uses **Blackthornes TS**, **Auctionator** or **TradeSkillMaster** – your choice in Options.
 - Shows how fresh your AH data is and when a new scan is due.
 - Gray items use vendor prices; other items use the better of vendor price and AH price after the AH cut (adjustable).
 

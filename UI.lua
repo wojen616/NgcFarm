@@ -300,6 +300,16 @@ end
 function UI:DataStatusText()
     local d = ns.Prices.DataStatus()
     local baseline0 = self:DataBaseText()
+    if d.source == 'tsm' then
+        local name='AH prices (TSM '..(ns.Prices.TSM_PRICE_NAMES[d.key] or d.key or '?')..')'
+        if d.unavailable then return '|cffff8a7a'..name..': TradeSkillMaster not loaded — enable it or pick another source in Options.|r'..baseline0 end
+        if (d.priced or 0)==0 then return '|cffff8a7a'..name..': no prices for farming items — sync the TSM app (TSM_AppHelper).|r'..baseline0 end
+        if not d.age then return '|cffffd27a'..name..': '..d.priced..'/'..d.tracked..' farming items priced (data age unknown)|r'..baseline0 end
+        local color,advice='|cff8bd5ab',''
+        if d.age>=172800 then color,advice='|cffff8a7a',' — outdated, sync the TSM app'
+        elseif d.age>=43200 then color,advice='|cffffd27a',' — consider syncing the TSM app' end
+        return color..name..': app data '..ago(d.age)..advice..' ('..d.priced..'/'..d.tracked..' farming items priced)|r'..baseline0
+    end
     if d.source == 'auctionator' then
         if d.unavailable then return '|cffff8a7aAH prices (Auctionator): addon not loaded — enable it or pick Blackthornes TS in Options.|r'..baseline0 end
         if not d.days then return '|cffff8a7aAH prices (Auctionator): none for farming items — run a scan in Auctionator.|r'..baseline0 end
@@ -460,10 +470,23 @@ function UI:CreateOptions()
         local b=button(o,ns.Prices.SOURCE_NAMES[source],230+(i-1)*164,-38,156,function()
             NgcFarmDB.priceSource=source
             ns.Prices.InvalidateStatus();if ns.Session then ns.Session.Invalidate() end
+            if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
             UI.dirty=true;UI:RefreshOptions()
         end)
         panel.sourceButtons[source]=b
     end
+    -- TSM: which AuctionDB price to use (click cycles through the presets).
+    panel.tsmPriceButton=button(o,'TSM price: DBMarket',730,-38,200,function()
+        local list,key=ns.Prices.TSM_PRICES,ns.Prices.TSMPrice()
+        local nextKey=list[1]
+        for i,k in ipairs(list) do if k==key then nextKey=list[i%#list+1] end end
+        NgcFarmDB.tsmPrice=nextKey
+        ns.Prices.InvalidateStatus();if ns.Session then ns.Session.Invalidate() end
+        if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
+        UI.dirty=true;UI:RefreshOptions()
+    end)
+    panel.tsmPriceButton:SetScript('OnEnter',function(self) tooltip(self,'TSM price source',{'DBMarket: market value (default)','DBMinBuyout: current lowest buyout','DBRecent: recent market value','DBRegionMarketAvg: region average','Data comes from the TSM desktop app (TSM_AppHelper).'}) end)
+    panel.tsmPriceButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.sourceNote=note('',22,-72,980)
     label(o,'Auction House cut',22,-102,200,14)
     panel.fee=edit(o,230,-98,50);panel.fee:SetMaxLetters(3)
@@ -564,7 +587,12 @@ function UI:RefreshOptions()
     for _,source in ipairs(ns.Prices.SOURCES) do
         parts[#parts+1]=ns.Prices.SOURCE_NAMES[source]..': '..(ns.Prices.SourceAvailable(source) and '|cff8bd5abavailable|r' or '|cffff8a7anot loaded|r')
     end
-    panel.sourceNote:SetText(table.concat(parts,'   •   ')..'   |cff8f8f94(Blackthornes also uses the imported snapshot; Auctionator ages are in whole days.)|r')
+    panel.sourceNote:SetText(table.concat(parts,'   •   ')..'   |cff8f8f94(Blackthornes also uses the imported snapshot; Auctionator ages are in whole days; TSM uses its app data.)|r')
+    if panel.tsmPriceButton then
+        local key=ns.Prices.TSMPrice()
+        panel.tsmPriceButton:SetText('TSM price: '..ns.Prices.TSM_PRICE_NAMES[key])
+        panel.tsmPriceButton:SetEnabled(current=='tsm')
+    end
     if not panel.fee:HasFocus() then panel.fee:SetText(tostring(math.floor((NgcFarmDB.fee or .05)*100+.5))) end
     if panel.areaYards and not panel.areaYards:HasFocus() and ns.MapOverlay then panel.areaYards:SetText(tostring(ns.MapOverlay.Radius())) end
     local H=ns.SessionHUD

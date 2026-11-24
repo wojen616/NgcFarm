@@ -42,8 +42,9 @@ you are really making while you farm.
   Totals, best gold/h, delete and merge.
 
 **Prices**
-- From **Blackthornes TS** or **Auctionator** (chosen in Options), with the age of
-  your AH data shown.
+- From **Blackthornes TS**, **Auctionator** or **TradeSkillMaster** (chosen in Options),
+  with the age of your AH data shown. For TSM, pick DBMarket, DBMinBuyout, DBRecent
+  or DBRegionMarketAvg. TSM's data comes from the TSM desktop app (TSM_AppHelper).
 
 **Experimental**
 - Record your own farm (kills, locations, loot) and compare it with the built-in farms.
@@ -54,7 +55,7 @@ you are really making while you farm.
    This means `NgcFarm.toc`, every `.lua` file listed in it, and `ring.tga`,
    `pill.tga` and `knob.tga`. A release zip already contains the `NgcFarm/` folder.
 2. Restart the game (a reload does not pick up new files).
-3. Optional: install Blackthornes TS or Auctionator for AH prices, and OpenMap for
+3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for
    the map overlay.
 
 ### Coming from Skinning Gold 1.x

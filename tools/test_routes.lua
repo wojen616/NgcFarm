@@ -982,6 +982,58 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     NgcFarmDB.windowScale = nil
 end)
 
+test('TradeSkillMaster price source: TSM_API prices, app data age, price key and window', function()
+    -- TSM_AppHelper data passes through TSM_APPHELPER_LOAD_DATA: the download time is noted, TSM still gets it.
+    local got = {}
+    function TSM_APPHELPER_LOAD_DATA(tag, realm, data) got[#got + 1] = tag end
+    assert(loadchunk(read('Prices.lua'), '@Prices.lua'))('NgcFarm', ns)
+    local P = ns.Prices
+    local now = time()
+    TSM_APPHELPER_LOAD_DATA('AUCTIONDB_NON_COMMODITY_DATA', 'PvP-Horde', 'return {downloadTime=' .. (now - 7200) .. ',fields={}}')
+    TSM_APPHELPER_LOAD_DATA('AUCTIONDB_REGION_STAT', 'Forever-EU', 'return {downloadTime=' .. (now - 200000) .. ',fields={}}')
+    TSM_APPHELPER_LOAD_DATA('APP_INFO', 'Global', 'return {}')
+    assert(#got == 3 and P.tsmDownloads.realm == now - 7200 and P.tsmDownloads.region == now - 200000)
+    NgcFarmDB.priceSource = 'tsm'; NgcFarmDB.tsmPrice = nil
+    P.InvalidateStatus()
+    assert(P.Market(8170) == nil and select(2, P.Market(8170)) == 'tsm-unavailable' and P.DataStatus().unavailable)
+    local asked = {}
+    TSM_API = {GetCustomPriceValue = function(key, itemString)
+        asked[#asked + 1] = key .. '|' .. itemString
+        local prices = {dbmarket = {[8170] = 2400, [2318] = 80}, dbminbuyout = {[8170] = 2100}, dbregionmarketavg = {[8170] = 3000}}
+        return (prices[key] or {})[tonumber(itemString:match('^i:(%d+)$'))]
+    end}
+    P.InvalidateStatus()
+    assert(P.SourceAvailable('tsm') and P.TSMPrice() == 'dbmarket')
+    local value, meta = P.Market(8170)
+    assert(value == 2400 and asked[#asked] == 'dbmarket|i:8170' and meta.source == 'TradeSkillMaster (DBMarket)')
+    assert(math.abs(meta.age - 7200) < 2 and not meta.stale)
+    assert(P.Quote(8170, 1, 1, .05).auctionNet == math.floor(2400 * .95))
+    local d = P.DataStatus()
+    assert(d.source == 'tsm' and d.priced == 2 and d.tracked > 10 and d.key == 'dbmarket')
+    NgcFarmDB.tsmPrice = 'dbregionmarketavg'; P.InvalidateStatus()
+    value, meta = P.Market(8170)
+    assert(value == 3000 and math.abs(meta.age - 200000) < 2 and meta.stale, 'region data uses the region download time')
+    assert(P.Quote(8170, 1, 1, .05).auctionNet == math.floor(3000 * .95), 'quote cache follows the TSM price key')
+    -- Window: third source button, price key cycling, status line.
+    NgcFarmDB.tsmPrice = nil
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick()
+    assert(panel.sourceButtons.tsm:GetText():find('» TradeSkillMaster', 1, true))
+    assert(panel.tsmPriceButton:GetText() == 'TSM price: DBMarket')
+    panel.tsmPriceButton.scripts.OnClick()
+    assert(NgcFarmDB.tsmPrice == 'dbminbuyout' and panel.tsmPriceButton:GetText() == 'TSM price: DBMinBuyout')
+    assert(ns.UI:DataStatusText():find('AH prices (TSM DBMinBuyout): app data', 1, true), ns.UI:DataStatusText())
+    for _ = 1, 3 do panel.tsmPriceButton.scripts.OnClick() end
+    assert(NgcFarmDB.tsmPrice == 'dbmarket', 'cycles back')
+    panel.sourceButtons.blackthornes.scripts.OnClick()
+    assert(P.Source() == 'blackthornes' and panel.tsmPriceButton.enabledState == false)
+    TSM_API, TSM_APPHELPER_LOAD_DATA, NgcFarmDB.tsmPrice = nil, nil, nil
+end)
+
 local failed = 0
 for _, name in ipairs(order) do
     fresh()

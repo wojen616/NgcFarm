@@ -52,15 +52,49 @@ local function choose(live, imported, field, stamp, zero)
     if b then return imported, 'Blackthornes: imported file' end
 end
 
--- Price source chosen in Options: Blackthornes TS (live DB + imported snapshot)
--- or Auctionator (its last scanned price; age only in whole days).
-P.SOURCES = {'blackthornes', 'auctionator'}
-P.SOURCE_NAMES = {blackthornes = 'Blackthornes TS', auctionator = 'Auctionator'}
+-- Price source chosen in Options: Blackthornes TS (live DB + imported snapshot),
+-- Auctionator (its last scanned price; age only in whole days) or
+-- TradeSkillMaster (AuctionDB from the TSM app, through TSM_API).
+P.SOURCES = {'blackthornes', 'auctionator', 'tsm'}
+P.SOURCE_NAMES = {blackthornes = 'Blackthornes TS', auctionator = 'Auctionator', tsm = 'TradeSkillMaster'}
+-- TSM price sources offered in Options (AuctionDB keys).
+P.TSM_PRICES = {'dbmarket', 'dbminbuyout', 'dbrecent', 'dbregionmarketavg'}
+P.TSM_PRICE_NAMES = {dbmarket = 'DBMarket', dbminbuyout = 'DBMinBuyout', dbrecent = 'DBRecent', dbregionmarketavg = 'DBRegionMarketAvg'}
 local CALLER = 'NgcFarm'
 
 function P.Source()
     local s = type(NgcFarmDB) == 'table' and NgcFarmDB.priceSource
-    return s == 'auctionator' and 'auctionator' or 'blackthornes'
+    return (s == 'auctionator' or s == 'tsm') and s or 'blackthornes'
+end
+
+function P.TSMPrice()
+    local key = type(NgcFarmDB) == 'table' and NgcFarmDB.tsmPrice
+    return P.TSM_PRICE_NAMES[key] and key or 'dbmarket'
+end
+
+local function tsm()
+    local api = _G.TSM_API
+    if type(api) == 'table' and type(api.GetCustomPriceValue) == 'function' then return api end
+end
+
+-- When the TSM app data was downloaded: TSM_AppHelper hands it to TSM through
+-- TSM_APPHELPER_LOAD_DATA while the addons load (NgcFarm loads after TSM and
+-- before TSM_AppHelper). Only the download time is read; TSM gets every call.
+P.tsmDownloads = {realm = nil, region = nil}
+do
+    local original = _G.TSM_APPHELPER_LOAD_DATA
+    if type(original) == 'function' then
+        _G.TSM_APPHELPER_LOAD_DATA = function(tag, realmOrRegion, data, ...)
+            pcall(function()
+                if type(tag) ~= 'string' or type(data) ~= 'string' or not tag:find('^AUCTIONDB_') then return end
+                local at = tonumber(data:sub(1, 80):match('downloadTime=(%d+)'))
+                if not at then return end
+                local kind = tag:find('REGION') and 'region' or 'realm'
+                P.tsmDownloads[kind] = math.max(P.tsmDownloads[kind] or 0, at)
+            end)
+            return original(tag, realmOrRegion, data, ...)
+        end
+    end
 end
 
 local function auctionator()
@@ -71,6 +105,7 @@ end
 
 function P.SourceAvailable(name)
     if name == 'auctionator' then return auctionator() ~= nil end
+    if name == 'tsm' then return tsm() ~= nil end
     return database() ~= nil or ns.ImportedPrices ~= nil
 end
 
@@ -85,10 +120,28 @@ local function auctionatorMarket(id)
         age = days and days * 86400 or nil, stale = days == nil or days >= 2}
 end
 
+local function tsmAge(priceKey)
+    local at = P.tsmDownloads[priceKey:find('region') and 'region' or 'realm']
+    local now = safe(time)
+    return at and now and math.max(0, now - at) or nil
+end
+
+local function tsmMarket(id)
+    local api = tsm()
+    if not api then return nil, 'tsm-unavailable' end
+    local key = P.TSMPrice()
+    local price = safe(api.GetCustomPriceValue, key, 'i:' .. id)
+    if not number(price) then return nil, 'no-market-price' end
+    local age = tsmAge(key)
+    return price, {source = 'TradeSkillMaster (' .. P.TSM_PRICE_NAMES[key] .. ')', realm = P.RealmKey(), field = key,
+        age = age, stale = age == nil or age > 172800}
+end
+
 function P.Market(item)
     local id, key = P.ItemID(item), P.RealmKey()
     if not id then return nil, 'invalid-item' end
     if P.Source() == 'auctionator' then return auctionatorMarket(id) end
+    if P.Source() == 'tsm' then return tsmMarket(id) end
     if not key then return nil, 'realm-unavailable' end
     local a = record(database(), 'prices', key, id)
     local b = record(ns.ImportedPrices, 'prices', key, id)
@@ -165,7 +218,7 @@ function P.Quote(item, count, quality, fee)
     local id = P.ItemID(item)
     local clock = safe(GetTime) or 0
     if clock < quoteAt or clock - quoteAt >= 5 then quoteCache, quoteAt = {}, clock end
-    local key = id and table.concat({id, tostring(count or 1), tostring(quality), tostring(fee or .05), P.Source(), tostring(P.RealmKey())}, ':')
+    local key = id and table.concat({id, tostring(count or 1), tostring(quality), tostring(fee or .05), P.Source(), P.Source() == 'tsm' and P.TSMPrice() or '', tostring(P.RealmKey())}, ':')
     local hit = key and quoteCache[key]
     if hit then return hit[1], hit[2] end
     local q, err = P.QuoteNow(item, count, quality, fee)
@@ -238,11 +291,28 @@ local function auctionatorStatus(clock)
     return value
 end
 
-function P.InvalidateStatus() liveCache, auctionatorCache = nil, nil; quoteCache = {} end
+-- TSM: how many farming items have a price, and the age of the app data.
+local tsmCache
+local function tsmStatus(clock)
+    local api = tsm()
+    if not api then return {source = 'tsm', unavailable = true} end
+    local key = P.TSMPrice()
+    if tsmCache and tsmCache.key == key and clock >= tsmCache.at and clock - tsmCache.at < 30 then return tsmCache.value end
+    local ids, priced = trackedItems(), 0
+    for _, id in ipairs(ids) do
+        if number(safe(api.GetCustomPriceValue, key, 'i:' .. id)) then priced = priced + 1 end
+    end
+    local value = {source = 'tsm', priced = priced, tracked = #ids, key = key, age = tsmAge(key)}
+    tsmCache = {at = clock, key = key, value = value}
+    return value
+end
+
+function P.InvalidateStatus() liveCache, auctionatorCache, tsmCache = nil, nil, nil; quoteCache = {} end
 
 function P.DataStatus()
     local key, now, clock = P.RealmKey(), safe(time), safe(GetTime) or 0
     if P.Source() == 'auctionator' then return auctionatorStatus(clock) end
+    if P.Source() == 'tsm' then return tsmStatus(clock) end
     local live
     if liveCache and liveCache.key == key and clock >= liveCache.at and clock - liveCache.at < 30 then
         live = liveCache.value
