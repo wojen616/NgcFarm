@@ -1,0 +1,956 @@
+-- Route planner tests. Run with any Lua 5.1-compatible interpreter:
+--   texlua tools/test_routes.lua      (or via tools/test_routes.py / lupa)
+-- Uses mocked WoW APIs; actual client layout still needs visual QA.
+ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
+local unpack = unpack or table.unpack
+local loadchunk = loadstring or load
+
+local function read(name)
+    local f = assert(io.open(ROOT .. '/' .. name, 'rb'))
+    local text = f:read('*a'); f:close(); return text
+end
+
+local function fresh()
+    ns = {}; clock = 1000; messages = {}; SlashCmdList = {}
+    function time() return 1795284500 end
+    function GetTime() return clock end
+    function GetRealmName() return 'CAMWOW EU5 Realm 6 PvP' end
+    function UnitFactionGroup() return 'Horde' end
+    function GetItemInfo(id) return 'Item', nil, 1 end
+    LOOT_ITEM_SELF = 'You receive loot: %s.'
+    LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
+    local M = {}; M.__index = M
+    function M:SetScript(k, v) self.scripts[k] = v end
+    function M:RegisterEvent(k) self.events[k] = true end
+    function M:SetText(v) self.text = tostring(v) end
+    function M:GetText() return self.text or '' end
+    function M:SetSize(w, h) self.width = w; self.height = h end
+    function M:SetWidth(w) self.width = w end
+    function M:SetHeight(h) self.height = h end
+    function M:GetWidth() return self.width or 1400 end
+    function M:GetHeight() return self.height or 900 end
+    function M:GetStringHeight() local _, n = (self.text or ''):gsub('\n', ''); return (n + 1) * 15 end
+    function M:IsShown() return self.shown end
+    function M:Hide() self.shown = false end
+    function M:Show() self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
+    function M:GetChecked() return self.checked end
+    function M:SetChecked(v) self.checked = v end
+    function M:HasFocus() return false end
+    function M:SetFocus() self.focused = true end
+    function M:HighlightText(a, b) self.highlight = {a, b} end
+    function M:GetFrameLevel() return 1 end
+    function M:GetEffectiveScale() return 1 end
+    function M:GetCenter() return 0, 0 end
+    function M:GetPoint() return 'CENTER', nil, 'CENTER', 0, 0 end
+    function M:SetPoint(...) self.point = {...} end
+    function M:SetScrollChild(c) self.child = c end
+    function M:SetVerticalScroll(v) self.scroll = v end
+    function M:GetVerticalScroll() return self.scroll or 0 end
+    function M:SetOwner() end
+    function M:AddLine(line) self.lines = self.lines or {}; self.lines[#self.lines + 1] = line end
+    local noop = function() end
+    for _, k in ipairs({'SetJustifyH', 'SetJustifyV', 'SetFont', 'SetFontObject', 'SetTextColor',
+        'SetAutoFocus', 'SetNumeric', 'SetMaxLetters', 'ClearFocus', 'SetAllPoints', 'SetColorTexture',
+        'SetHighlightTexture', 'SetFrameStrata', 'SetFrameLevel', 'SetClampedToScreen', 'SetMovable',
+        'EnableMouse', 'RegisterForDrag', 'RegisterForClicks', 'SetBackdrop', 'SetBackdropColor',
+        'SetBackdropBorderColor', 'StartMoving', 'StopMovingOrSizing', 'ClearAllPoints', 'SetScale', 'SetTexture', 'SetNormalTexture', 'SetPushedTexture'}) do M[k] = noop end
+    function CreateFrame(kind, name)
+        local f = setmetatable({scripts = {}, events = {}, shown = true}, M)
+        if name then _G[name] = f end
+        frame = f
+        return f
+    end
+    function M:CreateFontString() return CreateFrame() end
+    function M:CreateTexture() return CreateFrame() end
+    function M:CreateLine() local l = CreateFrame(); l.isLine = true; return l end
+    function M:SetStartPoint(_, _, x, y) self.from = {x, y} end
+    function M:SetEndPoint(_, _, x, y) self.to = {x, y} end
+    function M:GetParent() return self.parent end
+    function M:SetParent(p) self.parent = p end
+    function M:HookScript(k, v) self.hooks = self.hooks or {}; self.hooks[k] = v end
+    function M:SetThickness(v) self.thickness = v end
+    function M:SetFrameLevel(v) self.level = v end
+    function M:GetChildren() return end
+    function M:SetMaxLetters(n) self.maxLetters = n end
+    function M:SetEnabled(v) self.enabledState = v end
+    function M:GetRegions() return end
+    UIParent = CreateFrame(); Minimap = CreateFrame(); Minimap:SetSize(140, 140); GameTooltip = CreateFrame()
+    DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
+    function UnitLevel() return 60 end
+    C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function() return {skillLevel = 300, maxSkillLevel = 300} end}
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'SpawnCounts.lua', 'Recommendations.lua',
+        'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua'}) do
+        assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
+        if name == 'Core.lua' then coreFrame = frame end
+    end
+    coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'NgcFarm')
+end
+
+local tests, order = {}, {}
+local function test(name, fn) tests[name] = fn; order[#order + 1] = name end
+local function close(a, b, eps) return math.abs(a - b) <= (eps or 1e-6) * math.max(1, math.abs(a), math.abs(b)) end
+local P60H = {level = 60, skill = 300, faction = 'Horde'}
+
+local function spot(id)
+    for _, s in ipairs(ns.Spots) do if s.id == id then return s end end
+end
+
+local function nodeSet(row)
+    local set, n = {}, 0
+    for _, node in ipairs(row.order) do assert(not set[node], 'duplicate node'); set[node] = true; n = n + 1 end
+    return set, n
+end
+
+test('route data covers every spot with sane nodes', function()
+    local RD = ns.RouteData
+    assert(type(RD.checked) == 'string' and RD.coreRadius == 300 and RD.candidateRadius == 800)
+    for _, s in ipairs(ns.Spots) do
+        local r = assert(RD.routes[s.id], 'missing route ' .. s.id)
+        assert(r.map == 0 or r.map == 1)
+        local core = 0
+        local isSpot = {}
+        for _, other in ipairs(ns.Spots) do isSpot[other.id] = true end
+        for _, n in ipairs(ns.Routes.Nodes(s.id)) do
+            local id, x, y, respawn = n.npc, n.x, n.y, n.respawn
+            assert(x == x and y == y and math.sqrt(x * x + y * y) <= 800.1, 'node outside candidate radius')
+            assert(respawn > 0 and respawn <= 86400)
+            assert(isSpot[id] or RD.npcs[id], 'unknown NPC ' .. id)
+            if id == s.id and math.sqrt(x * x + y * y) <= 300 then core = core + 1 end
+        end
+        assert(core == r.coreCount and core > 0, 'core count mismatch for ' .. s.id)
+    end
+    for id, npc in pairs(RD.npcs) do
+        assert(npc.name ~= '' and npc.min <= npc.max)
+        local sum = 0
+        for _, item in ipairs(npc.skin) do sum = sum + item.chance end
+        assert(sum <= 1.0001, 'skinning group > 1 for ' .. id)
+        assert(npc.skinnable == (#npc.skin > 0))
+        for _, section in ipairs({'loot', 'skin'}) do
+            for _, item in ipairs(npc[section]) do
+                assert(item.chance > 0 and item.chance <= 1 and item.quantity >= 1 and item.name ~= '')
+            end
+        end
+    end
+end)
+
+test('money is shown as amounts with coin icons', function()
+    local G, S, C = '|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t', '|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t', '|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t'
+    assert(ns.Coins(13824) == '1' .. G .. ' 38' .. S .. ' 24' .. C)
+    assert(ns.Coins(3824) == '38' .. S .. ' 24' .. C and ns.Coins(24) == '24' .. C and ns.Coins(0) == '0' .. C)
+    assert(ns.Coins(100000) == '10' .. G .. ' 0' .. S .. ' 0' .. C)
+    assert(ns.Coins(123456789) == '12,345' .. G .. ' 67' .. S .. ' 89' .. C)
+    assert(ns.Coins(-150) == '-1' .. S .. ' 50' .. C and ns.Coins(99.6) == '1' .. S .. ' 0' .. C)
+    assert(ns.Coins(nil) == nil and ns.Money(nil) == 'No price')
+end)
+
+test('two-opt untangles a crossed loop', function()
+    local pts = {{x = 0, y = 0}, {x = 10, y = 10}, {x = 10, y = 0}, {x = 0, y = 10}}
+    assert(close(ns.Routes.LoopLength(pts), 20 + 2 * math.sqrt(200)))
+    ns.Routes.TwoOpt(pts)
+    assert(close(ns.Routes.LoopLength(pts), 40))
+    assert(ns.Routes.LoopLength({{x = 1, y = 1}}) == 0)
+    assert(close(ns.Routes.LoopLength({{x = 0, y = 0}, {x = 3, y = 4}}), 10))
+end)
+
+test('route cycle, value and members are consistent', function()
+    for _, s in ipairs(ns.Spots) do
+        for _, coreOnly in ipairs({true, false}) do
+        local row = ns.Routes.Evaluate(s, P60H, {mode = 'ultimate', killsPerHour = 60, coreOnly = coreOnly})
+        assert(row.mode == 'ultimate' and row.routeKills > 0)
+        local set, n = nodeSet(row)
+        assert(n == row.routeKills)
+        for node in pairs(set) do assert(node.distance <= (coreOnly and 300 or 800)) end
+        local longest = 0
+        for node in pairs(set) do longest = math.max(longest, node.respawn) end
+        assert(close(row.distanceYards, ns.Routes.LoopLength(row.order)))
+        assert(close(row.travelSeconds, row.distanceYards / ns.Routes.SPEED))
+        assert(close(row.cycleSeconds, math.max(row.travelSeconds + n * 60, longest)))
+        assert(close(row.waitSeconds, row.cycleSeconds - row.travelSeconds - n * 60))
+        assert(close(row.perHour, row.routeValue * 3600 / row.cycleSeconds))
+        assert(close(row.routeValue, row.loot + row.skin))
+        local sum = 0
+        for _, m in ipairs(row.members) do sum = sum + m.contribution end
+        assert(close(sum, row.routeValue, 1e-4), 'member contributions do not add up for ' .. s.id)
+        local count = 0
+        for _, m in ipairs(row.members) do count = count + m.locationCount end
+        assert(count == n)
+        assert(row.excludedCount + n == #ns.Routes.Nodes(s.id))
+        end
+    end
+end)
+
+test('the core floor includes every eligible NPC location inside the core', function()
+    local row = ns.Routes.Evaluate(spot(113), {level = 6, skill = 1, faction = 'Alliance'}, {coreOnly = true, killsPerHour = 60})
+    local expected = 0
+    for _, n in ipairs(ns.Routes.Nodes(113)) do
+        if n.distance <= 300 then expected = expected + 1 end
+    end
+    assert(row.eligible and row.routeKills == expected, row.routeKills .. ' vs ' .. expected)
+    local names = {}
+    for _, m in ipairs(row.members) do names[m.id] = true end
+    assert(names[113] and names[30] and names[525], 'core neighbours missing')
+end)
+
+test('ultimate only adds locations that improve gold per hour', function()
+    for _, s in ipairs(ns.Spots) do
+        local options = {mode = 'ultimate', killsPerHour = 60}
+        local saved = ns.Routes.MAX_NODES
+        ns.Routes.MAX_NODES = 0
+        local start = ns.Routes.Evaluate(s, P60H, options)
+        ns.Routes.MAX_NODES = saved
+        local row = ns.Routes.Evaluate(s, P60H, options)
+        assert(row.perHour >= start.perHour - 1e-6, 'ultimate got worse for ' .. s.id)
+        local full = ns.Routes.Evaluate(s, P60H, {coreOnly = true, killsPerHour = 60})
+        assert(row.perHour >= full.perHour * (1 - 1e-9), 'ultimate below the core floor for ' .. s.id)
+        assert(row.routeKills == ns.RouteData.routes[s.id].coreCount + row.addedKills)
+        local set = nodeSet(row)
+        for node in pairs(set) do
+            assert(node.distance <= 800)
+            assert((node.distance <= 300 and node.npc == s.id) or row.addedKills > 0)
+        end
+        assert(row.excludedCount + row.routeKills == #ns.Routes.Nodes(s.id))
+    end
+end)
+
+test('ultimate brings in nearby mobs worth killing when respawn waiting dominates', function()
+    -- At 1000 kills/h the anchor core alone mostly waits for respawns, so extra
+    -- locations are nearly free and the greedy step must take some of them.
+    local row = ns.Routes.Evaluate(spot(5425), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    assert(row.addedKills > 0)
+    local others = 0
+    for _, m in ipairs(row.members) do if m.id ~= 5425 then others = others + 1 end end
+    assert(others > 0, 'no neighbouring NPC was added')
+end)
+
+test('neighbours above the level limit are excluded and low skill means loot only', function()
+    local row = ns.Routes.Evaluate(spot(3099), {level = 7, skill = 30, faction = 'Horde'}, {mode = 'ultimate', killsPerHour = 1000})
+    for _, m in ipairs(row.members) do assert(m.id ~= 3245, 'level 16 Plainstrider used by a level 7') end
+    local barrens = ns.Routes.Evaluate(spot(3256), {level = 18, skill = 80, faction = 'Horde'}, {mode = 'ultimate', killsPerHour = 1000})
+    assert(barrens.eligible)
+    for _, m in ipairs(barrens.members) do
+        if m.id == 3426 or m.id == 3245 then assert(not m.skinBlocked) end
+        if m.id == 3240 then assert(m.skinBlocked and m.requiredSkill == 90) end
+    end
+    local full = ns.Routes.Evaluate(spot(3256), {level = 18, skill = 80, faction = 'Horde'}, {coreOnly = true, killsPerHour = 60})
+    for _, m in ipairs(full.members) do assert(m.id ~= 3240 or m.skinBlocked) end
+end)
+
+test('unavailable routes are listed only on request and still valued', function()
+    local profile = {level = 10, skill = 50, faction = 'Horde'}
+    local rows = ns.Routes.Rank(profile, {mode = 'ultimate', killsPerHour = 60})
+    for _, r in ipairs(rows) do assert(r.eligible) end
+    local all = ns.Routes.Rank(profile, {mode = 'ultimate', killsPerHour = 60, showLocked = true})
+    assert(#all > #rows and #all <= ns.Routes.MAX_ROUTES + ns.Routes.MAX_LOCKED and #rows <= ns.Routes.MAX_ROUTES)
+    local seenLocked = false
+    for i, r in ipairs(all) do
+        if not r.eligible then
+            seenLocked = true
+            assert(r.reason and r.reason ~= '' and r.perHour > 0)
+        else assert(not seenLocked, 'eligible row after locked row') end
+        if i > 1 and all[i - 1].eligible == r.eligible then assert(all[i - 1].perHour >= r.perHour) end
+    end
+end)
+
+test('missing prices and vendor-only mode are handled without zeros', function()
+    local real = ns.Prices.Quote
+    ns.Prices.Quote = function(id, ...)
+        if id == 2318 then return nil end
+        return real(id, ...)
+    end
+    local row = ns.Routes.Evaluate(spot(547), P60H, {coreOnly = true, killsPerHour = 60})
+    ns.Prices.Quote = real
+    assert(row.missing > 0)
+    for _, d in ipairs(row.details) do
+        if d.item.id == 2318 then assert(d.price == nil and d.expected == nil and d.expectedQuantity > 0) end
+    end
+    local vendor = ns.Routes.Evaluate(spot(547), P60H, {mode = 'ultimate', killsPerHour = 60, vendorOnly = true})
+    assert(vendor.auction == 0 and close(vendor.vendor, vendor.routeValue))
+    for _, d in ipairs(vendor.details) do assert(d.route == 'vendor') end
+end)
+
+test('results are deterministic', function()
+    local a = ns.Routes.Rank(P60H, {mode = 'ultimate', killsPerHour = 90, showLocked = true})
+    local b = ns.Routes.Rank(P60H, {mode = 'ultimate', killsPerHour = 90, showLocked = true})
+    for i = 1, #a do
+        assert(a[i].spot.id == b[i].spot.id and a[i].perHour == b[i].perHour and a[i].routeKills == b[i].routeKills)
+        for j = 1, #a[i].order do assert(a[i].order[j].index == b[i].order[j].index) end
+    end
+end)
+
+test('ranking every route stays fast enough for UI refreshes', function()
+    local started = os.clock()
+    for _ = 1, 3 do
+        ns.Routes.ClearCache()
+        ns.Routes.Rank(P60H, {mode = 'ultimate', killsPerHour = 20, showLocked = true})
+        ns.Routes.Rank(P60H, {mode = 'ultimate', killsPerHour = 60, showLocked = true})
+        ns.Routes.Rank(P60H, {mode = 'ultimate', killsPerHour = 1000, showLocked = true})
+    end
+    local each = (os.clock() - started) / 9
+    print(string.format('    average Rank() over all spots: %.1f ms', each * 1000))
+    assert(each < 0.25, 'Rank() too slow: ' .. each)
+end)
+
+test('UI renders full and ultimate modes without errors', function()
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    ns.UI:CreateMinimap()
+    NgcFarmMinimapButton.scripts.OnClick()
+    local panel = ns.UI.panel
+    assert(panel:IsShown())
+    NgcFarmDB.mode = 'full' -- saved value from before the merge
+    ns.UI:Refresh()
+    assert(NgcFarmDB.mode == 'ultimate' and panel.listTitle:GetText() == 'FARM AREAS')
+    assert(panel.modeButtons.single:GetText():find('Single Mob', 1, true) and panel.modeButtons.ultimate:GetText():find('Extended Farm', 1, true))
+    assert(panel.status:GetText():find('| Extended Farm |', 1, true), panel.status:GetText())
+    assert(panel.modeButtons.full == nil)
+    for _, mode in ipairs({'single', 'ultimate', 'single', 'ultimate'}) do
+        panel.modeButtons[mode].scripts.OnClick()
+        assert(NgcFarmDB.mode == mode)
+        assert(panel.rows[1]:IsShown() and panel.stats:IsShown(), mode .. ' produced no rows')
+        if mode ~= 'single' then
+            assert(panel.listTitle:GetText() == 'FARM AREAS')
+            assert(panel.rows[1].value:GetText():find('/h', 1, true))
+            assert(panel.members:IsShown() and panel.members.rows[1]:IsShown())
+            assert(panel.cards[3].value:GetText():find('spawns', 1, true) and not panel.rows[1].value:GetText():find(' yd', 1, true))
+            panel.notesButton.scripts.OnClick()
+            assert(panel.notes:GetText():find('Extended Farm starts', 1, true))
+            local chosen
+            for _, b in ipairs(panel.rows) do if b.row and b.row.spot.id == panel.selected then chosen = b.row end end
+            assert(chosen and #NgcFarmDB.routeNPCs == #chosen.members, 'route NPCs not published to markers')
+            panel.notesButton.scripts.OnClick()
+            panel.rows[2].scripts.OnClick(panel.rows[2])
+            assert(panel.selected == panel.rows[2].row.spot.id)
+        end
+    end
+    panel.manual = true; panel.skill:SetText('0'); ns.UI:Refresh()
+    assert(panel.detail:GetText():find('No available farm areas', 1, true))
+    panel.locked:SetChecked(true); ns.UI:Refresh()
+    assert(panel.warnings:IsShown() and panel.warnings:GetText():find('Unavailable', 1, true))
+    panel.sessionButton.scripts.OnClick()
+    assert(NgcFarmSessionHUD and NgcFarmSessionHUD:IsShown())
+end)
+
+local function mockWorldMap()
+    -- Linear world->map transform for a 20 000-yard square around the route.
+    WorldMapFrame = CreateFrame(); WorldMapFrame.mapID = 1429
+    function WorldMapFrame:GetMapID() return self.mapID end
+    function WorldMapFrame:OnMapChanged() end
+    WorldMapFrame.ScrollContainer = {Child = CreateFrame()}
+    WorldMapFrame.ScrollContainer.Child:SetSize(1000, 700)
+    function CreateVector2D(x, y) return {x = x, y = y, GetXY = function(v) return v.x, v.y end} end
+    function hooksecurefunc(t, k, fn) local o = t[k]; t[k] = function(...) o(...); fn(...) end end
+    NgcFarmDB.areaStyle = 'circles'          -- pin-count tests use circles; outline has its own checks
+    C_Map = {GetMapPosFromWorldPos = function(instance, v, mapID)
+        if instance ~= mapCenter.map then return nil end
+        return mapID, CreateVector2D(.5 - (v.y - mapCenter.y) / 20000, .5 - (v.x - mapCenter.x) / 20000)
+    end}
+end
+
+test('world map draws the farm area around spawns (no paths) and the example NPC area', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    mockWorldMap()
+    local O = ns.MapOverlay
+    mapCenter = ns.RouteData.routes[5425]
+    O:Install()
+    local route = ns.Routes.Evaluate(spot(5425), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    O:SetRow(route)
+    assert(O.drawn.pins == 0, 'disabled by default')
+    O:SetEnabled(true)
+    assert(O.drawn.pins == #route.order and O.drawn.lines == 0, O.drawn.pins .. '/' .. O.drawn.lines)
+    assert(O.pins[1].width >= 4 and O.pins[1].width == O.pins[1].height, 'round spawn area sized from yards')
+    assert(O:SetRadius(100) and NgcFarmDB.areaYards == 100 and O.Radius() == 100)
+    O:SetRadius(500); assert(NgcFarmDB.areaYards == 100, 'clamped')
+    O:SetRadius(1); assert(NgcFarmDB.areaYards == 5)
+    assert(not O:SetRadius('abc') and NgcFarmDB.areaYards == 5)
+    NgcFarmDB.areaYards = nil; O:Refresh()
+    -- Outline style: one closed outline per group of spawns, no circles.
+    O:SetRow(route); O:SetStyle('outline')
+    assert(NgcFarmDB.areaStyle == 'outline' and O.drawn.pins == 0 and O.drawn.lines >= 12, 'outline drawn: ' .. O.drawn.lines)
+    local polys = O.Outlines(route, (O.Points(route)), O.Radius())
+    local edges, members = 0, 0
+    for _, poly in ipairs(polys) do edges = edges + #poly; members = members + poly.count end
+    assert(#polys == 1 and members == #route.order and O.drawn.lines == edges, 'one connected outline, one edge per side')
+    for _, p in ipairs((O.Points(route))) do      -- every spawn lies inside some outline
+        local inside = false
+        for _, poly in ipairs(polys) do
+            local ok = true
+            for i = 1, #poly do
+                local a, b = poly[i], poly[i % #poly + 1]
+                if (b[1] - a[1]) * (p.y - a[2]) - (b[2] - a[2]) * (p.x - a[1]) < -1e-6 then ok = false; break end
+            end
+            if ok then inside = true; break end
+        end
+        assert(inside, 'spawn outside its outline')
+    end
+    O:SetStyle('circles'); assert(O.drawn.lines == 0 and O.drawn.pins == #route.order)
+    NgcFarmDB.areaStyle = nil; assert(O.Style() == 'outline', 'outline is the default')
+    NgcFarmDB.areaStyle = 'circles'
+    for i = 1, #route.order do
+        local p = O.pins[i]
+        assert(p.point[4] >= 0 and p.point[4] <= 1000 and p.point[5] <= 0 and p.point[5] >= -700)
+    end
+    local single = ns.Recommendations.Evaluate(spot(5425), P60H, {})
+    O:SetRow(single)
+    local anchors = 0
+    for _, n in ipairs(ns.Routes.Nodes(5425)) do if n.npc == 5425 then anchors = anchors + 1 end end
+    assert(O.drawn.pins == anchors and O.drawn.lines == 0)
+    mapCenter = {map = 0, x = 0, y = 0}           -- other continent: nothing drawn
+    O:Refresh(); assert(O.drawn.pins == 0)
+    mapCenter = ns.RouteData.routes[5425]
+    WorldMapFrame:OnMapChanged(); assert(O.drawn.pins == anchors, 'redraws on map change')
+    WorldMapFrame:Hide(); O:Refresh(); assert(O.drawn.pins == 0)
+    WorldMapFrame:Show(); O:SetEnabled(false); assert(O.drawn.pins == 0 and NgcFarmDB.mapOverlay == false)
+end)
+
+test('map drawing survives swapped axes, a missing API and a reload', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    mockWorldMap()
+    local O = ns.MapOverlay
+    mapCenter = ns.RouteData.routes[7458]
+    local route = ns.Routes.Evaluate(spot(7458), P60H, {mode = 'ultimate', killsPerHour = 60})
+    local expected = #route.order
+    O:SetEnabled(true); O:SetRow(route)
+    assert(O.drawn.pins == expected and O.converter.method == 'api' and not O.converter.swap)
+    local reference = {O.pins[1].point[4], O.pins[1].point[5]}
+    -- A client whose API expects the axes the other way round.
+    local api = C_Map.GetMapPosFromWorldPos
+    C_Map.GetMapPosFromWorldPos = function(i, v, m) return api(i, CreateVector2D(v.y, v.x), m) end
+    O:Refresh()
+    assert(O.drawn.pins == expected and O.converter.swap, 'swapped axes not detected')
+    assert(O.pins[1].point[4] == reference[1] and O.pins[1].point[5] == reference[2])
+    -- No GetMapPosFromWorldPos: use the map corners from GetWorldPosFromMapPos.
+    C_Map.GetMapPosFromWorldPos = nil
+    C_Map.GetWorldPosFromMapPos = function(mapID, v)
+        return mapCenter.map, CreateVector2D(mapCenter.x + 10000 - 20000 * v.y, mapCenter.y + 10000 - 20000 * v.x)
+    end
+    O:Refresh()
+    assert(O.drawn.pins == expected and O.converter.method == 'corners', 'corner fallback failed')
+    assert(math.abs(O.pins[1].point[4] - reference[1]) < 1e-6 and math.abs(O.pins[1].point[5] - reference[2]) < 1e-6)
+    -- After /reload: no row in memory, rebuilt from the saved spot.
+    assert(NgcFarmDB.mapSpot == 7458)
+    NgcFarmDB.mode = 'ultimate'; NgcFarmDB.killsPerHour = 60
+    O.row = nil
+    function UnitLevel() return 60 end
+    O:Refresh()
+    assert(O.row and O.row.spot.id == 7458 and O.drawn.pins > 1, 'nothing drawn after reload')
+    local lines = {}
+    O:Diagnose(function(text) lines[#lines + 1] = text end)
+    assert(#lines >= 8 and lines[1]:find('enabled: yes', 1, true) and lines[2]:find('Ice Thistle Yeti', 1, true))
+    SlashCmdList.NGCFARM('map')
+    assert(messages[#messages]:find('Last drawing', 1, true))
+end)
+
+test('OpenMap stitched map: canvas positions, art level, view updates and menu toggle', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    mockWorldMap()
+    C_Map = nil                                   -- OpenMap path must not need Blizzard's APIs
+    local callbacks, toggles, calls = {}, {}, {}
+    OpenMapAPI = {
+        IsStitched = function() return stitched end,
+        ArtTopLevel = function() return 600 end,
+        RegisterCallback = function(owner, event, fn) callbacks[event] = fn end,
+        RegisterMenuToggle = function(owner, spec) toggles[#toggles + 1] = {owner = owner, spec = spec} end,
+        CanvasFromWorldPos = function(continent, x, y)
+            calls[#calls + 1] = {continent, x, y}
+            return 1.5 - (y - mapCenter.y) / 4000 + shift, .5 - (x - mapCenter.x) / 4000
+        end,
+    }
+    stitched, shift = true, 0
+    NgcFarmDB.mapOverlay = false
+    mapCenter = ns.RouteData.routes[767]
+    local O = ns.MapOverlay
+    O:Install()
+    assert(callbacks.OpenMap_ViewChanged and callbacks.OpenMap_StitchedChanged)
+    assert(#toggles == 1 and toggles[1].owner == 'NgcFarm' and toggles[1].spec.id == 'farmArea')
+    local route = ns.Routes.Evaluate(spot(767), P60H, {mode = 'ultimate', killsPerHour = 60})
+    O:SetRow(route)
+    assert(O.drawn.pins == 0)
+    toggles[1].spec.set(true)
+    assert(toggles[1].spec.get() == true and NgcFarmDB.mapOverlay == true)
+    assert(O.drawn.pins == #route.order and O.drawn.lines == 0 and O.converter.method == 'openmap')
+    assert(O.frame.level == 610, 'drawing must sit above OpenMap art')
+    assert(calls[1][1] == mapCenter.map and calls[1][2] == mapCenter.x + route.order[1].x, 'world x/y passed as in spawn data')
+    local before = O.pins[1].point[4]
+    assert(before > 1000, 'points past the host map are kept on a stitched map')
+    shift = .1; callbacks.OpenMap_ViewChanged()
+    assert(math.abs(O.pins[1].point[4] - before - 100) < 1e-6, 'view change redraws')
+    stitched = false; callbacks.OpenMap_StitchedChanged(false)
+    assert(O.drawn.pins == 0, 'Blizzard map without C_Map: nothing to place')
+    local lines = {}
+    O:Diagnose(function(t) lines[#lines + 1] = t end)
+    assert(table.concat(lines, '\n'):find('OpenMap: yes, stitched map: NO', 1, true))
+    toggles[1].spec.set(false); assert(NgcFarmDB.mapOverlay == false)
+    OpenMapAPI = nil
+end)
+
+test('minimap draws nearby route points around the player, with rotation', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    local O = ns.MapOverlay
+    NgcFarmDB.areaStyle = 'circles'
+    Minimap:SetSize(140, 140); Minimap:Show()
+    function Minimap:GetZoom() return 0 end
+    local cvars = {minimapZoom = '0', rotateMinimap = '0'}
+    function GetCVar(k) return cvars[k] end
+    facing = 0
+    function GetPlayerFacing() return facing end
+    local data = ns.RouteData.routes[113]
+    local px, py = data.x, data.y
+    function UnitPosition() return px, py, 0, data.map end
+    NgcFarmDB.minimapRoute = false
+    local route = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 60})
+    O:SetRow(route)
+    assert(O.mini.drawn.pins == 0, 'off by default')
+    O:SetMinimapEnabled(true)
+    local small = O.mini.pins[1] and O.mini.pins[1].width
+    O:SetRadius(60)
+    assert(small and O.mini.pins[1].width > small and O.mini.rings[1].width == O.mini.pins[1].width, 'bigger radius, bigger circles with a border')
+    NgcFarmDB.areaYards = nil; O:UpdateMinimap(true)
+    O:SetStyle('outline')
+    assert(O.mini.drawn.pins == 0 and O.mini.drawn.lines > 0 and not O.mini.pins[1]:IsShown(), 'minimap outline')
+    O:SetStyle('circles'); assert(O.mini.drawn.lines == 0 and O.mini.drawn.pins > 0)
+    local radius = (466 + 2 / 3) / 2
+    local expected = 0
+    for _, n in ipairs(route.order) do if (n.x * n.x + n.y * n.y) <= .9 * radius * radius then expected = expected + 1 end end
+    assert(expected > 0 and O.mini.drawn.pins == expected, O.mini.drawn.pins .. ' vs ' .. expected)
+    -- One synthetic point due north of the player: straight up, or to the right when facing west.
+    O.row = {spot = spot(113), mode = 'ultimate', order = {{x = 100, y = 0, npc = 113}}}
+    O:UpdateMinimap(true)
+    local pin = O.mini.pins[1]
+    assert(O.mini.drawn.pins == 1 and math.abs(pin.point[4]) < 1e-9 and math.abs(pin.point[5] - 100 / radius * 70) < 1e-9)
+    cvars.rotateMinimap = '1'; facing = math.pi / 2
+    O:UpdateMinimap(true)
+    assert(math.abs(pin.point[4] - 100 / radius * 70) < 1e-9 and math.abs(pin.point[5]) < 1e-9, 'rotation')
+    -- Moving away hides it; unchanged position skips work; other continent or secret position hides all.
+    px = px + 1000; O:UpdateMinimap(false); assert(O.mini.drawn.pins == 0)
+    px = data.x; O:UpdateMinimap(false); assert(O.mini.drawn.pins == 1)
+    local last = O.mini.last; O:UpdateMinimap(false); assert(O.mini.last == last)
+    function UnitPosition() return px, py, 0, 1 - data.map end
+    O:UpdateMinimap(false); assert(O.mini.drawn.pins == 0)
+    function issecretvalue(v) return v == 'secret' end
+    function UnitPosition() return 'secret', 'secret', 0, data.map end
+    O:UpdateMinimap(true); assert(O.mini.drawn.pins == 0)
+    issecretvalue = nil
+    function UnitPosition() return px, py, 0, data.map end
+    O:UpdateMinimap(true); assert(O.mini.drawn.pins == 1)
+    O:SetMinimapEnabled(false); assert(O.mini.drawn.pins == 0 and NgcFarmDB.minimapRoute == false)
+end)
+
+test('no-Skinning mode values loot only and drops the Skinning requirement', function()
+    local noSkillProfile = {level = 60, faction = 'Horde'}           -- skill nil: profession not learned
+    local single = ns.Recommendations.Evaluate(spot(2505), noSkillProfile, {noSkinning = true})
+    assert(single.eligible and single.noSkinning and single.skin == 0 and single.total == single.loot)
+    for _, d in ipairs(single.details) do assert(d.section == 'loot') end
+    local normal = ns.Recommendations.Evaluate(spot(2505), noSkillProfile, {})
+    assert(not normal.eligible and normal.reason == 'Skinning skill unavailable')
+    local withSkin = ns.Recommendations.Evaluate(spot(2505), P60H, {})
+    assert(withSkin.loot == single.loot and withSkin.total > single.total)
+    local route = ns.Routes.Evaluate(spot(2505), noSkillProfile, {mode = 'ultimate', killsPerHour = 60, noSkinning = true})
+    assert(route.eligible and route.noSkinning and route.skin == 0 and route.routeValue == route.loot and route.perHour > 0)
+    for _, d in ipairs(route.details) do assert(d.section == 'loot') end
+    local rows = ns.Routes.Rank({level = 60, faction = 'Alliance'}, {mode = 'ultimate', killsPerHour = 60, noSkinning = true})
+    assert(#rows > 0, 'no Skinning skill still gives routes')
+end)
+
+test('history tab lists sessions with totals and deletes a record', function()
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.history, NgcFarmDB.historyNextID = {}, 1
+    local H = ns.History
+    H.Add({started = 1, seconds = 3600, total = 100000, xp = 5000, zone = 'Durotar', spot = 'Dire Mottled Boar', mode = 'ultimate'})
+    H.Add({started = 2, seconds = 1800, total = 20000, xp = 0, zone = 'Tanaris', unknown = 2})
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.tab == 'farming' and not panel.history:IsShown())
+    panel.tabs.history.scripts.OnClick()
+    local h = panel.history
+    assert(panel.tab == 'history' and h:IsShown() and panel.tabs.history:GetText():find('History', 1, true))
+    assert(h.rows[1]:IsShown() and h.rows[2]:IsShown() and h.empty:IsShown() == false)
+    assert(h.rows[1].date:GetText() == 'D2' and h.rows[1].value:GetText():find('*', 1, true), 'newest first')
+    assert(h.rows[2].place:GetText() == 'Dire Mottled Boar (area)  •  Durotar' and h.rows[2].xp:GetText() == '5,000 XP')
+    assert(h.rows[2].rate:GetText() == '10|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h' and h.rows[2].time:GetText() == '1:00')
+    local summary = h.summary:GetText()
+    assert(summary:find('Sessions: 2', 1, true) and summary:find('Time: 1:30 h', 1, true) and summary:find('Value: 12|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t', 1, true), summary)
+    assert(summary:find('Average: 8|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true) and summary:find('Best: 10|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true))
+    -- Merge: tick two rows, the button enables, one merged record remains.
+    assert(not h.merge.enabledState and h.merge:GetText() == 'Merge selected (0)')
+    h.rows[1].pick:SetChecked(true); h.rows[1].pick.scripts.OnClick(h.rows[1].pick)
+    assert(h.merge:GetText() == 'Merge selected (1)' and h.merge.enabledState == false)
+    h.rows[2].pick:SetChecked(true); h.rows[2].pick.scripts.OnClick(h.rows[2].pick)
+    assert(h.merge:GetText() == 'Merge selected (2)' and h.merge.enabledState == true)
+    h.merge.scripts.OnClick()
+    assert(#H.List() == 1 and h.rows[1]:IsShown() and not h.rows[2]:IsShown())
+    assert(h.rows[1].place:GetText():find('(2 merged)', 1, true) and h.rows[1].time:GetText() == '1:30')
+    assert(h.summary:GetText():find('Sessions: 1', 1, true) and h.merge:GetText() == 'Merge selected (0)')
+    assert(not h.rows[1].pick:GetChecked())
+    H.Add({started = 3, seconds = 60, total = 1})
+    ns.UI:RefreshHistory()
+    h.rows[1].delete.scripts.OnClick(h.rows[1].delete)
+    assert(#H.List() == 1 and not h.rows[2]:IsShown() and h.summary:GetText():find('Sessions: 1', 1, true))
+    h.rows[1].delete.scripts.OnClick(h.rows[1].delete)
+    assert(#H.List() == 0 and h.empty:IsShown() and h.summary:GetText() == 'No saved sessions yet.')
+    -- A session stopped while the tab is open appears without reopening it.
+    ns.Session.Start(true); SlashCmdList.NGCFARM('add 8170 1'); clock = clock + 600
+    SlashCmdList.NGCFARM('stop')
+    assert(h.rows[1]:IsShown() and h.summary:GetText():find('Sessions: 1', 1, true))
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.tab == 'farming' and not h:IsShown() and panel.rows[1]:IsShown())
+    -- No Skinning checkbox: persists, labels the results and hides the Skinning table.
+    panel.modeButtons.single.scripts.OnClick()
+    panel.noSkin:SetChecked(true); panel.noSkin.scripts.OnClick(panel.noSkin)
+    assert(NgcFarmDB.noSkinning == true and panel.status:GetText():find('(loot only)', 1, true))
+    assert(not panel.groups.skin:IsShown() and panel.groups.loot:IsShown())
+    assert(panel.detail:GetText():find('Loot only (no Skinning)', 1, true) and panel.rows[1].subtitle:GetText():find('Loot only', 1, true))
+    panel.manual = true; panel.skill:SetText(''); ns.UI:Refresh()
+    assert(panel.rows[1]:IsShown() and not panel.status:GetText():find('Skinning skill unavailable', 1, true))
+    panel.noSkin:SetChecked(false); panel.noSkin.scripts.OnClick(panel.noSkin)
+    assert(NgcFarmDB.noSkinning == false and panel.status:GetText():find('Skinning skill unavailable', 1, true))
+    panel.skill:SetText('300'); panel.noSkin:SetChecked(true); panel.modeButtons.ultimate.scripts.OnClick()
+    assert(panel.detail:GetText():find('Loot only (no Skinning)', 1, true) and not panel.groups.skin:IsShown())
+    panel.noSkin:SetChecked(false); panel.noSkin.scripts.OnClick(panel.noSkin)
+end)
+
+test('Auctionator price source: prices, ages, availability and status', function()
+    local P = ns.Prices
+    assert(P.Source() == 'blackthornes')
+    local bts = P.Market(8170)
+    NgcFarmDB.priceSource = 'auctionator'
+    local price, err = P.Market(8170)
+    assert(price == nil and err == 'auctionator-unavailable', 'no silent fallback to Blackthornes')
+    assert(P.DataStatus().unavailable and not P.SourceAvailable('auctionator'))
+    local ages = {[8170] = 0, [2318] = 3}
+    Auctionator = {API = {v1 = {
+        GetAuctionPriceByItemID = function(caller, id) assert(caller == 'NgcFarm'); return ({[8170] = 2500, [2318] = 90})[id] end,
+        GetAuctionAgeByItemID = function(_, id) return ages[id] end,
+    }}}
+    P.InvalidateStatus()
+    local value, meta = P.Market(8170)
+    assert(value == 2500 and meta.source == 'Auctionator' and meta.days == 0 and not meta.stale)
+    assert(select(2, P.Market(2318)).stale and P.Market(4304) == nil)
+    local q = P.Quote(8170, 2, 1, .05)
+    assert(q.auctionNet == math.floor(5000 * .95) and q.route == 'auction')
+    local d = P.DataStatus()
+    assert(d.source == 'auctionator' and d.days == 0 and d.priced == 2 and d.tracked > 10)
+    ages[8170] = 5; P.InvalidateStatus()
+    assert(P.DataStatus().days == 3)
+    NgcFarmDB.priceSource = 'blackthornes'; P.InvalidateStatus()
+    assert(P.Market(8170) == bts and P.Source() == 'blackthornes')
+    Auctionator = nil
+end)
+
+test('options tab holds every setting and switches the price source', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.priceSource = nil; NgcFarmDB.fee = .05
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick()
+    assert(panel.tab == 'options' and panel.options:IsShown() and not panel.history:IsShown())
+    for _, key in ipairs({'vendor', 'noSkin', 'locked', 'map', 'minimap', 'fee'}) do assert(panel[key], key .. ' missing') end
+    assert(panel.sourceButtons.blackthornes:GetText():find('» Blackthornes TS', 1, true))
+    assert(panel.sourceNote:GetText():find('Auctionator: |cffff8a7anot loaded', 1, true))
+    assert(panel.fee:GetText() == '5' and panel.areaYards:GetText() == '25')
+    panel.areaYards:SetText('40'); panel.areaYards.scripts.OnEnterPressed(panel.areaYards)
+    assert(NgcFarmDB.areaYards == 40 and panel.areaYards:GetText() == '40')
+    panel.areaYards:SetText('0'); panel.areaYards.scripts.OnEnterPressed(panel.areaYards)
+    assert(NgcFarmDB.areaYards == 5 and panel.areaYards:GetText() == '5')
+    NgcFarmDB.areaYards = nil
+    panel.styleButtons.outline.scripts.OnClick()
+    assert(NgcFarmDB.areaStyle == 'outline' and panel.styleButtons.outline:GetText():find('» Outline', 1, true))
+    panel.styleButtons.circles.scripts.OnClick()
+    assert(NgcFarmDB.areaStyle == 'circles' and panel.styleButtons.circles:GetText():find('» Circle', 1, true))
+    panel.fee:SetText('10'); panel.fee.scripts.OnEnterPressed(panel.fee)
+    assert(NgcFarmDB.fee == .1 and panel.fee:GetText() == '10')
+    panel.fee:SetText('250'); panel.fee.scripts.OnEnterPressed(panel.fee)
+    assert(NgcFarmDB.fee == .1 and panel.fee:GetText() == '10', 'invalid fee rejected')
+    Auctionator = {API = {v1 = {GetAuctionPriceByItemID = function() return 1000 end, GetAuctionAgeByItemID = function() return 1 end}}}
+    panel.sourceButtons.auctionator.scripts.OnClick()
+    assert(NgcFarmDB.priceSource == 'auctionator' and panel.sourceButtons.auctionator:GetText():find('» Auctionator', 1, true))
+    ns.UI:Refresh()
+    assert(panel.dataStatus:GetText():find('AH prices (Auctionator): newest 1 day old', 1, true), panel.dataStatus:GetText())
+    panel.vendor:SetChecked(true); panel.vendor.scripts.OnClick(panel.vendor)
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.tab == 'farming' and not panel.options:IsShown() and NgcFarmDB.vendorOnly == true)
+    assert(panel.status:GetText():find('AH cut 10%', 1, true))
+    panel.vendor:SetChecked(false); panel.vendor.scripts.OnClick(panel.vendor)
+    assert(NgcFarmDB.vendorOnly == false)
+    NgcFarmDB.priceSource = 'blackthornes'; NgcFarmDB.fee = .05; Auctionator = nil
+    ns.Prices.InvalidateStatus()
+end)
+
+test('Extended Farm list has Farm areas and Custom tabs with recorded farms', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.customFarms, NgcFarmDB.customNextID = 'single', nil, {}, 1
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(not panel.listTabs.routes:IsShown() and panel.listTitle:IsShown(), 'no list tabs in Single Mob')
+    panel.modeButtons.ultimate.scripts.OnClick()
+    assert(panel.listTabs.routes:IsShown() and panel.listTabs.custom:GetText():find('Custom (0)', 1, true))
+    panel.listTabs.custom.scripts.OnClick()
+    assert(NgcFarmDB.listTab == 'custom' and not panel.rows[1]:IsShown())
+    assert(panel.detail:GetText():find('No recorded farms yet', 1, true))
+    NgcFarmDB.customFarms[1] = {id = 7, name = 'Tanaris D1', zone = 'Tanaris', started = 1, map = 1, seconds = 1800, xp = 9000,
+        kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}, {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}},
+        path = {{-7170, -3360}, {-7190, -3380}}, items = {[4304] = 12, [8170] = 2},
+        npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}, {id = 5422, name = 'Scorpid Hunter', count = 1}}}
+    ns.UI:Refresh()
+    local b = panel.rows[1]
+    assert(b:IsShown() and b.row.custom and b.title:GetText():find('Tanaris D1', 1, true) and b.value:GetText():find('4 kills/h', 1, true))
+    assert(panel.listTabs.custom:GetText():find('Custom (1)', 1, true) and panel.status:GetText():find('1 custom farms', 1, true))
+    assert(panel.routeTitle:GetText():find('custom farm (recorded)', 1, true) and panel.cards[2].value:GetText() == '4')
+    assert(panel.cards[3].value:GetText() == '18,000' and panel.groups.loot:IsShown() and panel.groups.loot.rows[1].data.item.id == 8170 or panel.groups.loot.rows[1].data.item.id == 4304)
+    assert(panel.members.rows[1].value:GetText() == '1 kills' and panel.customDelete:IsShown())
+    assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
+    panel.customDelete.scripts.OnClick(panel.customDelete)
+    assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown())
+    panel.listTabs.routes.scripts.OnClick()
+    assert(NgcFarmDB.listTab == 'routes' and panel.rows[1]:IsShown() and not panel.rows[1].row.custom)
+    panel.tabs.options.scripts.OnClick()
+    panel.recording:SetChecked(true); panel.recording.scripts.OnClick(panel.recording)
+    assert(NgcFarmDB.recording == true)
+    panel.recording:SetChecked(false); panel.recording.scripts.OnClick(panel.recording)
+    panel.tabs.farming.scripts.OnClick()
+end)
+
+test('drop/spawn data line reads the last source check in local time', function()
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    date = os.date
+    local now = os.time({year = 2026, month = 11, day = 23, hour = 21, min = 0})
+    time = function(t) if t then return os.time(t) end return now end
+    local offset = os.time(os.date('*t', now)) - os.time(os.date('!*t', now))
+    ns.RouteData.spawnsChecked, ns.RouteData.lootChecked = '2026-11-23 19:55Z', '2026-11-23 17:45Z'
+    local expected = os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = 19, min = 55}) + offset)
+    local text = ns.UI:DataBaseText()
+    assert(text:find('spawns checked ' .. expected, 1, true) and text:find('|cff8f8f94', 1, true), text)
+    assert(not text:find('update_data', 1, true))
+    ns.RouteData.spawnsChecked = '2026-09-01 10:00Z'                     -- older than 30 days
+    text = ns.UI:DataBaseText()
+    assert(text:find('|cffffd27a', 1, true) and text:find('run tools/update_data.py', 1, true), text)
+    ns.RouteData.spawnsChecked, ns.RouteData.lootChecked = nil, nil      -- old data without stamps
+    assert(ns.UI:DataBaseText():find('Drops/spawns: checked ' .. ns.RouteData.checked, 1, true))
+end)
+
+test('main window shows the age of the AH data and toggles the map', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    mockWorldMap(); mapCenter = ns.RouteData.routes[113]
+    function date(_, t) return 'D' .. t end
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    local text = panel.dataStatus:GetText()
+    assert(text:find('AH prices: D1795284491', 1, true) and text:find('imported snapshot', 1, true), text)
+    assert(text:find('(0 min ago', 1, true) and not text:find('outdated', 1, true))
+    assert(text:find('Drops/spawns: wowforeverfriends.org, spawns checked ', 1, true), text)
+    BlackthornesTSDB = {prices = {['CAMWOW EU5 Realm 6 PvP-Horde'] = {[2318] = {market = 1, seen = 1795284498}}}}
+    ns.UI:Refresh()
+    assert(not panel.dataStatus:GetText():find('live', 1, true), 'live table is re-read at most every 30 s')
+    clock = clock + 31; ns.UI:Refresh()
+    text = panel.dataStatus:GetText()
+    assert(text:find('D1795284498 (0 min ago, live Blackthornes scan)', 1, true) and not text:find('snapshot', 1, true), text)
+    function time() return 1795284500 + 3 * 86400 end
+    clock = clock + 31; ns.UI:Refresh()
+    assert(panel.dataStatus:GetText():find('outdated, scan the AH', 1, true))
+    function UnitFactionGroup() return 'Alliance' end
+    ns.UI:Refresh()
+    assert(panel.dataStatus:GetText():find('none for CAMWOW EU5 Realm 6 PvP-Alliance', 1, true))
+    function UnitFactionGroup() return 'Horde' end
+    panel.map:SetChecked(true); panel.map.scripts.OnClick(panel.map)
+    assert(NgcFarmDB.mapOverlay == true and ns.MapOverlay.row ~= nil)
+    panel.minimap:SetChecked(true); panel.minimap.scripts.OnClick(panel.minimap)
+    assert(NgcFarmDB.minimapRoute == true)
+    panel.minimap:SetChecked(false); panel.minimap.scripts.OnClick(panel.minimap)
+    assert(NgcFarmDB.minimapRoute == false)
+end)
+
+test('real gold: coins from chat, corpse loot vs Skinning, kills and busy time', function()
+    local T, S = ns.Tracker, ns.Session
+    BlackthornesTSDB = nil; NgcFarmDB.priceSource = nil; NgcFarmDB.fee = .05
+    NgcFarmDB.observed, NgcFarmDB.calibration, NgcFarmDB.useMeasuredKPH = nil, nil, nil
+    YOU_LOOT_MONEY, GOLD_AMOUNT, SILVER_AMOUNT, COPPER_AMOUNT = 'You loot %s', '%d Gold', '%d Silver', '%d Copper'
+    assert(T.ParseCoins('1 Gold, 2 Silver, 3 Copper') == 10203 and T.ParseCoins('45 Copper') == 45)
+    assert(T.MoneyFromChat('You loot 2 Silver, 5 Copper') == 205 and T.MoneyFromChat('Thrall loots 5 Gold') == 0)
+    S.Start(true)
+    local ev = function(name, a, b, c) T._events.scripts.OnEvent(T._events, name, a, b, c) end
+    -- Corpse: 2 Linen Cloth + 37 copper. Then Skinning: 1 Light Leather.
+    local window
+    function GetNumLootItems() return #window end
+    function GetLootSlotLink(i) return window[i].id and ('|cffffffff|Hitem:' .. window[i].id .. '::::::::60:::::|h[x]|h|r') end
+    function GetLootSlotType(i) return window[i].money and 2 or 1 end
+    function GetLootSlotInfo(i) return nil, window[i].text, window[i].q end
+    function GetLootSourceInfo(i) return 'Creature-0-1-2-3-113-00A1', window[i].q end
+    window = {{id = 2589, q = 2}, {money = true, q = 37, text = '37 Copper'}}
+    clock = 1000; ev('PLAYER_REGEN_DISABLED'); clock = 1010; ev('PLAYER_REGEN_ENABLED')
+    ev('LOOT_OPENED')
+    clock = 1012; ev('LOOT_CLOSED')
+    coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |cffffffff|Hitem:2589::::::::60:::::|h[Linen Cloth]|h|rx2.')
+    coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot 37 Copper')
+    window = {{id = 2318, q = 1}}
+    ev('UNIT_SPELLCAST_START', 'player', 'cast', 8613); clock = 1014
+    ev('UNIT_SPELLCAST_SUCCEEDED', 'player', 'cast', 8613)
+    ev('LOOT_OPENED'); clock = 1015; ev('LOOT_CLOSED')
+    coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |cffffffff|Hitem:2318::::::::60:::::|h[Light Leather]|h|r.')
+    local s = S.Current()
+    assert(s.kills == 1 and s.skins == 1, 'one corpse, skinned once: ' .. s.kills .. '/' .. s.skins)
+    assert(s.copper == 37 and s.items[2589] == 2 and s.items[2318] == 1 and s.skinItems[2318] == 1 and not s.skinItems[2589])
+    assert(math.abs(s.busy - 15) < 1e-6, 'busy = fight 10 + loot 2 + cast 2 + loot 1, got ' .. s.busy)
+    local r = S.GetReport()
+    assert(r.coins == 37 and r.total == r.items + 37 and r.skinValue > 0 and close(r.lootValue + r.skinValue, r.items),
+        table.concat({r.coins, r.total, r.items, r.skinValue, r.lootValue}, ' '))
+    assert(r.kills == 1 and r.killsPerHour > 0)
+    -- Per-NPC drops from the loot windows.
+    local o = NgcFarmDB.observed[113]
+    assert(o.kills == 1 and o.skins == 1 and o.copper == 37 and o.loot[2589][1] == 1 and o.loot[2589][2] == 2 and o.skin[2318][1] == 1)
+    local rate, trials, qty = T.ObservedRate(113, 2318, 'skin')
+    assert(rate == 1 and trials == 1 and qty == 1)
+    -- Re-opening the same corpse after Skinning is not a new kill.
+    ev('LOOT_OPENED'); assert(s.kills == 1)
+    -- Paused sessions do not count.
+    S.Pause(); coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot 5 Gold'); assert(s.copper == 37)
+    S.Finish()
+    local e = ns.History.List()[1]
+    assert(e.coins == 37 and e.kills == 1 and e.skinValue == r.skinValue and e.total == r.total)
+end)
+
+test('your drop rates blend into the baseline and kill rates calibrate the rankings', function()
+    local T = ns.Tracker
+    BlackthornesTSDB = nil; NgcFarmDB.priceSource = nil; NgcFarmDB.fee = .05
+    NgcFarmDB.observed, NgcFarmDB.calibration, NgcFarmDB.useMeasuredKPH = nil, nil, nil
+    local boar = spot(113)
+    local leather
+    for _, item in ipairs(boar.skin) do if item.id == 2318 then leather = item end end
+    NgcFarmDB.observed = {[113] = {kills = 40, skins = 30, copper = 0, loot = {}, skin = {[2318] = {30, 60}}}}
+    local blended = T.Blend(113, boar.skin, 'skin')
+    local b
+    for _, item in ipairs(blended) do if item.id == 2318 then b = item end end
+    assert(close(b.chance, (leather.chance * 10 + 30) / 40) and close(b.quantity, (leather.quantity * 10 + 60) / 40))
+    assert(b.baseChance == leather.chance and b.observed.drops == 30)
+    assert(T.Blend(113, boar.skin, 'skin') ~= boar.skin and T.Blend(3099, spot(3099).skin, 'skin') == spot(3099).skin)
+    local plain = ns.Recommendations.Evaluate(boar, P60H, {})
+    local mine = ns.Recommendations.Evaluate(boar, P60H, {observed = true})
+    local d, p
+    for _, x in ipairs(mine.details) do if x.item.id == 2318 then d = x end end
+    for _, x in ipairs(plain.details) do if x.item.id == 2318 then p = x end end
+    assert(d.npc == 113 and d.item.observed and d.expected > p.expected, 'more leather than the baseline raises its value')
+    assert(mine.skin ~= plain.skin)
+    -- Below 5 kills nothing changes.
+    NgcFarmDB.observed[113].skins = 4
+    assert(T.Blend(113, boar.skin, 'skin') == boar.skin)
+    -- Calibration.
+    NgcFarmDB.killsPerHour = 70
+    assert(T.KillsPerHour('ultimate') == 70)
+    NgcFarmDB.useMeasuredKPH = true
+    assert(select(2, T.KillsPerHour('ultimate')) == false, 'no data: typed rate')
+    T.AddSample({mode = 'ultimate', kills = 30, busy = 1200}, {elapsed = 1800})
+    T.AddSample({mode = 'single', kills = 3, busy = 100}, {elapsed = 600})       -- too few kills: ignored
+    T.AddSample({mode = 'single', kills = 20, busy = 600}, {elapsed = 1200})
+    local c = T.Calibration()
+    assert(c.sessions == 2 and close(c.base, 50 * 3600 / 1800) and close(c.single, 60))
+    assert(T.KillsPerHour('ultimate') == 100 and T.KillsPerHour('single') == 60)
+    NgcFarmDB.useMeasuredKPH = false
+    assert(T.KillsPerHour('single') == 70)
+end)
+
+test('window shows your drops next to the baseline and your measured kill rate', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    BlackthornesTSDB = nil; NgcFarmDB.priceSource = 'blackthornes'; NgcFarmDB.fee = .05
+    NgcFarmDB.mode, NgcFarmDB.showLocked, NgcFarmDB.killsPerHour = 'single', true, 60
+    NgcFarmDB.observed = {[113] = {kills = 12, skins = 10, copper = 0, loot = {}, skin = {[2318] = {6, 6}}}}
+    NgcFarmDB.calibration = {samples = {{mode = 'single', kills = 40, seconds = 1800, busy = 1200}}}
+    NgcFarmDB.useMeasuredKPH, NgcFarmDB.useObserved = false, false
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.locked:SetChecked(true); panel.selected = 113; ns.UI:Refresh()
+    local found
+    for _, cell in ipairs(panel.groups.skin.rows) do
+        if cell.data and cell.data.item.id == 2318 then found = cell.rate:GetText() end
+    end
+    assert(found and found:find('39.3%', 1, true) and found:find('you 60% (10)', 1, true), tostring(found))
+    assert(panel.kph:GetText() == '60' and panel.kphLabel:GetText() == 'Kills/h (est.)')
+    -- Options: measured kill rate and drop blend.
+    panel.tabs.options.scripts.OnClick()
+    assert(panel.calibrationNote:GetText():find('80 kills/h in Single Mob', 1, true), panel.calibrationNote:GetText())
+    panel.measuredKPH:SetChecked(true); panel.measuredKPH.scripts.OnClick(panel.measuredKPH)
+    panel.observedDrops:SetChecked(true); panel.observedDrops.scripts.OnClick(panel.observedDrops)
+    assert(NgcFarmDB.useMeasuredKPH and NgcFarmDB.useObserved)
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.kph:GetText() == '80' and panel.kphLabel:GetText() == 'Kills/h (yours)' and NgcFarmDB.killsPerHour == 60, panel.kph:GetText() .. '|' .. panel.kphLabel:GetText() .. '|' .. tostring(NgcFarmDB.killsPerHour))
+    panel.measuredKPH:SetChecked(false); panel.measuredKPH.scripts.OnClick(panel.measuredKPH)
+    ns.UI:Refresh()
+    assert(panel.kph:GetText() == '60', 'typed rate is back')
+    NgcFarmDB.observed, NgcFarmDB.calibration, NgcFarmDB.useObserved, NgcFarmDB.showLocked = nil, nil, false, false
+end)
+
+test('background ranking spreads the work over frames and gives the same rows', function()
+    local R = ns.Routes
+    local ms = 0
+    function debugprofilestop() ms = ms + 1; return ms end      -- every check costs 1 ms
+    local got
+    assert(R.RankAsync(P60H, {killsPerHour = 60}, function(rows) got = rows end) == false and got == nil)
+    local frames = 0
+    while R._runner.scripts.OnUpdate and frames < 10000 do R._runner.scripts.OnUpdate(R._runner, .016); frames = frames + 1 end
+    debugprofilestop = nil
+    assert(got and frames > 5, 'expected several frames, got ' .. frames)
+    assert(R.Cached(P60H, {killsPerHour = 60}) == got, 'result is cached for the window and markers')
+    R.ClearCache()
+    local now = R.Rank(P60H, {killsPerHour = 60})
+    assert(#now == #got)
+    for i = 1, #now do assert(now[i].spot.id == got[i].spot.id and close(now[i].perHour, got[i].perHour)) end
+end)
+
+test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and window scale', function()
+    -- Saved data of the old addon is taken over once, then the old variable is dropped.
+    NgcFarmDB = nil
+    SkinningGoldDB = {fee = .1, mode = 'ultimate', history = {{id = 1, started = 1, seconds = 60, total = 500}}, historyNextID = 2}
+    coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'NgcFarm')
+    assert(NgcFarmDB.fee == .1 and NgcFarmDB.mode == 'ultimate' and #NgcFarmDB.history == 1 and SkinningGoldDB == nil)
+    NgcFarmDB.mode = 'single'
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel)
+    assert(panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active page marked in the sidebar')
+    assert(panel.modeButtons.single.bar.shown and not panel.modeButtons.ultimate.bar.shown)
+    panel.tabs.history.scripts.OnClick()
+    assert(panel.header:GetText() == 'Session History' and panel.tabs.history.bar.shown and not panel.tabs.farming.bar.shown)
+    panel.modeButtons.ultimate.scripts.OnClick()
+    assert(panel.tab == 'farming' and NgcFarmDB.mode == 'ultimate' and panel.modeButtons.ultimate.bar.shown, 'mode click opens Farming')
+    assert(panel.header:GetText() == 'Farming')
+    -- Window scale: saved, shown in percent, clamped.
+    panel.scaleSlider.scripts.OnValueChanged(panel.scaleSlider, 1.2, true)
+    assert(NgcFarmDB.windowScale == 1.2 and panel.scalePct:GetText() == '120%')
+    panel.scaleSlider.scripts.OnValueChanged(panel.scaleSlider, 3, true)
+    assert(NgcFarmDB.windowScale == 1.5 and panel.scalePct:GetText() == '150%')
+    panel.scaleSlider.scripts.OnValueChanged(panel.scaleSlider, .1, true)
+    assert(NgcFarmDB.windowScale == .6)
+    -- Options use toggle switches that keep the knob in sync.
+    panel.tabs.options.scripts.OnClick()
+    panel.noSkin:SetChecked(true)
+    assert(panel.noSkin.knob.point[3] == 'RIGHT')
+    panel.noSkin:SetChecked(false)
+    assert(panel.noSkin.knob.point[3] == 'LEFT')
+    -- Sidebar map shortcut toggles the farm area drawing.
+    local before = ns.MapOverlay:IsEnabled()
+    panel.mapButton.scripts.OnClick()
+    assert(ns.MapOverlay:IsEnabled() ~= before and panel.mapButton.bar.shown == ns.MapOverlay:IsEnabled())
+    panel.mapButton.scripts.OnClick()
+    panel.footClose.scripts.OnClick(); assert(not panel:IsShown())
+    NgcFarmDB.windowScale = nil
+end)
+
+local failed = 0
+for _, name in ipairs(order) do
+    fresh()
+    local ok, err = pcall(tests[name])
+    if ok then print('ok   ' .. name) else failed = failed + 1; print('FAIL ' .. name .. '\n     ' .. tostring(err)) end
+end
+print(string.format('%d tests, %d failed', #order, failed))
+TEST_FAILURES = failed
+if failed > 0 and os.exit and not NO_EXIT then os.exit(1) end

@@ -1,0 +1,127 @@
+# NgcFarm
+
+A farming companion for **WoW Forever** (Classic-era world, Interface 16001).
+NgcFarm shows *where* your character makes the most gold and tracks *how much*
+you are really making while you farm.
+
+> Formerly **Skinning Gold** (1.x). Version 2.0 is the rebrand to NgcFarm with a
+> new interface.
+
+## Features
+
+**Farms**
+- 230+ farming spots: every worthwhile skinnable mob with a dense spawn area
+  (generated from the Classic database and Questie), plus hand-picked classics.
+- **Single Mob**: compare mobs by loot + Skinning value per kill and spawn availability.
+- **Extended Farm**: a farm area around each spot. It starts with the main mob and
+  adds nearby mobs only when they raise modeled gold/hour, including walking and
+  respawn waiting.
+- Filters for level, Skinning skill and faction. **No Skinning** mode values corpse loot only.
+- A per-item breakdown: drop chance, vendor and Auction House price, value per kill or loop.
+
+**Live session**
+- A movable, scalable session window: gold/h, total, XP/h and time to level.
+- **Real gold**: coins looted count as real gold. Items are split into corpse loot
+  and Skins at current prices.
+- Pause / Resume / Stop. Every stopped session goes to History.
+- `[SG]` marker and **KTL** (kills to level) on nameplates and tooltips while a farm runs.
+
+**Learns from your play**
+- **Your kill rate**: kills and fight/loot/Skinning time are measured per session.
+  *Use my kill rate* ranks farms with it.
+- **Your drop rates**: drops are counted per mob and shown next to the Classic
+  baseline (green *you 38% (34)*). *Use my drop rates* blends them into the values.
+
+**Maps**
+- The farm area on the world map (OpenMap supported) and the minimap. It is drawn
+  either as one connected outline (default) or as a circle per spawn, with an
+  adjustable radius.
+
+**History**
+- Every session: date, duration, farm, value (coins + items), gold/h, kills and XP.
+  Totals, best gold/h, delete and merge.
+
+**Prices**
+- From **Blackthornes TS** or **Auctionator** (chosen in Options), with the age of
+  your AH data shown.
+
+**Experimental**
+- Record your own farm (kills, locations, loot) and compare it with the built-in farms.
+
+## Installation
+
+1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
+   This means `NgcFarm.toc`, every `.lua` file listed in it, and `ring.tga`,
+   `pill.tga` and `knob.tga`. A release zip already contains the `NgcFarm/` folder.
+2. Restart the game (a reload does not pick up new files).
+3. Optional: install Blackthornes TS or Auctionator for AH prices, and OpenMap for
+   the map overlay.
+
+### Coming from Skinning Gold 1.x
+
+- Remove or disable the old `SkinningGold` addon folder so the two do not run together.
+- To keep your history, options and observed drops, copy
+  `WTF/Account/<account>/SavedVariables/SkinningGold.lua` to `NgcFarm.lua` in the
+  same folder before starting the game. NgcFarm takes the data over on the first start.
+
+## Usage
+
+| Command | |
+|---|---|
+| `/ngc` (also `/ngcfarm`, `/sg`) | open the main window |
+| `/ngc hud` | session window |
+| `/ngc start`, `pause`, `resume`, `stop`, `report` | control the farming session |
+| `/ngc fee PERCENT` | Auction House cut (default 5%) |
+| `/ngc price ID [COUNT]` | price of an item |
+| `/ngc map` | explains the map drawing and nameplate markers |
+
+The main window has a sidebar with the pages (**Farming**, **History**, **Options**),
+the modes and tools. Its size is set with **Window Scale** in the header (60–150%, saved).
+
+## Data and accuracy
+
+- Spawn positions, respawn timers and drop rates are a **Classic baseline**
+  (wowforeverfriends.org / Questie), not verified Forever data. Your own drop rates
+  and kill rate can refine the values.
+- Item values use your latest AH scan. Repairs and failed auctions are not included.
+- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`).
+
+## Repository layout
+
+```
+NgcFarm.toc, *.lua, *.tga   the addon (load order in NgcFarm.toc)
+tools/                       data generators, updater and tests
+curseforge/                  CurseForge listing text and logo
+```
+
+Main modules:
+
+| File | |
+|---|---|
+| `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
+| `Spots.lua`, `SpotsExtra.lua`, `SpawnCounts.lua`, `RouteData.lua` | farm data (generated, see tools) |
+| `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
+| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, KTL |
+| `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
+| `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window, map drawing, main window |
+
+## Development
+
+The data tools need Python 3. Network access is needed for `www.wowforeverfriends.org`.
+
+```sh
+python tools/update_data.py --addons "<game>/Interface/AddOns"   # refresh spawns, loot tables and generated farms
+python tools/update_data.py --dry-run                             # compare only
+python tools/generate_spots.py --addons "<game>/Interface/AddOns" # SpotsExtra.lua
+python tools/generate_route_data.py                               # RouteData.lua
+```
+
+Downloaded source data is cached in `tools/.route-cache/` (not in git).
+
+Tests (mocked WoW API):
+
+```sh
+texlua tools/test_routes.lua
+texlua tools/test_leveling.lua
+python -m unittest discover tools -p "test_*.py"   # needs lupa; test_update_data needs tools/.route-cache
+```

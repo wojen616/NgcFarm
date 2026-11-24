@@ -1,0 +1,247 @@
+local _, ns = ...
+local HUD = {}
+ns.SessionHUD = HUD
+
+local function settings()
+    NgcFarmDB = type(NgcFarmDB) == 'table' and NgcFarmDB or {}
+    NgcFarmDB.hud = type(NgcFarmDB.hud) == 'table' and NgcFarmDB.hud or {}
+    return NgcFarmDB.hud
+end
+
+local function money(value) return ns.Money(value or 0) end
+
+local function elapsed(seconds)
+    seconds = math.floor(seconds or 0)
+    if seconds >= 3600 then return string.format('%d:%02d:%02d', math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60) end
+    return string.format('%d:%02d', math.floor(seconds / 60), seconds % 60)
+end
+
+local function thousands(value)
+    local text = tostring(math.floor((value or 0) + 0.5))
+    local sign, digits = text:match('^(-?)(%d+)$')
+    if not digits then return text end
+    return sign .. digits:reverse():gsub('(%d%d%d)', '%1,'):reverse():gsub('^,', '')
+end
+HUD.Thousands = thousands
+
+HUD.MIN_SCALE, HUD.MAX_SCALE = .6, 2
+
+local function savePosition(f)
+    local point, _, relativePoint, x, y = f:GetPoint()
+    local saved = settings()
+    saved.point, saved.relativePoint, saved.x, saved.y = point, relativePoint, x, y
+end
+
+-- Scale the whole window and its contents, keeping the top-left corner in place.
+function HUD:SetScale(scale, save)
+    local f = self.frame
+    if not f or type(scale) ~= 'number' or scale ~= scale then return end
+    scale = math.max(HUD.MIN_SCALE, math.min(HUD.MAX_SCALE, scale))
+    local old = f:GetScale() or 1
+    local left, top = f:GetLeft(), f:GetTop()
+    f:SetScale(scale)
+    if left and top then
+        f:ClearAllPoints()
+        f:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', left * old / scale, top * old / scale)
+    end
+    if save then settings().scale = scale; savePosition(f) end
+end
+
+local function cursor()
+    local x, y = GetCursorPosition()
+    local s = UIParent:GetEffectiveScale()
+    return x / s, y / s
+end
+
+local function label(parent, text, y, size)
+    local f = parent:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    f:SetPoint('TOPLEFT', 10, y); f:SetWidth(220); f:SetJustifyH('LEFT')
+    f:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', size)
+    f:SetText(text)
+    return f
+end
+
+function HUD:Refresh()
+    local f = self.frame
+    if not f or not f:IsShown() then return end
+    local r = ns.Session.GetReport()
+    f.report = r
+    local warning = r.unknown > 0 or r.stale > 0
+    f.value:SetText(money(r.perHour) .. (warning and ' *' or ''))
+    f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
+        .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
+        .. (ns.Session.IsRecording and ns.Session.IsRecording() and '  |cffff5c5c● REC|r' or ''))
+    f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
+    f.split:SetText('Loot ' .. money(r.lootValue) .. '  •  Skins ' .. money(r.skinValue))
+    if r.leveling then
+        local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
+        f.xp:SetText('XP/h: ' .. thousands(r.xpPerHour) .. eta)
+    else
+        f.xp:SetText(r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
+    end
+    f.note:SetText(warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
+    f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
+    f.stop:SetEnabled((r.running or r.paused) and true or false)
+end
+
+local WHITE = 'Interface\\Buttons\\WHITE8X8'
+local function try(obj, method, ...)
+    local fn = obj and obj[method]
+    if type(fn) == 'function' then return fn(obj, ...) end
+end
+local function skin(f, bg, edge)
+    try(f, 'SetBackdrop', {bgFile = WHITE, edgeFile = WHITE, edgeSize = 1})
+    try(f, 'SetBackdropColor', bg[1], bg[2], bg[3], bg[4] or 1)
+    try(f, 'SetBackdropBorderColor', edge[1], edge[2], edge[3], edge[4] or 1)
+end
+-- Flat button in the NgcFarm (EllesmereUI-like) style.
+local function flatButton(parent, text, width, accent)
+    local b = CreateFrame('Button', nil, parent, 'BackdropTemplate')
+    b:SetSize(width, 22)
+    skin(b, accent and {.16, .11, .08, 1} or {.13, .13, .14, 1}, accent and {.85, .63, .42, 1} or {.27, .27, .29, 1})
+    if type(b.CreateFontString) == 'function' and type(b.SetFontString) == 'function' then
+        local fs = b:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
+        fs:SetPoint('CENTER'); b:SetFontString(fs)
+    end
+    try(b, 'SetDisabledFontObject', 'GameFontDisableSmall')
+    try(b, 'SetHighlightTexture', WHITE)
+    local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .07) end
+    if text then b:SetText(text) end
+    return b
+end
+
+function HUD:Create()
+    if self.frame then return self.frame end
+    local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
+    f:SetSize(240, 165); f:SetFrameStrata('MEDIUM'); f:SetClampedToScreen(true)
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
+    skin(f, {.055, .055, .06, .95}, {.22, .22, .24, 1})
+    if type(f.CreateTexture) == 'function' then
+        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(238, 2)
+        bar:SetColorTexture(.85, .63, .42, 1)
+    end
+    local db = settings()
+    if type(db.scale) == 'number' and db.scale == db.scale then
+        f:SetScale(math.max(HUD.MIN_SCALE, math.min(HUD.MAX_SCALE, db.scale)))
+    end
+    local anchors = {TOPLEFT=true, TOP=true, TOPRIGHT=true, LEFT=true, CENTER=true, RIGHT=true, BOTTOMLEFT=true, BOTTOM=true, BOTTOMRIGHT=true}
+    local function coordinate(n) return type(n) == 'number' and n == n and math.abs(n) <= 10000 end
+    if anchors[db.point] and anchors[db.relativePoint] and coordinate(db.x) and coordinate(db.y) then
+        f:SetPoint(db.point, UIParent, db.relativePoint, db.x, db.y)
+    else f:SetPoint('CENTER', UIParent, 'CENTER', 300, 0) end
+    f:Hide()
+    self.frame = f
+    f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
+    f.title:SetTextColor(.85, .63, .42)
+    f.value = label(f, '', -27, 20); f.value:SetTextColor(.96, .96, .96)
+    f.state = label(f, '', -52, 11)
+    f.total = label(f, '', -67, 11)
+    f.split = label(f, '', -82, 10); f.split:SetTextColor(.75, .75, .77)
+    f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
+    f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
+    f.startStop = flatButton(f, 'Start', 70, true)
+    f.startStop:SetPoint('BOTTOMLEFT', 10, 9)
+    f.startStop:SetScript('OnClick', function()
+        local r = ns.Session.GetReport()
+        if r.running then ns.Session.Pause() else ns.Session.Start(not r.paused) end
+        HUD:Refresh()
+    end)
+    f.stop = flatButton(f, 'Stop', 70)
+    f.stop:SetPoint('BOTTOMLEFT', 84, 9)
+    f.stop:SetScript('OnClick', function()
+        if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
+        HUD:Refresh()
+    end)
+    f.reset = flatButton(f, 'Reset', 70)
+    f.reset:SetPoint('BOTTOMLEFT', 158, 9)
+    f.reset:SetScript('OnClick', function() ns.Session.Reset(); HUD:Refresh() end)
+    f.close = flatButton(f, 'X', 20)
+    f.close:SetPoint('TOPRIGHT', -6, -8); f.close:SetSize(20, 18)
+    f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
+    f:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    f:SetScript('OnDragStop', function(self)
+        self:StopMovingOrSizing()
+        savePosition(self)
+    end)
+    -- Bottom-right grip: drag to scale the window and its contents, right-click resets.
+    local grip = CreateFrame('Button', nil, f)
+    grip:SetSize(16, 16); grip:SetPoint('BOTTOMRIGHT', -3, 3); grip:SetFrameLevel(f:GetFrameLevel() + 5)
+    grip:SetNormalTexture('Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up')
+    grip:SetPushedTexture('Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down')
+    grip:SetHighlightTexture('Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight')
+    grip:RegisterForClicks('RightButtonUp')
+    grip:SetScript('OnMouseDown', function(self, button)
+        if button ~= 'LeftButton' then return end
+        local x, y = cursor()
+        self.start = {x = x, y = y, scale = f:GetScale() or 1, width = f:GetWidth() * (f:GetScale() or 1)}
+        self:SetScript('OnUpdate', function(g)
+            local cx, cy = cursor()
+            -- The stronger of the two movements decides (right/down grows, left/up shrinks).
+            local dx, dy = cx - g.start.x, (g.start.y - cy) * f:GetWidth() / f:GetHeight()
+            local grow = math.abs(dx) >= math.abs(dy) and dx or dy
+            HUD:SetScale(g.start.scale * (g.start.width + grow) / g.start.width)
+        end)
+    end)
+    grip:SetScript('OnMouseUp', function(self, button)
+        if button ~= 'LeftButton' or not self.start then return end
+        self:SetScript('OnUpdate', nil); self.start = nil
+        HUD:SetScale(f:GetScale() or 1, true)
+    end)
+    grip:SetScript('OnClick', function() HUD:SetScale(1, true) end)
+    grip:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Resize')
+        GameTooltip:AddLine('Drag to scale this window. Right-click: back to 100%.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    grip:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    f.grip = grip
+    f:SetScript('OnEnter', function(self)
+        local r = ns.Session.GetReport()
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm session')
+        GameTooltip:AddLine('Total = coins looted (real gold) + your items at current vendor/AH prices.', 1, 1, 1, true)
+        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Corpse loot: ' .. money(r.lootValue) .. ' | Skins: ' .. money(r.skinValue), 1, .86, .53, true)
+        GameTooltip:AddLine(string.format('Kills: %d (%.0f/h) | Skinned: %d | Busy (fight, loot, Skinning): %s', r.kills or 0, r.killsPerHour or 0, r.skins or 0, elapsed(r.busy)), .8, .9, .8, true)
+        GameTooltip:AddLine('Unpriced items: ' .. r.unknown .. ' | Items with stale AH prices: ' .. r.stale, 1, .8, .5, true)
+        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Mob nameplates show KTL (kills to level) while the session runs; "~" means estimated until you kill that mob.', .62, .82, 1, true)
+        GameTooltip:AddLine('Pause/Resume keeps the session. Stop ends it and prints a report; Start then begins a new one. Reset clears it and starts tracking again.', 1, 1, 1, true)
+        GameTooltip:AddLine('Drag to move. Hiding this window does not stop tracking.', .7, .8, .7, true)
+        GameTooltip:Show()
+    end)
+    f:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    -- Visibility is saved only by your own actions (HUD:SetVisible): the game hides
+    -- every frame while logging out or reloading, and that must not count.
+    f:SetScript('OnShow', function(self)
+        self.elapsedUpdate = 0
+        HUD:Refresh()
+        self:SetScript('OnUpdate', function(frame, dt)
+            frame.elapsedUpdate = frame.elapsedUpdate + dt
+            if frame.elapsedUpdate >= 1 then frame.elapsedUpdate = 0; HUD:Refresh() end
+        end)
+    end)
+    f:SetScript('OnHide', function(self)
+        self:SetScript('OnUpdate', nil)
+        GameTooltip:Hide()
+    end)
+    return f
+end
+
+-- Show or hide the window and remember it for the next login / reload.
+function HUD:SetVisible(on)
+    local f = self:Create()
+    settings().visible = on and true or false
+    if on then f:Show() else f:Hide() end
+end
+
+function HUD:Toggle()
+    self:SetVisible(not self:Create():IsShown())
+end
+
+local events = CreateFrame('Frame')
+events:RegisterEvent('PLAYER_LOGIN')
+events:RegisterEvent('PLAYER_ENTERING_WORLD')
+events:SetScript('OnEvent', function()
+    if settings().visible == true then
+        local f = HUD:Create()
+        if not f:IsShown() then f:Show() end
+    end
+end)

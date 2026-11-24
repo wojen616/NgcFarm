@@ -1,0 +1,127 @@
+local _, ns = ...
+-- Saved farming sessions (NgcFarmDB.history) and their totals.
+-- A session is archived when it is stopped, replaced by a new one, reset,
+-- or still open at logout. total = coins looted + estimated item value
+-- (coins, skinValue and lootValue are kept separately since 1.1.0).
+local H = {MAX = 500}
+ns.History = H
+
+local function db()
+    if type(NgcFarmDB) ~= 'table' then return nil end
+    local list = NgcFarmDB.history
+    if type(list) ~= 'table' then list = {}; NgcFarmDB.history = list end
+    return list
+end
+
+local function number(v) return type(v) == 'number' and v == v and v ~= math.huge and v ~= -math.huge end
+
+-- Drop malformed rows left by older versions or hand edits.
+function H.Validate()
+    local list = db()
+    if not list then return end
+    local clean, maxID = {}, 0
+    for _, e in ipairs(list) do
+        if type(e) == 'table' and number(e.id) and number(e.started) and number(e.seconds) and number(e.total) then
+            clean[#clean + 1] = e
+            maxID = math.max(maxID, e.id)
+        end
+    end
+    NgcFarmDB.history = clean
+    if not number(NgcFarmDB.historyNextID) or NgcFarmDB.historyNextID <= maxID then
+        NgcFarmDB.historyNextID = maxID + 1
+    end
+end
+
+local listeners = {}
+function H.OnChange(fn) listeners[#listeners + 1] = fn end
+local function changed() for _, fn in ipairs(listeners) do pcall(fn) end end
+
+function H.Add(entry)
+    local list = db()
+    if not list or type(entry) ~= 'table' then return nil end
+    local id = number(NgcFarmDB.historyNextID) and NgcFarmDB.historyNextID or 1
+    NgcFarmDB.historyNextID = id + 1
+    entry.id = id
+    list[#list + 1] = entry
+    while #list > H.MAX do table.remove(list, 1) end
+    changed()
+    return entry
+end
+
+function H.Remove(id)
+    local list = db()
+    if not list then return false end
+    for i, e in ipairs(list) do
+        if e.id == id then table.remove(list, i); changed(); return true end
+    end
+    return false
+end
+
+-- Combine several sessions into one record: times, values and XP add up, the
+-- start is the earliest one, spots/zones are joined without repeats. The new
+-- record takes the place of the newest merged one. Returns the merged entry.
+function H.Merge(ids)
+    local list = db()
+    if not list or type(ids) ~= 'table' then return nil end
+    local wanted, picked, last = {}, {}, nil
+    for _, id in ipairs(ids) do wanted[id] = true end
+    for i, e in ipairs(list) do
+        if wanted[e.id] then picked[#picked + 1] = e; last = i end
+    end
+    if #picked < 2 then return nil end
+    local merged = {started = math.huge, seconds = 0, total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, xp = 0, merged = 0}
+    local extra = {'coins', 'skinValue', 'lootValue', 'kills'}
+    local function join(field, sep)
+        local seen, out = {}, {}
+        for _, e in ipairs(picked) do
+            local v = e[field]
+            if type(v) == 'string' and v ~= '' and not seen[v] then seen[v] = true; out[#out + 1] = v end
+        end
+        return #out > 0 and table.concat(out, sep) or nil, #out
+    end
+    for _, e in ipairs(picked) do
+        merged.started = math.min(merged.started, e.started)
+        for _, k in ipairs({'seconds', 'total', 'vendor', 'auction', 'unknown', 'stale', 'xp'}) do
+            if number(e[k]) then merged[k] = merged[k] + e[k] end
+        end
+        for _, k in ipairs(extra) do
+            if number(e[k]) then merged[k] = (merged[k] or 0) + e[k] end
+        end
+        merged.merged = merged.merged + (number(e.merged) and e.merged or 1)
+    end
+    merged.spot = join('spot', ' + ')
+    merged.zone = join('zone', ' + ')
+    local mode, modes = join('mode', '/')
+    merged.mode = modes == 1 and mode or 'mixed'
+    local id = number(NgcFarmDB.historyNextID) and NgcFarmDB.historyNextID or 1
+    NgcFarmDB.historyNextID = id + 1
+    merged.id = id
+    list[last] = merged
+    for i = #list, 1, -1 do
+        if i ~= last and wanted[list[i].id] then table.remove(list, i) end
+    end
+    changed()
+    return merged
+end
+
+-- Newest first.
+function H.List()
+    local list, out = db() or {}, {}
+    for i = #list, 1, -1 do out[#out + 1] = list[i] end
+    return out
+end
+
+function H.Summary()
+    local s = {count = 0, seconds = 0, total = 0, xp = 0, best = 0, coins = 0}
+    for _, e in ipairs(db() or {}) do
+        s.count = s.count + 1
+        s.seconds = s.seconds + e.seconds
+        s.total = s.total + e.total
+        s.xp = s.xp + (number(e.xp) and e.xp or 0)
+        s.coins = s.coins + (number(e.coins) and e.coins or 0)
+        if e.seconds >= 60 then s.best = math.max(s.best, e.total * 3600 / e.seconds) end
+    end
+    s.perHour = s.seconds > 0 and s.total * 3600 / s.seconds or 0
+    s.xpPerHour = s.seconds > 0 and s.xp * 3600 / s.seconds or 0
+    return s
+end

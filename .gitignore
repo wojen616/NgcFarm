@@ -1,0 +1,17 @@
+# Release packages
+*.zip
+release/
+
+# Data tool caches and local outputs
+tools/.route-cache/
+tools/.deps/
+tools/*.bak
+tools/*.log
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,296 @@
+local _, ns = ...
+local P = {}
+ns.Prices = P
+_G.NgcFarm = ns
+
+local function number(v, zero)
+    return type(v) == 'number' and v == v and v >= (zero and 0 or 1) and v <= 2147483647
+end
+
+function P.ItemID(item)
+    local id = type(item) == 'number' and item or type(item) == 'string' and tonumber(item:match('item:(%d+)') or item:match('^%s*(%d+)%s*$'))
+    if number(id) and id < 10000000 and id == math.floor(id) then return id end
+end
+
+local function safe(fn, ...)
+    if type(fn) ~= 'function' then return nil end
+    local ok, a, b, c, d, e, f, g, h, i, j, k = pcall(fn, ...)
+    if ok then return a, b, c, d, e, f, g, h, i, j, k end
+end
+
+function P.RealmKey()
+    -- Blackthornes knows the remembered realm when the client returns blank.
+    local bts = _G.BlackthornesTS
+    local config = bts and bts.Config
+    local key = config and safe(config.GetRealmKey, config)
+    if type(key) == 'string' and not key:find('^UnknownRealm%-') then return key end
+    local realm, faction = safe(GetRealmName), safe(UnitFactionGroup, 'player')
+    if type(realm) == 'string' and realm ~= '' and type(faction) == 'string' and faction ~= '' then
+        return realm .. '-' .. faction
+    end
+    return nil -- Never silently pick another realm or faction.
+end
+
+local function database()
+    local bts = _G.BlackthornesTS
+    return bts and bts.db or _G.BlackthornesTSDB
+end
+
+local function record(db, section, key, id)
+    local t = type(db) == 'table' and db[section]
+    if key then t = type(t) == 'table' and t[key] end
+    local row = type(t) == 'table' and t[id]
+    return type(row) == 'table' and row or nil
+end
+
+local function choose(live, imported, field, stamp, zero)
+    local a = live and number(live[field], zero)
+    local b = imported and number(imported[field], zero)
+    local at = live and type(live[stamp]) == 'number' and live[stamp] or 0
+    local bt = imported and type(imported[stamp]) == 'number' and imported[stamp] or 0
+    if a and (not b or at >= bt) then return live, 'Blackthornes: live DB' end
+    if b then return imported, 'Blackthornes: imported file' end
+end
+
+-- Price source chosen in Options: Blackthornes TS (live DB + imported snapshot)
+-- or Auctionator (its last scanned price; age only in whole days).
+P.SOURCES = {'blackthornes', 'auctionator'}
+P.SOURCE_NAMES = {blackthornes = 'Blackthornes TS', auctionator = 'Auctionator'}
+local CALLER = 'NgcFarm'
+
+function P.Source()
+    local s = type(NgcFarmDB) == 'table' and NgcFarmDB.priceSource
+    return s == 'auctionator' and 'auctionator' or 'blackthornes'
+end
+
+local function auctionator()
+    local a = _G.Auctionator
+    local api = type(a) == 'table' and type(a.API) == 'table' and a.API.v1
+    if type(api) == 'table' and type(api.GetAuctionPriceByItemID) == 'function' then return api end
+end
+
+function P.SourceAvailable(name)
+    if name == 'auctionator' then return auctionator() ~= nil end
+    return database() ~= nil or ns.ImportedPrices ~= nil
+end
+
+local function auctionatorMarket(id)
+    local api = auctionator()
+    if not api then return nil, 'auctionator-unavailable' end
+    local price = safe(api.GetAuctionPriceByItemID, CALLER, id)
+    if not number(price) then return nil, 'no-market-price' end
+    local days = type(api.GetAuctionAgeByItemID) == 'function' and safe(api.GetAuctionAgeByItemID, CALLER, id) or nil
+    if not number(days, true) then days = nil end
+    return price, {source = 'Auctionator', realm = P.RealmKey(), field = 'last scan', days = days,
+        age = days and days * 86400 or nil, stale = days == nil or days >= 2}
+end
+
+function P.Market(item)
+    local id, key = P.ItemID(item), P.RealmKey()
+    if not id then return nil, 'invalid-item' end
+    if P.Source() == 'auctionator' then return auctionatorMarket(id) end
+    if not key then return nil, 'realm-unavailable' end
+    local a = record(database(), 'prices', key, id)
+    local b = record(ns.ImportedPrices, 'prices', key, id)
+    -- Prefer the newest usable observation; market falls back to min as in GetScanValue.
+    local function usable(r)
+        if not r then return nil end
+        local field = number(r.market) and 'market' or number(r.min) and 'min'
+        if field then return {value = r[field], seen = r.seen, field = field, quantity = r.quantity, scans = r.scans} end
+    end
+    local row, source = choose(usable(a), usable(b), 'value', 'seen')
+    if not row then return nil, 'no-market-price' end
+    local now = safe(time)
+    local age = now and type(row.seen) == 'number' and math.max(0, now - row.seen) or nil
+    return row.value, {source = source, realm = key, field = row.field, seen = row.seen,
+        age = age, stale = not age or age > 172800, quantity = row.quantity, scans = row.scans}
+end
+
+-- Building tooltip data is expensive: remember each item's sell price (misses
+-- are retried after a minute, e.g. when item data was not loaded yet).
+local sellCache, sellMiss = {}, {}
+local function tooltipSellPrice(id)
+    if sellCache[id] ~= nil then return sellCache[id] end
+    local clock = safe(GetTime) or 0
+    if sellMiss[id] and clock >= sellMiss[id] and clock - sellMiss[id] < 60 then return nil end
+    local price = P.TooltipSellPrice(id)
+    if price ~= nil then sellCache[id] = price else sellMiss[id] = clock end
+    return price
+end
+
+function P.TooltipSellPrice(id)
+    local data = C_TooltipInfo and safe(C_TooltipInfo.GetItemByID, id)
+    if type(data) ~= 'table' or type(data.lines) ~= 'table' then return nil end
+    local lineTypes = _G.Enum and _G.Enum.TooltipDataLineType
+    local sellType = type(lineTypes) == 'table' and lineTypes.SellPrice or 11
+    for _, line in ipairs(data.lines) do
+        if type(line) == 'table' then
+            local kind, price = line.type, line.price
+            -- Earlier client builds expose tooltip fields through args.
+            if type(line.args) == 'table' then
+                for _, arg in ipairs(line.args) do
+                    if type(arg) == 'table' then
+                        if arg.field == 'type' and kind == nil then kind = arg.intVal end
+                        if arg.field == 'price' and price == nil then price = arg.intVal end
+                    end
+                end
+            end
+            if kind == sellType and number(price, true) then return price end
+        end
+    end
+end
+
+function P.Vendor(item)
+    local id = P.ItemID(item)
+    if not id then return nil, 'invalid-item' end
+    local row, source = choose(record(database(), 'vendorPaid', nil, id),
+        record(ns.ImportedPrices, 'vendorPaid', nil, id), 'pay', 'at', true)
+    if row then return row.pay, {source = source, field = 'vendorPaid.pay', seen = row.at} end
+    -- Forever may override the Classic sellPrice returned by item info.
+    local tooltip = tooltipSellPrice(id)
+    if tooltip ~= nil then return tooltip, {source = 'WoW item tooltip', field = 'tooltipSellPrice'} end
+    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local name, _, _, _, _, _, _, _, _, _, sell = safe(info, id)
+    if name and number(sell, true) then return sell, {source = 'WoW item info (fallback)', field = 'sellPrice'} end
+    if C_Item then safe(C_Item.RequestLoadItemDataByID, id) end
+    return nil, 'no-vendor-price'
+end
+
+-- Quotes are reused for 5 s (one ranking asks for the same items thousands of
+-- times); new AH scans, item data, fee or source changes still show up quickly.
+local quoteCache, quoteAt = {}, -math.huge
+function P.InvalidateQuotes() quoteCache = {} end
+
+function P.Quote(item, count, quality, fee)
+    local id = P.ItemID(item)
+    local clock = safe(GetTime) or 0
+    if clock < quoteAt or clock - quoteAt >= 5 then quoteCache, quoteAt = {}, clock end
+    local key = id and table.concat({id, tostring(count or 1), tostring(quality), tostring(fee or .05), P.Source(), tostring(P.RealmKey())}, ':')
+    local hit = key and quoteCache[key]
+    if hit then return hit[1], hit[2] end
+    local q, err = P.QuoteNow(item, count, quality, fee)
+    if key then quoteCache[key] = {q, err} end
+    return q, err
+end
+
+-- No missing price is treated as zero. AH is an estimate before deposit losses.
+function P.QuoteNow(item, count, quality, fee)
+    if not P.ItemID(item) then return nil, 'invalid-item' end
+    count, fee = count or 1, fee or 0.05
+    if not number(count, true) or count ~= math.floor(count) or type(fee) ~= 'number' or fee ~= fee or fee < 0 or fee > 1 then
+        return nil, 'invalid-quantity-or-fee'
+    end
+    local vendor, vm = P.Vendor(item)
+    local market, am = P.Market(item)
+    if quality == nil then
+        local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+        local _, _, q = safe(info, P.ItemID(item))
+        quality = q
+    end
+    local net = market and math.floor(market * count * (1 - fee))
+    local sell = vendor and vendor * count
+    local route, total
+    if quality == 0 then
+        route, total = 'vendor', sell
+    elseif quality == nil then
+        route = 'quality-unknown'
+    elseif net and (not sell or net > sell) then
+        route, total = 'auction', net
+    else
+        route, total = 'vendor', sell
+    end
+    return {itemID = P.ItemID(item), count = count, vendorUnit = vendor, marketUnit = market,
+        vendorTotal = sell, auctionNet = net, route = route, total = total, vendorMeta = vm, marketMeta = am}
+end
+
+-- Age of the AH data for this realm/faction: newest live Blackthornes scan and
+-- the imported snapshot. The live table is scanned at most every 30 seconds.
+local liveCache, auctionatorCache
+
+-- Items the addon values: every spot and route NPC's loot and Skinning tables.
+local function trackedItems()
+    local ids, seen = {}, {}
+    local function add(list)
+        for _, item in ipairs(list or {}) do
+            if type(item) == 'table' and item.id and not seen[item.id] then seen[item.id] = true; ids[#ids + 1] = item.id end
+        end
+    end
+    for _, spot in ipairs(ns.Spots or {}) do add(spot.loot); add(spot.skin) end
+    for _, npc in pairs(ns.RouteData and ns.RouteData.npcs or {}) do add(npc.loot); add(npc.skin) end
+    return ids
+end
+
+-- Auctionator has no global scan time: report the freshest age (days) among farming items.
+local function auctionatorStatus(clock)
+    local api = auctionator()
+    if not api then return {source = 'auctionator', unavailable = true} end
+    if auctionatorCache and clock >= auctionatorCache.at and clock - auctionatorCache.at < 30 then return auctionatorCache.value end
+    local ids, priced, days = trackedItems(), 0, nil
+    for _, id in ipairs(ids) do
+        if number(safe(api.GetAuctionPriceByItemID, CALLER, id)) then
+            priced = priced + 1
+            local d = type(api.GetAuctionAgeByItemID) == 'function' and safe(api.GetAuctionAgeByItemID, CALLER, id)
+            if number(d, true) and (not days or d < days) then days = d end
+        end
+    end
+    local value = {source = 'auctionator', priced = priced, tracked = #ids, days = days}
+    auctionatorCache = {at = clock, value = value}
+    return value
+end
+
+function P.InvalidateStatus() liveCache, auctionatorCache = nil, nil; quoteCache = {} end
+
+function P.DataStatus()
+    local key, now, clock = P.RealmKey(), safe(time), safe(GetTime) or 0
+    if P.Source() == 'auctionator' then return auctionatorStatus(clock) end
+    local live
+    if liveCache and liveCache.key == key and clock >= liveCache.at and clock - liveCache.at < 30 then
+        live = liveCache.value
+    else
+        local db = database()
+        local rows = key and type(db) == 'table' and type(db.prices) == 'table' and db.prices[key]
+        if type(rows) == 'table' then
+            for _, row in pairs(rows) do
+                local seen = type(row) == 'table' and row.seen
+                if type(seen) == 'number' and seen == seen and (not live or seen > live) then live = seen end
+            end
+        end
+        liveCache = {key = key, at = clock, value = live}
+    end
+    local scanned = ns.ImportedPrices and ns.ImportedPrices.scanned
+    local imported = key and type(scanned) == 'table' and tonumber(scanned[key]) or nil
+    local newest = math.max(live or 0, imported or 0)
+    if newest <= 0 then newest = nil end
+    local age = newest and now and math.max(0, now - newest) or nil
+    return {realm = key, live = live, imported = imported, newest = newest, age = age,
+        source = newest and live == newest and 'live' or newest and 'imported' or nil, provider = 'blackthornes'}
+end
+
+function P.Basket(items, minutes, fee)
+    if type(minutes) ~= 'number' or minutes ~= minutes or minutes <= 0 or minutes == math.huge then return nil end
+    local result = {total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0}
+    for id, count in pairs(items) do
+        local q = P.Quote(id, count, nil, fee)
+        if q and q.total then
+            result.total = result.total + q.total
+            result[q.route] = result[q.route] + q.total
+            if q.route == 'auction' and q.marketMeta.stale then result.stale = result.stale + count end
+        else result.unknown = result.unknown + count end
+    end
+    result.perHour = result.total * 60 / minutes
+    return result
+end
+
+-- Pick up new Auctionator scans as they are stored.
+local function registerAuctionator()
+    local api = auctionator()
+    if not api or P.auctionatorRegistered or type(api.RegisterForDBUpdate) ~= 'function' then return end
+    P.auctionatorRegistered = safe(api.RegisterForDBUpdate, CALLER, function()
+        P.InvalidateStatus()
+        if ns.Session then ns.Session.Invalidate() end
+        if ns.UI then ns.UI.dirty = true end
+    end) ~= false
+end
+local sourceEvents = CreateFrame('Frame')
+sourceEvents:RegisterEvent('PLAYER_LOGIN')
+sourceEvents:SetScript('OnEvent', registerAuctionator)
