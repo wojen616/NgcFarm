@@ -280,25 +280,27 @@ local function checkedStamp(text)
     return label, (now - t) / 86400
 end
 
--- Where the drop and spawn data come from and when they were last compared with the source.
+-- Second header line: where the drop and spawn data come from and when they were
+-- last compared with the source (kept short enough for one line of the header).
 function UI:DataBaseText()
     local rd = ns.RouteData or {}
     local spawns, spawnAge = checkedStamp(rd.spawnsChecked)
     local loot, lootAge = checkedStamp(rd.lootChecked)
+    local tool = checkedStamp(rd.toolUpdated)      -- written by NgcFarm Downloader after each update
+    local source = 'Data (wowforeverfriends.org, Classic baseline): '
     local parts
-    if spawns or loot then
-        parts = 'Drops/spawns: wowforeverfriends.org, spawns checked '..(spawns or '?')..', loot '..(loot or '?')
+    if not spawns and not loot then
+        parts = source..'checked '..tostring(rd.checked or '?')
+    elseif tool and spawns == tool then
+        parts = source..'updated '..tool..' by NgcFarm Downloader'..((loot and loot ~= tool) and (', loot '..loot) or '')
     else
-        parts = 'Drops/spawns: checked '..tostring(rd.checked or '?')
+        parts = source..'spawns '..(spawns or '?')..', loot '..(loot or '?')..(tool and (', NgcFarm Downloader '..tool) or '')
     end
-    -- Written into RouteData.lua by NgcFarm Downloader after every successful update.
-    local tool = checkedStamp(rd.toolUpdated)
-    if tool then parts = parts..'; updated by NgcFarm Downloader '..tool end
     local age = math.max(spawnAge or 0, lootAge or 0)
     if (not spawns and not loot) or age > 30 then
-        return '  |cffffd27a•  '..parts..' (Classic baseline) — update with NgcFarm Downloader|r'
+        return '\n|cffffd27a'..parts..' — update with NgcFarm Downloader|r'
     end
-    return '  |cff8f8f94•  '..parts..' (Classic baseline)|r'
+    return '\n|cff8f8f94'..parts..'|r'
 end
 
 -- One line telling whether the AH prices are fresh enough or a new scan is due.
@@ -1127,7 +1129,8 @@ function UI:CreatePanel()
 
     -- Header: page title, data status, window scale, close.
     panel.header=label(panel,'Farming',258,-22,600,30)
-    panel.dataStatus=label(panel,'',260,-64,700,12);panel.dataStatus:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    panel.dataStatus=label(panel,'',260,-64,1000,12);panel.dataStatus:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    try(panel.dataStatus,'SetMaxLines',2)   -- AH line + data line; never runs into the content below
     -- Header tools: session window button and the farm-area-on-map switch.
     panel.sessionButton=button(panel,'Session window',590,-22,150,function()
         if ns.SessionHUD then ns.SessionHUD:Toggle() end

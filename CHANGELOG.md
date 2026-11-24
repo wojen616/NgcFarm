@@ -1,5 +1,10 @@
 # NgcFarm changelog
 
+## 2.5.3 (2026-11-25)
+- Header: the data line has its own row and a shorter text ("Data (wowforeverfriends.org,
+  Classic baseline): updated 25.11 00:40 by NgcFarm Downloader"); the header text is wider
+  and limited to two lines, so it no longer runs into the line below.
+
 ## 2.5.2 (2026-11-25)
 - Main window data line shows when NgcFarm Downloader last updated the farm data
   ("updated by NgcFarm Downloader 25.11 00:35"); outdated data now points to NgcFarm Downloader.

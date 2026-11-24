@@ -729,21 +729,24 @@ test('drop/spawn data line reads the last source check in local time', function(
     local now = os.time({year = 2026, month = 11, day = 23, hour = 21, min = 0})
     time = function(t) if t then return os.time(t) end return now end
     local offset = os.time(os.date('*t', now)) - os.time(os.date('!*t', now))
+    local function at(h, m) return os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = h, min = m}) + offset) end
     ns.RouteData.spawnsChecked, ns.RouteData.lootChecked = '2026-11-23 19:55Z', '2026-11-23 17:45Z'
-    local expected = os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = 19, min = 55}) + offset)
     local text = ns.UI:DataBaseText()
-    assert(text:find('spawns checked ' .. expected, 1, true) and text:find('|cff8f8f94', 1, true), text)
+    assert(text:sub(1, 1) == '\n', 'data line starts on its own header line')
+    assert(text:find('spawns ' .. at(19, 55) .. ', loot ' .. at(17, 45), 1, true) and text:find('|cff8f8f94', 1, true), text)
     assert(not text:find('NgcFarm Downloader', 1, true), text)        -- no tool stamp: nothing about it
-    ns.RouteData.toolUpdated = '2026-11-23 20:30Z'
-    expected = os.date('%d.%m %H:%M', os.time({year = 2026, month = 11, day = 23, hour = 20, min = 30}) + offset)
+    ns.RouteData.toolUpdated = '2026-11-23 19:55Z'                       -- the downloader checked spawns just now
     text = ns.UI:DataBaseText()
-    assert(text:find('updated by NgcFarm Downloader ' .. expected, 1, true) and text:find('|cff8f8f94', 1, true), text)
+    assert(text:find('updated ' .. at(19, 55) .. ' by NgcFarm Downloader, loot ' .. at(17, 45), 1, true), text)
+    ns.RouteData.lootChecked = '2026-11-23 19:55Z'
+    text = ns.UI:DataBaseText()
+    assert(text:find('by NgcFarm Downloader|r', 1, true) and #text < 110, text)   -- short: one header line
     ns.RouteData.toolUpdated = nil
     ns.RouteData.spawnsChecked = '2026-09-01 10:00Z'                     -- older than 30 days
     text = ns.UI:DataBaseText()
     assert(text:find('|cffffd27a', 1, true) and text:find('update with NgcFarm Downloader', 1, true), text)
     ns.RouteData.spawnsChecked, ns.RouteData.lootChecked = nil, nil      -- old data without stamps
-    assert(ns.UI:DataBaseText():find('Drops/spawns: checked ' .. ns.RouteData.checked, 1, true))
+    assert(ns.UI:DataBaseText():find('Classic baseline): checked ' .. ns.RouteData.checked, 1, true))
 end)
 
 test('main window shows the age of the AH data and toggles the map', function()
@@ -756,7 +759,7 @@ test('main window shows the age of the AH data and toggles the map', function()
     local text = panel.dataStatus:GetText()
     assert(text:find('AH prices: D1795284491', 1, true) and text:find('imported snapshot', 1, true), text)
     assert(text:find('(0 min ago', 1, true) and not text:find('outdated', 1, true))
-    assert(text:find('Drops/spawns: wowforeverfriends.org, spawns checked ', 1, true), text)
+    assert(text:find('Data (wowforeverfriends.org, Classic baseline): spawns ', 1, true), text)
     BlackthornesTSDB = {prices = {['CAMWOW EU5 Realm 6 PvP-Horde'] = {[2318] = {market = 1, seen = 1795284498}}}}
     ns.UI:Refresh()
     assert(not panel.dataStatus:GetText():find('live', 1, true), 'live table is re-read at most every 30 s')
