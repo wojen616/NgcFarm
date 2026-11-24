@@ -77,6 +77,7 @@ function HUD:Refresh()
     f.total:SetText('Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
     f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
+    self:FitSplit()
     if r.leveling then
         local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
         f.xp:SetText('XP/h: ' .. thousands(r.xpPerHour) .. eta)
@@ -115,6 +116,8 @@ local function flatButton(parent, text, width, accent)
         local fs = b:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         fs:SetPoint('CENTER'); b:SetFontString(fs)
     end
+    -- Normal font too: otherwise a button that starts disabled stays grey once enabled.
+    try(b, 'SetNormalFontObject', 'GameFontHighlightSmall'); try(b, 'SetHighlightFontObject', 'GameFontHighlightSmall')
     try(b, 'SetDisabledFontObject', 'GameFontDisableSmall')
     try(b, 'SetHighlightTexture', WHITE)
     local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .07) end
@@ -143,7 +146,27 @@ function HUD:ApplyStyle()
     f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
         total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
+    try(f.split, 'SetWordWrap', false)
+    self:FitSplit()
     self:Layout()
+end
+
+-- The Loot / Skins / Cloth line shrinks its font (down to 7) to stay on one line.
+HUD.LINE_WIDTH, HUD.MIN_SPLIT = 230, 7
+function HUD:FitSplit()
+    local f = self.frame
+    if not f or not f.sizes then return end
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local size = f.sizes.splitBase or f.sizes.split
+    f.sizes.splitBase = size
+    try(f.split, 'SetFont', font, size)
+    local width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
+    while type(width) == 'number' and width > HUD.LINE_WIDTH and size > HUD.MIN_SPLIT do
+        size = math.max(HUD.MIN_SPLIT, size - .5)
+        try(f.split, 'SetFont', font, size)
+        width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
+    end
+    f.sizes.split = size
 end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping

@@ -1120,6 +1120,17 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(not ns.SessionHUD.frame.total:GetText():find('coins', 1, true))
     panel.hudTotal:SetChecked(false); panel.hudTotal.scripts.OnClick(panel.hudTotal)
     assert(ns.SessionHUD.frame.split:IsShown())
+    -- The Loot / Skins / Cloth line shrinks its font to fit on one line.
+    local sp = ns.SessionHUD.frame.split
+    local fontSize
+    sp.SetFont = function(_, _, size) fontSize = size end
+    sp.GetStringWidth = function() return fontSize * 25 end      -- 25 px per point of font size
+    ns.SessionHUD:FitSplit()
+    assert(fontSize <= 230 / 25 and fontSize >= 7 and ns.SessionHUD.frame.sizes.split == fontSize, tostring(fontSize))
+    sp.GetStringWidth = function() return 100 end
+    ns.SessionHUD:FitSplit()
+    assert(fontSize == ns.SessionHUD.frame.sizes.splitBase, 'short text keeps the normal size')
+    sp.SetFont, sp.GetStringWidth = nil, nil
     -- A wrapped line (two rows) pushes the next line down instead of overlapping it.
     local hf = ns.SessionHUD.frame
     ns.SessionHUD:Layout()

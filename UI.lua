@@ -167,6 +167,8 @@ local function button(parent,text,x,y,w,fn)
         fs:SetPoint('CENTER');try(fs,'SetFont',STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',12)
         b:SetFontString(fs)
     end
+    -- Normal font too: otherwise a button that starts disabled stays grey once enabled.
+    try(b,'SetNormalFontObject','GameFontHighlight');try(b,'SetHighlightFontObject','GameFontHighlight')
     try(b,'SetDisabledFontObject','GameFontDisable')
     b:SetHighlightTexture(WHITE)
     local hl=try(b,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.07) end
