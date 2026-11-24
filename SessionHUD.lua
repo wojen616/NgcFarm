@@ -90,14 +90,21 @@ function HUD:Refresh()
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
     end
     set(f.note, warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
-    local recording = ns.Recorder and ns.Recorder.IsRecording()
-    set(f.bar, (recording and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or ''))
-    f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     local Rec = ns.Recorder
+    local recButton = Rec and Rec.Enabled() and true or false
+    local recording = Rec and Rec.IsRecording()
+    set(f.bar, (recording and not recButton and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or '')
+        .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills')
+    f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
-        if Rec and Rec.Enabled() and not HUD.Collapsed() then
+        if recButton then
             f.rec:Show()
-            f.rec:SetText(Rec.IsRecording() and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec'))
+            -- The bar has room only for the pictogram.
+            if HUD.Collapsed() then
+                f.rec:SetText(recording and STOP_ICON or REC_ICON); f.rec:SetSize(22, 18)
+            else
+                f.rec:SetText(recording and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec')); f.rec:SetSize(50, 18)
+            end
         else f.rec:Hide() end
     end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
@@ -229,9 +236,11 @@ function HUD:Layout()
         try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('LEFT', f, 'TOPLEFT', 10, -h / 2)
         local w = try(f.bar, 'GetStringWidth')
         f.barHit:SetSize(math.max(40, math.min(HUD.BAR_TEXT, type(w) == 'number' and w or HUD.BAR_TEXT)), h - 6)
-        f:SetSize(250, h)
+        f:SetSize(HUD.BAR_WIDTH, h)
+        if f.accent then f.accent:SetSize(HUD.BAR_WIDTH - 2, 2) end
         return
     end
+    if f.accent then f.accent:SetSize(248, 2) end
     local y = 8
     local function put(key, gap)
         local line, size = f[key], f.sizes[key]
@@ -250,7 +259,8 @@ function HUD:Layout()
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
-HUD.BAR_TEXT = 160          -- room left of the title buttons
+HUD.BAR_WIDTH = 290         -- a bit wider than the window: total, kills and the title buttons
+HUD.BAR_TEXT = 172          -- room left of the title buttons (Rec pictogram, collapse, main, close)
 function HUD.Collapsed() return settings().collapsed == true end
 function HUD:SetCollapsed(on)
     settings().collapsed = on and true or false
@@ -299,6 +309,7 @@ function HUD:Create()
     if type(f.CreateTexture) == 'function' then
         local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(248, 2)
         bar:SetColorTexture(.85, .63, .42, 1)
+        f.accent = bar
     end
     local db = settings()
     if type(db.scale) == 'number' and db.scale == db.scale then
@@ -434,7 +445,7 @@ function HUD:Create()
     f.collapse:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetText(HUD.Collapsed() and 'Expand' or 'Collapse')
-        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Shrink to a bar with the total; hover the total for details.', 1, 1, 1, true)
+        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Shrink to a bar with the total and kills; hover it for details.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)

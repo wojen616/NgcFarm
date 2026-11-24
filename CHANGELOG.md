@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 2.5.5 (2026-11-25)
+- Collapsed session bar also shows the kill count and keeps the Rec / Stop button
+  (as a pictogram) when recording is enabled; the bar is a little wider (290).
+
 ## 2.5.4 (2026-11-25)
 - Session window: chevron button in the title bar collapses it to a single bar with the
   total gold (remembered across reloads). Hovering the total shows a live card with the

@@ -228,6 +228,17 @@ test('session window collapses to a bar with the total and a hover card', functi
     end
     assert(f.height <= 32 and f.height < fullHeight, tostring(f.height))
     assert(f.close:IsShown() and f.main:IsShown() and f.collapse:IsShown(), 'title buttons stay')
+    assert(f.bar:GetText():find('0 kills', 1, true), f.bar:GetText())
+    -- Rec stays on the bar (as a pictogram) when recording is enabled in Options.
+    NgcFarmDB.recording = true; f.scripts.OnUpdate(f, 1)
+    assert(f.rec:IsShown() and f.rec.width == 22 and not f.rec:GetText():find('Rec', 1, true), tostring(f.rec:GetText()))
+    f.rec.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(ns.Recorder.IsRecording() and f.rec:GetText():find('stop.tga', 1, true), tostring(f.rec:GetText()))
+    f.rec.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not ns.Recorder.IsRecording())
+    NgcFarmDB.recording = nil; f.scripts.OnUpdate(f, 1)
+    assert(not f.rec:IsShown())
+    f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)      -- Stop recording ended the session: start again
     GameTooltip.lines = nil
     f.barHit.scripts.OnEnter(f.barHit)
     local card = table.concat(GameTooltip.lines or {}, '\n')
