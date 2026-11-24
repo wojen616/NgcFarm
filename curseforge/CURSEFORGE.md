@@ -30,7 +30,7 @@ Built for **WoW Forever** (Classic-era world).
 ### Features
 
 **Farming spots and routes**
-- **230+ farming spots**: every worthwhile skinnable mob with a dense spawn area, generated from the Classic database and Questie, plus hand-picked classics.
+- **500 farming spots (Skinning and cloth)**: every worthwhile skinnable or cloth-dropping mob with a dense spawn area, generated from the Classic database and Questie, plus hand-picked classics.
 - **Single Mob** – compare skinnable mobs by loot + Skinning value per kill and how common they are.
 - **Extended Farm** – a farm area around each spot: the main mob plus nearby mobs added only when they raise modeled gold/hour (walking and respawn waiting included).
 - Filters for your level, Skinning skill and faction; **No Skinning** mode values corpse loot only.
@@ -40,7 +40,7 @@ Built for **WoW Forever** (Classic-era world).
 - Small, movable and scalable session window: gold per hour, total, **XP/h** and time to level.
 - **Real gold**: coins you loot are counted as real gold; items are split into **corpse loot** and **Skins** at current prices.
 - **Pause / Resume / Stop**; every stopped session is saved.
-- **[SG]** marker and **KTL** (kills to level) on nameplates and tooltips of the mobs you are farming, while the farm is running.
+- A small gold **X** beside the names of the mobs you are farming (nameplates and tooltips), while the farm is running.
 
 **Learns from your play**
 - **Your kill rate**: kills, fight/loot/Skinning time are measured in every session; turn on *Use my kill rate* to rank spots and routes with it.
@@ -60,8 +60,8 @@ Built for **WoW Forever** (Classic-era world).
 - Gray items use vendor prices; other items use the better of vendor price and AH price after the AH cut (adjustable).
 
 **Experimental: record your own farm**
-- Turn it on in Options, press Start and farm: kills (each corpse counted once), mob locations and your path are recorded.
-- Stop saves it under **Extended Farm → Custom**, with value/h, kills/h and XP/h at current prices, drawn on the map.
+- Turn it on in Options and press **Rec** in the session window: kills, spawn points, loot, coins and time are recorded.
+- Stop saves it under **Extended Farm → Custom** with an estimated gold/h and a sample grade (gold / silver / bronze / poor).
 
 ### Commands
 - `/ngc` – open the main window
@@ -90,4 +90,4 @@ Recommended: **MIT License** – others may use and modify the code with attribu
 2. Session window during a farm (gold/h, XP/h).
 3. History tab with totals.
 4. World map / OpenMap with a drawn route.
-5. Nameplates showing `[SG] KTL: 12`.
+5. Nameplates with the gold X beside farm mobs.

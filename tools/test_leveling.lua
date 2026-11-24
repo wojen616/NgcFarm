@@ -1,4 +1,4 @@
--- Kills-to-level, session XP/h, pause/resume and route markers.
+-- Session XP/h, pause/resume, session window, farm markers and recording.
 -- Run with any Lua 5.1-compatible interpreter (texlua) or via test_leveling.py.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
 local loadchunk = loadstring or load
@@ -112,82 +112,12 @@ end
 local tests, order = {}, {}
 local function test(name, fn) tests[name] = fn; order[#order + 1] = name end
 
-test('classic XP estimate, gray mobs and elites', function()
-    local L = ns.Leveling
-    assert(L.EstimateXP(10, 10) == 95)
-    assert(L.EstimateXP(10, 12) == 104)
-    assert(L.EstimateXP(10, 20) == math.floor(95 * 1.2))
-    assert(L.EstimateXP(10, 8) == math.floor(95 * (1 - 2 / 7)))
-    assert(L.GrayLevel(10) == 4 and L.EstimateXP(10, 4) == 0 and L.EstimateXP(10, 5) > 0)
-    assert(L.GrayLevel(45) == 35 and L.GrayLevel(60) == 51)
-    assert(L.EstimateXP(10, 10, true) == 190)
-    assert(L.EstimateXP(nil, 10) == nil and L.EstimateXP(10, -1) == nil)
-end)
-
-test('kills to level with and without rested XP', function()
-    local K = ns.Leveling.KillsToLevel
-    assert(K(1000, 100, 0) == 10 and K(1001, 100) == 11 and K(0, 100) == 0)
-    assert(K(1000, 100, 300) == 7)   -- 3 doubled kills (600), then 4 normal
-    assert(K(1000, 100, 350) == 7)   -- partial bonus on the 4th kill
-    assert(K(1000, 100, 100000) == 5)
-    assert(K(1000, 0) == nil and K(1000, nil) == nil)
-end)
-
-test('kill messages are parsed without the rested bonus', function()
-    local P = ns.Leveling.ParseXPMessage
-    local name, base = P('Stonetusk Boar dies, you gain 90 experience. (+45 exp Rested bonus)')
-    assert(name == 'Stonetusk Boar' and base == 45)
-    name, base = P('Mangy Wolf dies, you gain 40 experience. (-10 exp Raid penalty)')
-    assert(name == 'Mangy Wolf' and base == 50)
-    name, base = P('Forest Spider dies, you gain 66 experience. (+6 exp group bonus)')
-    assert(name == 'Forest Spider' and base == 60)
-    name, base = P('Forest Spider dies, you gain 60 experience.')
-    assert(name == 'Forest Spider' and base == 60)
-    assert(P('You receive loot: [Light Leather].') == nil and P(nil) == nil)
-end)
-
-test('learned XP replaces the estimate for the current level only', function()
-    local L = ns.Leveling
-    units.target = {name = 'Stonetusk Boar', level = 6}
-    units.u1 = {name = 'Stonetusk Boar', level = 6}
-    local kills, estimated = L:UnitKTL('u1')
-    assert(estimated and kills == L.KillsToLevel(900, L.EstimateXP(10, 6)))
-    levelEvents.scripts.OnEvent(levelEvents, 'CHAT_MSG_COMBAT_XP_GAIN', 'Stonetusk Boar dies, you gain 50 experience.')
-    kills, estimated = L:UnitKTL('u1')
-    assert(not estimated and kills == 18)
-    units.u2 = {name = 'Stonetusk Boar', level = 5}
-    kills, estimated = L:UnitKTL('u2')
-    assert(not estimated and kills == 18, 'falls back to the last value for the same name')
-    player.level = 11
-    kills, estimated = L:UnitKTL('u1')
-    assert(estimated, 'learned value must expire on level-up')
-    units.friend = {name = 'Guard', level = 10, friendly = true}
-    units.other = {name = 'Rogue', level = 10, player = true}
-    assert(L:UnitKTL('friend') == nil and L:UnitKTL('other') == nil and L:UnitKTL('nobody') == nil)
-    player.level = 60
-    assert(L:UnitKTL('u1') == nil, 'no KTL at max level')
-end)
-
-test('gray and unknown-level mobs still get a KTL label', function()
+test('mobs that are not farm mobs get no marker (KTL is gone from nameplates)', function()
     ns.Session.Start(true)
     units.gray = {name = 'Kobold Vermin', level = 2}
-    units.skull = {name = 'Hogger', level = -1}
-    assert(ns.Leveling:Label('gray') == 'KTL: no XP')
-    assert(ns.Leveling:Label('skull') == 'KTL: ?')
     local gray = plate('nameplate6', 6, 'Kobold Vermin', 2)
     ns.MobMarkers:AddUnit('nameplate6')
-    assert(marker(gray) and marker(gray):IsShown() and marker(gray).text:GetText() == 'KTL: no XP')
-end)
-
-test('KTL label only while the session runs', function()
-    units.u1 = {name = 'Stonetusk Boar', level = 10}
-    assert(ns.Leveling:Label('u1') == nil)
-    ns.Session.Start(true)
-    assert(ns.Leveling:Label('u1') == 'KTL: ~10')
-    ns.Session.Pause()
-    assert(ns.Leveling:Label('u1') == nil)
-    ns.Session.Start(false)
-    assert(ns.Leveling:Label('u1') == 'KTL: ~10')
+    assert(marker(gray) == nil or not marker(gray):IsShown())
 end)
 
 test('session XP per hour counts level-ups and ignores paused time', function()
@@ -308,35 +238,34 @@ test('HUD pause, resume, stop and XP line', function()
     assert(f.xp:GetText():find('max level', 1, true))
 end)
 
-test('nameplates show KTL during the session and SG for Ultimate route NPCs', function()
+test('nameplates mark farm mobs with an X during the session, route NPCs in Extended Farm', function()
     local M = ns.MobMarkers
+    local MARK = M.MARK
     local boar = plate('nameplate1', 113, 'Stonetusk Boar', 10)
     local spider = plate('nameplate2', 30, 'Forest Spider', 10)
     M:AddUnit('nameplate1'); M:AddUnit('nameplate2')
     assert(marker(boar) == nil and marker(spider) == nil, 'no markers while the farm is inactive')
     ns.Session.Start(true)
-    assert(marker(boar).text:GetText() == '[SG] KTL: ~10')
-    assert(marker(spider).text:GetText() == 'KTL: ~10' and marker(spider):IsShown())
-    levelEvents.scripts.OnEvent(levelEvents, 'CHAT_MSG_COMBAT_XP_GAIN', 'Forest Spider dies, you gain 100 experience.')
-    assert(marker(spider).text:GetText() == 'KTL: 9')
+    assert(marker(boar):IsShown() and marker(boar).text:GetText() == MARK)
+    assert(marker(spider) == nil, 'not a farm mob: nothing (no KTL any more)')
     ns.Session.Pause()
-    assert(not marker(boar):IsShown() and not marker(spider):IsShown(), 'paused farm hides SG and KTL')
+    assert(not marker(boar):IsShown(), 'paused farm hides the marker')
     -- Route NPCs of the selected Ultimate route are marked only in Ultimate mode.
     M:SetRouteNPCs({30, 113, 525})
     NgcFarmDB.mode = 'ultimate'; M:RefreshPlates()
-    assert(not marker(spider):IsShown(), 'still hidden while paused')
+    assert(marker(spider) == nil or not marker(spider):IsShown(), 'still hidden while paused')
     ns.Session.Start(false)
-    assert(marker(spider):IsShown() and marker(spider).text:GetText() == '[SG] KTL: 9')
+    assert(marker(spider):IsShown() and marker(spider).text:GetText() == MARK)
     NgcFarmDB.mode = 'single'; M:RefreshPlates()
-    assert(marker(spider).text:GetText() == 'KTL: 9')
+    assert(not marker(spider):IsShown())
     ns.Session.Pause()
-    -- Tooltip: tag for route NPCs and a KTL line during the session.
+    -- Tooltip: the X for route NPCs, no KTL line.
     NgcFarmDB.mode = 'ultimate'
     ns.Session.Start(false)
     GameTooltipTextLeft1:SetText('Forest Spider'); GameTooltip.unit = 'nameplate2'; GameTooltip.lines = nil
     M:UpdateTooltip(GameTooltip, {guid = guids.nameplate2})
-    assert(GameTooltipTextLeft1:GetText():find('[SG]', 1, true))
-    assert(GameTooltip.lines and GameTooltip.lines[1] == 'KTL: 9')
+    assert(GameTooltipTextLeft1:GetText():find(MARK, 1, true))
+    assert(GameTooltip.lines == nil, 'no KTL line')
 end)
 
 test('history records merge into one with summed values', function()
@@ -411,21 +340,21 @@ test('Extended Farm marks the extra NPCs of the farm you are standing in', funct
     local hunter = plate('nameplate3', 858, 'Sorrow Spinner', 36)
     ns.Session.Start(true)
     M:AddUnit('nameplate3')
-    assert(marker(hunter) and marker(hunter):IsShown() and marker(hunter).text:GetText():find('^%[SG%]'), 'extra NPC not marked')
+    assert(marker(hunter) and marker(hunter):IsShown() and marker(hunter).text:GetText() == M.MARK, 'extra NPC not marked')
     assert(M:Describe():find('farm here: Swamp Jaguar', 1, true) and M:Describe():find('Sorrow Spinner', 1, true), M:Describe())
-    -- Far away from every farm (and not on a listed route): only the database NPCs keep [SG].
+    -- Far away from every farm (and not on a listed route): only the database NPCs keep the X.
     NgcFarmDB.routeNPCs = {}
     function UnitPosition() return center.x + 5000, center.y, 0, center.map end
     M:NearbyRoute(true); M:RefreshPlates()
-    assert(marker(hunter).text:GetText():find('[SG]', 1, true) == nil, 'far away: ' .. marker(hunter).text:GetText())
+    assert(not marker(hunter):IsShown(), 'far away')
     -- Single Mob mode never marks extra NPCs.
     function UnitPosition() return center.x, center.y, 0, center.map end
     NgcFarmDB.mode = 'single'; M:NearbyRoute(true); M:RefreshPlates()
-    assert(marker(hunter).text:GetText():find('[SG]', 1, true) == nil and not M:IsMarked(858))
+    assert(not marker(hunter):IsShown() and not M:IsMarked(858))
     assert(M:Describe():find('Single Mob mode', 1, true))
 end)
 
-test('[SG] survives hidden GUIDs and a hidden player position', function()
+test('the X survives hidden GUIDs and a hidden player position', function()
     local M = ns.MobMarkers
     function issecretvalue(v) return v == 'secret' end
     NgcFarmDB.mode = 'single'
@@ -433,28 +362,28 @@ test('[SG] survives hidden GUIDs and a hidden player position', function()
     guids.nameplate4 = 'secret'
     ns.Session.Start(true)
     M:AddUnit('nameplate4')
-    assert(marker(boar).text:GetText():find('^%[SG%] KTL'), 'database mob must keep [SG] when its GUID is hidden')
+    assert(marker(boar):IsShown() and marker(boar).text:GetText() == M.MARK, 'database mob must keep the X when its GUID is hidden')
     GameTooltipTextLeft1:SetText('Stonetusk Boar'); GameTooltip.unit = 'nameplate4'; GameTooltip.lines = nil
     M:UpdateTooltip(GameTooltip, {guid = 'secret'})
-    assert(GameTooltipTextLeft1:GetText():find('[SG]', 1, true))
+    assert(GameTooltipTextLeft1:GetText():find(M.MARK, 1, true))
     -- Readable GUID of another creature with a database name: not marked.
     guids.nameplate4 = 'Creature-0-1-2-3-999999-0001'; M:RefreshPlates()
-    assert(marker(boar).text:GetText() == 'KTL: ~10')
+    assert(not marker(boar):IsShown())
     -- Extended Farm with a hidden position: the farm is found by zone name.
     NgcFarmDB.mode = 'ultimate'; NgcFarmDB.routeNPCs = nil; NgcFarmDB.killsPerHour = 1000
     function UnitPosition() return 'secret', 'secret', 0, 1 end
     function GetRealZoneText() return 'Tanaris' end
     local hunter = plate('nameplate5', 5422, 'Scorpid Hunter', 41); guids.nameplate5 = 'secret'
     M:NearbyRoute(true); M:AddUnit('nameplate5')
-    assert(marker(hunter).text:GetText():find('^%[SG%]'), 'extra NPC by zone + name')
+    assert(marker(hunter):IsShown() and marker(hunter).text:GetText() == M.MARK, 'extra NPC by zone + name')
     units.target = units.nameplate5; guids.target = 'secret'
     function UnitExists(u) return units[u] ~= nil end
     local d = M:Describe()
-    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, [SG] yes', 1, true), d)
+    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
     issecretvalue = nil
 end)
 
-test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', function()
+test('every mob on the Single Mob and Extended Farm lists gets the X', function()
     local M = ns.MobMarkers
     player.level, player.max = 59, 200000
     C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function() return {skillLevel = 300, maxSkillLevel = 300} end}
@@ -474,14 +403,16 @@ test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', fu
             local p = plate(unit, id, mobName, level)
             M:AddUnit(unit)
             local text = marker(p) and marker(p):IsShown() and marker(p).text:GetText() or 'nothing'
-            assert(text:find('^%[SG%] KTL: '), label .. ': ' .. mobName .. ' shows ' .. text)
+            assert(text == M.MARK, label .. ': ' .. mobName .. ' shows ' .. text)
         end
         return n
     end
     NgcFarmDB.mode = 'single'
     local spotIDs = {}
     for _, spot in ipairs(ns.Spots) do spotIDs[spot.id] = true end
-    assert(check(spotIDs, 'Single Mob') == #ns.Spots)
+    local skinSpots = 0
+    for _, spot in ipairs(ns.Spots) do if ns.Recommendations.Matches(spot) then skinSpots = skinSpots + 1 else spotIDs[spot.id] = nil end end
+    assert(check(spotIDs, 'Single Mob') == skinSpots)
     NgcFarmDB.mode = 'ultimate'
     local rows = ns.Routes.Rank(ns.Recommendations.Profile(), {mode = 'ultimate', killsPerHour = 1000, fee = NgcFarmDB.fee})
     local routeIDs, extra = {}, 0
@@ -499,7 +430,7 @@ test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', fu
     guids.nameplate300 = 'secret'
     units.nameplate300.level = 'secret'
     M:AddUnit('nameplate300')
-    assert(marker(hunter).text:GetText():find('^%[SG%] KTL: ~%d'), marker(hunter).text:GetText())
+    assert(marker(hunter).text:GetText() == M.MARK, marker(hunter).text:GetText())
     -- An unknown mob with hidden checks: no label and no error.
     local other = plate('nameplate301', 424242, 'Somebody Else', 50); guids.nameplate301 = 'secret'
     M:AddUnit('nameplate301')
@@ -507,7 +438,7 @@ test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', fu
     issecretvalue = nil
 end)
 
-test('experimental recording saves kills once, mob locations, path and loot', function()
+test('experimental recording: Rec button, kills once, spawn points, loot and a graded estimate', function()
     local Rec, S = ns.Recorder, ns.Session
     local px, py = -9000, 100
     function UnitPosition() return px, py, 0, 0 end
@@ -515,50 +446,103 @@ test('experimental recording saves kills once, mob locations, path and loot', fu
     local loot = {}
     function GetNumLootItems() return #loot end
     function GetLootSourceInfo(slot) return unpack(loot[slot]) end
-    -- Off: nothing is recorded.
-    S.Start(true); assert(not S.IsRecording()); S.Finish()
-    assert(#Rec.List() == 0)
-    NgcFarmDB.recording = true
-    S.Start(true)
-    assert(S.IsRecording())
+    -- Off: no Rec button and nothing is recorded.
+    SlashCmdList.NGCFARM('hud')
+    local f = ns.SessionHUD.frame
+    assert(not f.rec:IsShown() and not Rec:Start() and not S.IsRecording())
+    NgcFarmDB.recording = true; ns.SessionHUD:Refresh()
+    assert(f.rec:IsShown() and f.rec:GetText():find('Rec', 1, true))
+    S.Start(true); SlashCmdList.NGCFARM('add 2589 3')          -- loot before Rec is not part of the farm
+    NgcFarmDB.mapSpot = 113; S.Current().spot = 'Stonetusk Boar'
+    assert(ns.MobMarkers:IsMarked(113))
+    f.rec.scripts.OnClick()
+    assert(S.IsRecording() and f.rec:GetText():find('Stop', 1, true))
+    -- While recording no chosen farm applies: no markers, the session is a custom farm,
+    -- the map shows the recording itself.
+    assert(not ns.MobMarkers:IsMarked(113) and S.Current().spot == nil and S.Current().mode == 'custom')
+    assert(ns.MapOverlay:CurrentRow().spot.id == 'rec')
     px = px + 20; Rec:Sample(); px = px + 5; Rec:Sample(); px = px + 30; Rec:Sample()
-    assert(#S.Current().rec.path == 3, 'path keeps points 15+ yd apart: ' .. #S.Current().rec.path)
+    assert(#Rec.Current().path == 3, 'path keeps points 15+ yd apart: ' .. #Rec.Current().path)
     -- Two corpses in one loot window (AoE), then Skinning the first: no third kill.
     loot = {{'Creature-0-1-2-3-113-AAAA', 1}, {'Creature-0-1-2-3-525-BBBB', 1}}
     Rec:OnLoot()
     loot = {{'Creature-0-1-2-3-113-AAAA', 1}}
     Rec:OnLoot()
-    assert(#S.Current().rec.kills == 2, 'same corpse counted twice')
-    assert(S.Current().rec.kills[1].x == px and S.Current().rec.kills[2].name == 'Mangy Wolf')
+    assert(#Rec.Current().kills == 2, 'same corpse counted twice')
+    assert(Rec.Current().kills[1].x == px and Rec.Current().kills[2].name == 'Mangy Wolf')
     -- Hidden GUIDs: the dead target decides, with a 60 s / 8 yd timer against repeats.
     function issecretvalue(v) return v == 'secret' end
     loot = {{'secret', 1}}
     units.target = {name = 'Stonetusk Boar', level = 6, dead = true}; guids.target = 'secret'
     clock = 2000; Rec:OnLoot()
     clock = 2010; Rec:OnLoot()                     -- reopened (Skinning) 10 s later, same spot
-    assert(#S.Current().rec.kills == 3, 'hidden-GUID repeat within the timer must be skipped')
+    assert(#Rec.Current().kills == 3, 'hidden-GUID repeat within the timer must be skipped')
     px = px + 40; clock = 2020; Rec:OnLoot()       -- another boar 40 yd away
     clock = 2100; px = px - 40; Rec:OnLoot()       -- same spot but 100 s later: a respawn
-    assert(#S.Current().rec.kills == 5)
+    assert(#Rec.Current().kills == 5)
     issecretvalue = nil
-    -- Paused: no path, no kills.
-    S.Pause(); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
-    assert(#S.Current().rec.kills == 5 and #S.Current().rec.path == 3)
+    -- Every hostile nameplate while recording is a sighting (each GUID once); players and friendlies are not.
+    plate('nameplate60', 525, 'Mangy Wolf', 7); plate('nameplate61', 113, 'Stonetusk Boar', 6)
+    assert(Rec:Sight('nameplate60') and not Rec:Sight('nameplate60') and Rec:Sight('nameplate61'))
+    units.nameplate62 = {name = 'Guard Thomas', level = 30, friendly = true}; guids.nameplate62 = 'Creature-0-1-2-3-261-0062'
+    units.nameplate63 = {name = 'Somebody', level = 30, player = true}; guids.nameplate63 = 'Player-1-0063'
+    assert(not Rec:Sight('nameplate62') and not Rec:Sight('nameplate63') and #Rec.Current().sightings == 2)
+    -- Nameplate deaths: your tagged mobs count without looting, each GUID once (looting later adds nothing);
+    -- mobs tagged by someone else (tap-denied) do not.
+    plate('nameplate64', 113, 'Stonetusk Boar', 6); guids.nameplate64 = 'Creature-0-1-2-3-113-EEEE'
+    function UnitIsDead(u) return units[u] and units[u].dead or false end
+    function UnitIsTapDenied(u) return units[u] and units[u].denied or false end
+    assert(not Rec:CheckDeath('nameplate64'))
+    units.nameplate64.dead = true
+    assert(Rec:CheckDeath('nameplate64') and not Rec:CheckDeath('nameplate64'))
+    plate('nameplate65', 113, 'Stonetusk Boar', 6); guids.nameplate65 = 'Creature-0-1-2-3-113-FFFF'
+    units.nameplate65.dead, units.nameplate65.denied = true, true
+    assert(not Rec:CheckDeath('nameplate65'), 'tagged by someone else')
+    loot = {{'Creature-0-1-2-3-113-EEEE', 1}}; Rec:OnLoot()
+    assert(#Rec.Current().kills == 6 and Rec.Current().deathTracking)
+    -- Recorded time only while the session runs; paused: no path, no kills.
+    Rec:Tick(600)
+    S.Pause(); Rec:Tick(900); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
+    assert(#Rec.Current().kills == 6 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
     S.Start(false)
-    SlashCmdList.NGCFARM('add 2318 6'); xp(400); clock = clock + 1800
-    SlashCmdList.NGCFARM('stop')
+    SlashCmdList.NGCFARM('add 2318 6'); xp(400)
+    f.rec.scripts.OnClick()                        -- Stop: the farm is saved and the farming session ends too
+    assert(not S.IsRecording() and not S.IsRunning() and not S.IsPaused())
+    assert(ns.History.List()[1].mode == 'custom', 'History gets the recorded session')
+    assert(ns.MobMarkers:IsMarked(113), 'markers are back after Stop')
     local farms = Rec.List()
-    assert(#farms == 1 and not S.IsRecording())
-    local f = farms[1]
-    assert(f.zone == 'Elwynn Forest' and f.map == 0 and #f.kills == 5 and #f.path == 3 and f.items[2318] == 6 and f.xp == 300)
-    assert(f.npcs[1].name == 'Stonetusk Boar' and f.npcs[1].count == 4 and f.npcs[2].count == 1)
-    local row = Rec.Evaluate(f, {fee = .05})
-    assert(row.custom == f and row.routeKills == 5 and row.perHour > 0 and row.details[1].item.id == 2318)
-    assert(math.abs(row.killsPerHour - 5 * 3600 / f.seconds) < 1e-9 and #row.members == 2)
-    local list, instance, loop = ns.MapOverlay.Points(row)
-    assert(#list == 5 and instance == 0 and loop == false, 'kill locations drawn, no path')
-    assert(Rec.Remove(f.id) and #Rec.List() == 0)
-    NgcFarmDB.recording = false
+    assert(#farms == 1)
+    local farm = farms[1]
+    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 6 and farm.walked == 55 and farm.seconds == 600)
+    assert(farm.sightingCount == 2 and farm.seen[1].count == 1 and farm.path == nil and farm.kills[1].t == nil, 'compact save')
+    assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
+    assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 5 and farm.npcs[2].count == 1)
+    -- Spawn points: kills and sightings of one mob at the same spot merge; the boar 40 yd away is its own.
+    assert(#farm.spawns == 3, 'spawn points: ' .. #farm.spawns)
+    for _, p in ipairs(farm.spawns) do if p.id == 113 and p.x == farm.kills[1].x then assert(p.kills == 4 and p.seen == 1) end end
+    local row = Rec.Evaluate(farm, {fee = .05})
+    assert(row.custom == farm and row.routeKills == 6 and row.recordedPerHour > 0 and row.details[1].item.id == 2318)
+    assert(math.abs(row.killsPerHour - 6 * 3600 / 600) < 1e-9 and #row.members == 2 and row.spawnCount == 3 and row.seenCount == 2)
+    assert(row.modelPerHour and row.modelPerHour > 0, 'database loot tables for boar and wolf')
+    assert(row.grade.key == 'poor' and math.abs(row.perHour - (.25 * row.recordedPerHour + .75 * row.modelPerHour)) < 1e-6)
+    local list, instance = ns.MapOverlay.Points(row)
+    assert(#list == 3 and instance == 0, 'spawn points drawn')
+    -- Grades by kills and time.
+    assert(Rec.Grade(200, 3600).key == 'gold' and Rec.Grade(200, 1500).key == 'silver' and Rec.Grade(40, 3600).key == 'bronze')
+    assert(Rec.Grade(29, 3600).key == 'poor' and Rec.Grade(80, 1200).key == 'silver' and Rec.Grade(150, 2699).key == 'silver')
+    assert(Rec.GradeIcon(Rec.Grade(0, 0)):find('grade_poor.tga', 1, true))
+    -- A new session while recording saves the recording first; the session Stop also ends it.
+    f.rec.scripts.OnClick(); loot = {{'Creature-0-1-2-3-113-DDDD', 1}}; Rec:OnLoot(); Rec:Tick(120)
+    S.Start(true)
+    assert(not S.IsRecording() and #Rec.List() == 2)
+    f.rec.scripts.OnClick(); assert(S.IsRecording())
+    loot = {{'Creature-0-1-2-3-113-GGGG', 1}}; Rec:OnLoot(); Rec:Tick(60)
+    f.stop.scripts.OnClick()
+    assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 3)
+    Rec.Remove(Rec.List()[1].id)
+    assert(Rec.Remove(Rec.List()[1].id) and Rec.Remove(Rec.List()[1].id) and #Rec.List() == 0)
+    NgcFarmDB.recording = false; ns.SessionHUD:Refresh()
+    assert(not f.rec:IsShown())
 end)
 
 local failed = 0

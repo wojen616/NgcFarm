@@ -5,13 +5,15 @@ NgcFarm shows *where* your character makes the most gold and tracks *how much*
 you are really making while you farm.
 
 > Formerly **Skinning Gold** (1.x). Version 2.0 is the rebrand to NgcFarm with a
-> new interface.
+> new interface. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Features
 
 **Farms**
-- 230+ farming spots: every worthwhile skinnable mob with a dense spawn area
-  (generated from the Classic database and Questie), plus hand-picked classics.
+- **Farm type** (sidebar): **Skinning**, **Cloth** or **Cloth + Skinning**.
+  Around 230 Skinning farms and 270 cloth farms (humanoids dropping Linen to Runecloth),
+  generated from the Classic database and Questie, plus hand-picked classics.
+  Cloth farms value corpse loot only and need no Skinning.
 - **Single Mob**: compare mobs by loot + Skinning value per kill and spawn availability.
 - **Extended Farm**: a farm area around each spot. It starts with the main mob and
   adds nearby mobs only when they raise modeled gold/hour, including walking and
@@ -24,7 +26,9 @@ you are really making while you farm.
 - **Real gold**: coins looted count as real gold. Items are split into corpse loot
   and Skins at current prices.
 - Pause / Resume / Stop. Every stopped session goes to History.
-- `[SG]` marker and **KTL** (kills to level) on nameplates and tooltips while a farm runs.
+- A small gold **X** beside the names of farm mobs (nameplates and tooltips) while a farm runs.
+- Skins and Cloth are listed separately only when that farming is switched on;
+  otherwise they count as ordinary loot. The XP/h line can be hidden in Options.
 
 **Learns from your play**
 - **Your kill rate**: kills and fight/loot/Skinning time are measured per session.
@@ -46,14 +50,20 @@ you are really making while you farm.
   with the age of your AH data shown. For TSM, pick DBMarket, DBMinBuyout, DBRecent
   or DBRegionMarketAvg. TSM's data comes from the TSM desktop app (TSM_AppHelper).
 
-**Experimental**
-- Record your own farm (kills, locations, loot) and compare it with the built-in farms.
+**Experimental: record your own farm**
+- Turn it on in Options. A **Rec** button appears in the session window: it records the mobs
+  you kill (merged into spawn points), your loot, coins, XP and the time spent farming.
+- Stop saves a custom farm (Extended Farm → Custom; X on the row deletes it). Its estimate
+  blends the recorded gold/h with what the database loot tables predict for the same mobs
+  at your kill rate, weighted by the sample grade:
+  gold (150+ kills, 45+ min, 85% recorded), silver (75 / 20, 65%), bronze (30 / 10, 45%),
+  poor (25%). The grade is shown as an icon beside the farm name.
 
 ## Installation
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
    This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
-   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`). A release zip already contains
+   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`, `grade_*`). A release zip already contains
    the `NgcFarm/` folder.
 2. Restart the game (a reload does not pick up new files).
 3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for
@@ -104,7 +114,7 @@ Main modules:
 | `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
 | `Spots.lua`, `SpotsExtra.lua`, `SpawnCounts.lua`, `RouteData.lua` | farm data (generated, see tools) |
 | `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, KTL |
+| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
 | `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
 | `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window, map drawing, main window |
 

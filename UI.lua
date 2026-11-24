@@ -167,6 +167,8 @@ local function button(parent,text,x,y,w,fn)
         fs:SetPoint('CENTER');try(fs,'SetFont',STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',12)
         b:SetFontString(fs)
     end
+    -- Normal font too: otherwise a button that starts disabled stays grey once enabled.
+    try(b,'SetNormalFontObject','GameFontHighlight');try(b,'SetHighlightFontObject','GameFontHighlight')
     try(b,'SetDisabledFontObject','GameFontDisable')
     b:SetHighlightTexture(WHITE)
     local hl=try(b,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.07) end
@@ -377,7 +379,9 @@ function UI:RefreshHistory()
                 if not e then return end
                 local lines = {'Total: ' .. money(e.total) .. ' (coins looted + item value)'}
                 if e.coins or e.skinValue or e.lootValue then
-                    lines[#lines + 1] = 'Coins: ' .. money(e.coins or 0) .. '  •  Corpse loot: ' .. money(e.lootValue or 0) .. '  •  Skins: ' .. money(e.skinValue or 0)
+                    lines[#lines + 1] = 'Coins: ' .. money(e.coins or 0) .. '  •  Loot: ' .. money(e.lootValue or 0)
+                        .. ((e.skinValue or 0) > 0 and ('  •  Skins: ' .. money(e.skinValue)) or '')
+                        .. ((e.clothValue or 0) > 0 and ('  •  Cloth: ' .. money(e.clothValue)) or '')
                 else lines[#lines + 1] = 'Saved before 1.1.0: item value only, no coin/skin split.' end
                 if (e.kills or 0) > 0 then
                     lines[#lines + 1] = string.format('Kills: %d (%.0f/h)', e.kills, e.kills * 3600 / math.max(e.seconds, 1))
@@ -421,6 +425,8 @@ function UI:PaintSidebar()
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
+    local farmType = ns.Recommendations.FarmType()
+    for key, b in pairs(panel.typeButtons or {}) do UI.SetActive(b, key == farmType) end
     if panel.mapButton then panel.mapButton:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled() and true or false) end
     if panel.sessionButton then
         local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
@@ -544,9 +550,11 @@ function UI:CreateOptions()
     panel.calibrationNote=note('',52,-490,940)
 
     heading('EXPERIMENTAL',-528)
-    check('recording','Record custom farms',-554,'While on, Start records your kills (each corpse once), mob locations and path; Stop saves the farm to Extended Farm → Custom.',
-        function(self) NgcFarmDB.recording=self:GetChecked() and true or false end)
-    note('Applies from the next Start. Recorded farms are saved in SavedVariables (up to 50).',52,-580)
+    check('recording','Record custom farms',-554,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
+        function(self) NgcFarmDB.recording=self:GetChecked() and true or false
+            if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-580)
 
     heading('SESSION WINDOW',-606)
     label(o,'Font size',22,-634,90,14)
@@ -565,7 +573,16 @@ function UI:CreateOptions()
         panel.hudOpacityValue:SetText(value..'%')
         if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
     end)
-    note('Text size and background opacity of the session window; scale it with the grip in its corner.',650,-635,350)
+    panel.hudXP=toggle(o,650,-632)
+    panel.hudXP:SetScript('OnClick',function(self)
+        self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
+    end)
+    label(o,'Show XP/h',698,-634,110,14)
+    panel.hudTotal=toggle(o,810,-632)
+    panel.hudTotal:SetScript('OnClick',function(self)
+        self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
+    end)
+    label(o,'Total only',858,-634,120,14)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
@@ -603,6 +620,8 @@ function UI:RefreshOptions()
         local font,opacity=H.FontSize(),math.floor(H.Opacity()*100+.5)
         panel.hudFont:SetValueQuiet(font);panel.hudFontValue:SetText(font..' pt')
         panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
+        panel.hudXP:SetChecked(H.ShowXP())
+        panel.hudTotal:SetChecked(H.TotalOnly())
     end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
@@ -659,7 +678,8 @@ function UI:FillMembers(row,y)
         b.title:SetHeight(height+2);place(b.info,8,height+10)
         if row.custom then
             b.value:SetText(member.kills..' kills')
-            b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60)))
+            b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60))
+                ..(member.seen and string.format('  •  seen %d',member.seen) or ''))
         else
         b.value:SetText(money(member.contribution)..' / loop')
         local level=b.spot.min and b.spot.max and string.format('Level %d–%d  •  ',b.spot.min,b.spot.max) or ''
@@ -679,19 +699,24 @@ end
 function UI:CustomDetails(row)
     local f=row.custom
     panel.routeTitle:Show()
-    local y=flow(panel.routeTitle,f.name..' • custom farm (recorded)',0,2)+10
+    local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
-        ..string.format('\n%d NPC types   •   %d kills',#row.members,row.routeKills),0,y)+14
+        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen   •   %d spawn points',#row.members,row.routeKills,row.seenCount or 0,row.spawnCount or 0),0,y)+14
     panel.stats:Show();place(panel.stats,0,y)
     local cards=panel.cards
-    cards[1].title:SetText('VALUE / HOUR');cards[1].value:SetText(money(row.perHour));cards[1].caption:SetText('Recorded loot • current prices')
-    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(row.routeKills..' kills in '..duration(f.seconds)..' h')
-    cards[3].title:SetText('XP / HOUR');cards[3].value:SetText(thousands(row.xpPerHour));cards[3].caption:SetText(thousands(f.xp or 0)..' XP recorded')
+    cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour))
+    cards[1].caption:SetText('recorded '..money(row.recordedPerHour)..(row.modelPerHour and ('  •  model '..money(row.modelPerHour)) or ''))
+    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(thousands(row.xpPerHour)..' XP/h  •  coins '..money(row.coinsPerHour or 0)..'/h')
+    cards[3].title:SetText('SAMPLE');cards[3].value:SetText(ns.Recorder.GradeIcon(row.grade,16)..' '..row.grade.name)
+    cards[3].caption:SetText(row.routeKills..' kills  •  '..math.floor((f.seconds or 0)/60)..' min')
     y=y+91
-    local placed=0
-    for _,k in ipairs(f.kills or {}) do if k.x then placed=placed+1 end end
     panel.availability:Show()
-    y=flow(panel.availability,string.format('%d of %d kill locations known (area drawn on the map)',placed,row.routeKills),0,y)+8
+    local next
+    for i,g in ipairs(ns.Recorder.GRADES) do if g==row.grade and i>1 then next=ns.Recorder.GRADES[i-1] end end
+    y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
+        math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
+        ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
+        ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE),0,y)+8
     local warnings={}
     if row.missing>0 then warnings[#warnings+1]='Incomplete total: missing prices for '..row.missing..' items.' end
     if row.stale>0 then warnings[#warnings+1]='Outdated AH prices: '..row.stale..' items.' end
@@ -701,7 +726,7 @@ function UI:CustomDetails(row)
     y=flow(panel.split,'Value / hour: Vendor '..money(row.vendor)..'  •  AH net '..money(row.auction),0,y)+16
     y=self:FillGroup(panel.groups.loot,row.details,'loot',row.loot,y,true,'hour')
     panel.spotNote:Show()
-    y=flow(panel.spotNote,'Experimental recording: your own kills, path and loot from one session. Items include Skinning materials; values use current prices.',0,y)+14
+    y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
     y=y+37
     if ns.MobMarkers then
@@ -826,7 +851,7 @@ function UI:Details(row,emptyMessage)
     panel.scroll:SetVerticalScroll(math.min(panel.scroll:GetVerticalScroll(),math.max(0,panel.content:GetHeight()-panel.scroll:GetHeight())))
 end
 
-function UI:Refresh()
+function UI:Refresh(background)
     if not panel or not panel:IsShown() then return end
     UI.dirty=false
     if panel.tab=='history' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshHistory();return end
@@ -864,7 +889,7 @@ function UI:Refresh()
         return
     end
     if not measured then NgcFarmDB.killsPerHour=kph end
-    local options={fee=NgcFarmDB.fee,killsPerHour=kph,mode=mode,observed=NgcFarmDB.useObserved==true,
+    local options={fee=NgcFarmDB.fee,killsPerHour=kph,mode=mode,observed=NgcFarmDB.useObserved==true,farmType=ns.Recommendations.FarmType(),
         vendorOnly=panel.vendor:GetChecked() and true or false,showLocked=panel.locked:GetChecked() and true or false,
         noSkinning=panel.noSkin:GetChecked() and true or false}
     NgcFarmDB.noSkinning,NgcFarmDB.vendorOnly,NgcFarmDB.showLocked=options.noSkinning,options.vendorOnly,options.showLocked
@@ -873,22 +898,38 @@ function UI:Refresh()
     if custom then
         rows={}
         for _,farm in ipairs(ns.Recorder.List()) do rows[#rows+1]=ns.Recorder.Evaluate(farm,options) end
+    elseif perLoop and background and not ns.Routes.Cached(profile,options) then
+        -- Timer refresh: rank the farm areas in the background (no frame hitch) and
+        -- redraw when that finishes; the current list stays until then.
+        if not UI.ranking then
+            UI.ranking=true
+            ns.Routes.RankAsync(profile,options,function() UI.ranking=false;if panel:IsShown() then UI:Refresh(true) end end)
+        end
+        return
     else rows=perLoop and ns.Routes.Rank(profile,options) or ns.Recommendations.Rank(profile,options) end
     local modeName=modeNames[mode]
-    panel.status:SetText(string.format('%s | %s | %s%s | %d %s | AH cut %.0f%%',
-        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,options.noSkinning and ' (loot only)' or '',#rows,custom and 'custom farms' or perLoop and 'routes' or 'spots',NgcFarmDB.fee*100))
-    if profile.skill==nil and not options.noSkinning then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
+    local locked=0
+    for _,r in ipairs(rows) do if not r.eligible then locked=locked+1 end end
+    panel.status:SetText(string.format('%s | %s | %s • %s%s | %d %s%s | AH cut %.0f%%',
+        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,ns.Recommendations.FARM_TYPE_NAMES[options.farmType],
+        options.noSkinning and ' (loot only)' or '',#rows-locked,custom and 'custom farms' or perLoop and 'routes' or 'spots',
+        options.showLocked and string.format(' + %d unavailable',locked) or '',NgcFarmDB.fee*100))
+    if profile.skill==nil and not options.noSkinning and options.farmType~='cloth' then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
     local selected
-    for i=1,#rows do self:ListRow(i) end
+    -- The list shows the best MAX_LIST farms (frames are created only for those).
+    local shown=math.min(#rows,UI.MAX_LIST)
+    for i=1,shown do self:ListRow(i) end
     for i,b in ipairs(panel.rows) do
-        local row=rows[i]
+        local row=i<=shown and rows[i] or nil
         if row then
             b:Show();b.row=row
-            b.title:SetText((row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
+            b.title:SetText((row.grade and (ns.Recorder.GradeIcon(row.grade,14)..' ') or '')..(row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
+            if b.delete then if row.custom then b.delete:Show();b.delete.farmID=row.custom.id else b.delete:Hide() end end
+            b.value:SetWidth(row.custom and 252 or 276)   -- keep clear of the X
             b.avg:SetText(UI.AverageText(row))
             if row.custom then
-                b.subtitle:SetText(row.spot.zone..'\n'..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h recorded')
-                b.value:SetText(string.format('%.0f kills/h  •  avg %s/kill',row.killsPerHour,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or ''))
+                b.subtitle:SetText(row.spot.zone..'\n'..row.grade.name..' sample  •  '..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h')
+                b.value:SetText(string.format('%.0f kills/h  •  %d spawn%s',row.killsPerHour,row.spawnCount or 0,(row.spawnCount or 0)==1 and '' or 's')..(row.missing>0 and ' *' or ''))
             elseif perLoop then
                 b.subtitle:SetText(row.spot.zone..string.format('\n%d NPC types  •  %d spawns',#(row.members or {}),row.routeKills or 0))
                 b.value:SetText(row.eligible and (string.format('%.1f min to clear  •  avg %s/kill',(row.cycleSeconds or 0)/60,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or '')) or ('|cffffa18a'..row.reason..'|r'))
@@ -900,15 +941,19 @@ function UI:Refresh()
             if row.spot.id==panel.selected then selected=row end
         else b:Hide();b.row=nil end
     end
-    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),#rows*94))
+    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),shown*94))
+    if #rows>shown then panel.listHint:SetText(string.format('Top %d of %d  •  ',shown,#rows)..panel.listHint:GetText()) end
     panel.listScroll:SetVerticalScroll(math.min(panel.listScroll:GetVerticalScroll(),math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())))
+    if not selected and panel.selected then
+        for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
+    end
     selected=selected or rows[1]
     panel.selected=selected and selected.spot.id
     for _,b in ipairs(panel.rows) do
         if b.row and b.row.spot.id==panel.selected then b.selected:Show() else b.selected:Hide() end
     end
     if custom and not selected then
-        self:Details(nil,'No recorded farms yet.\n\nTurn on Options → Experimental → "Record custom farms", then press Start in the Session window, farm, and press Stop to save the farm here.')
+        self:Details(nil,'No recorded farms yet.\n\nTurn on Options → Experimental → "Record custom farms", then press Rec in the Session window, farm, and press Stop to save the farm here.')
         return
     end
     self:Details(selected,perLoop and 'No available farm areas.\n\nCheck your level and Skinning skill, or enable "Show unavailable" to see why a farm cannot be calculated.' or nil)
@@ -927,6 +972,7 @@ function UI.AverageText(row)
     return v and (money(v)..'/h') or ''
 end
 
+UI.MAX_LIST=100
 -- One row of the left list; rows are created as needed (hundreds of spots).
 function UI:ListRow(i)
     if panel.rows[i] then return panel.rows[i] end
@@ -944,6 +990,13 @@ function UI:ListRow(i)
     b.title=label(b,'',10,-8,170,14);b.subtitle=label(b,'',10,-31,276,13)
     try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
     b.avg=label(b,'',150,-9,136,12);b.avg:SetJustifyH('RIGHT');b.avg:SetTextColor(gold[1],gold[2],gold[3])
+    -- Custom farms: X removes the recording.
+    b.delete=button(b,'X',270,-64,20,function(self)
+        if self.farmID and ns.Recorder and ns.Recorder.Remove(self.farmID) then panel.selected=nil;UI:Refresh() end
+    end)
+    b.delete:SetHeight(20);b.delete:Hide()
+    b.delete:SetScript('OnEnter',function(self) tooltip(self,'Delete this custom farm',{'Removes the recording from the list.'}) end)
+    b.delete:SetScript('OnLeave',function() GameTooltip:Hide() end)
     b.value=label(b,'',10,-70,276,13)
     b:SetScript('OnClick',function(self)
         if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
@@ -1046,6 +1099,25 @@ function UI:CreatePanel()
         end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.modeButtons[mode]=b
+    end
+    -- Farm type: which farms are listed and marked.
+    section('Farm type',-336)
+    panel.typeButtons={}
+    for i,t in ipairs(ns.Recommendations.FARM_TYPES) do
+        local b=navButton(side,ns.Recommendations.FARM_TYPE_NAMES[t],-356-(i-1)*34,function()
+            NgcFarmDB.farmType=t;panel.selected=nil
+            if panel.tab~='farming' then UI:SelectTab('farming') end
+            if ns.MobMarkers then ns.MobMarkers:InvalidateList();ns.MobMarkers:NearbyRoute(true);ns.MobMarkers:RefreshPlates() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end
+            panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
+        end)
+        b:SetScript('OnEnter',function(self)
+            tooltip(self,ns.Recommendations.FARM_TYPE_NAMES[t],{t=='skin' and 'Skinnable mobs: loot plus Skinning materials (needs Skinning).'
+                or t=='cloth' and 'Humanoids that drop cloth: corpse loot only, no Skinning needed.'
+                or 'Both kinds of farms; Skinning materials count where the mob can be skinned.'})
+        end)
+        b:SetScript('OnLeave',function() GameTooltip:Hide() end)
+        panel.typeButtons[t]=b
     end
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '2.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
@@ -1285,5 +1357,5 @@ events:SetScript('OnUpdate',function(_,dt)
     if not ((UI.dirty and sinceRefresh>=3) or sinceRefresh>=60) then return end
     if panel.level:HasFocus() or panel.skill:HasFocus() or panel.kph:HasFocus() then return end
     sinceRefresh=0
-    UI:Refresh()
+    UI:Refresh(true)
 end)

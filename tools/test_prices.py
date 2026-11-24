@@ -113,7 +113,9 @@ class PricesTest(unittest.TestCase):
             end
             assert(#r.Rank({level=38,skill=0,faction='Horde'}, {})==0)
             assert(#r.Rank({level=38,skill=nil,faction='Horde'}, {})==0)
-            assert(#r.Rank({level=38,skill=0,faction='Horde'}, {showLocked=true})==10)
+            local locked=r.Rank({level=38,skill=0,faction='Horde'}, {showLocked=true})
+            assert(#locked>0 and #locked<10, 'only farms within reach (+75 Skinning, +10 levels)')
+            for _,row in ipairs(locked) do assert(not row.eligible and row.required<=75 and row.reason) end
         ''')
 
     def test_expected_loot_separate_skin_and_vendor_only(self):
@@ -192,16 +194,17 @@ class PricesTest(unittest.TestCase):
         self.lua.execute('''
             local r=ns.Recommendations
             local function s(id,quantity) return {id=id,min=5,max=6,zone='Test',
-                loot={{id=7072,quality=0,chance=1,quantity=quantity}},skin={}} end
+                loot={{id=7072,quality=0,chance=1,quantity=quantity}},skin={},cloth=true} end
             ns.Spots={s(1,2),s(2,1)}
             ns.SpawnCounts={[1]={Test=5},[2]={Test=45}}
             local p={level=20,skill=100}
-            local rows=r.Rank(p,{killsPerHour=60})
+            local rows=r.Rank(p,{killsPerHour=60,farmType='cloth'})
             assert(rows[1].spot.id==2) -- abundant mob beats the twice-valued rare one
             assert(rows[2].total==300 and rows[2].perHour==18000 and rows[2].score==75)
             ns.SpawnCounts[1].Test=0
-            rows=r.Rank(p,{})
+            rows=r.Rank(p,{farmType='cloth'})
             assert(rows[2].score==0 and rows[2].total==300)
+            assert(#r.Rank(p,{farmType='skin'})==0, 'cloth-only mobs are not Skinning farms')
         ''')
 
     def test_ui_lifecycle_and_interaction(self):

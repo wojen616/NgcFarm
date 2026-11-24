@@ -46,6 +46,28 @@ function R.Profile()
         faction=call(UnitFactionGroup,'player')}
 end
 
+-- Farm type (sidebar): 'skin' (default) Skinning farms, 'cloth' cloth farms,
+-- 'both' either. Cloth farms value corpse loot only; Skinning needs the skill.
+R.FARM_TYPES = {'skin', 'cloth', 'both'}
+R.FARM_TYPE_NAMES = {skin = 'Skinning', cloth = 'Cloth', both = 'Cloth + Skinning'}
+function R.FarmType(options)
+    local t = options and options.farmType or (type(NgcFarmDB) == 'table' and NgcFarmDB.farmType)
+    return R.FARM_TYPE_NAMES[t] and t or 'skin'
+end
+function R.Skinnable(spot) return type(spot.skin) == 'table' and #spot.skin > 0 end
+function R.Matches(spot, farmType)
+    farmType = farmType or R.FarmType()
+    local skin, cloth = R.Skinnable(spot), spot.cloth == true
+    if farmType == 'cloth' then return cloth end
+    if farmType == 'both' then return skin or cloth end
+    return skin
+end
+-- Skinning materials count unless switched off, cloth-only farming, or not skinnable.
+function R.CountsSkinning(spot, options)
+    options = options or {}
+    return options.noSkinning ~= true and R.FarmType(options) ~= 'cloth' and (spot == nil or R.Skinnable(spot))
+end
+
 function R.RequiredSkill(level)
     if level<=10 then return 1 end
     if level<=20 then return (level-10)*10 end
@@ -71,7 +93,7 @@ end
 function R.Evaluate(spot, profile, options)
     options=options or {}
     -- noSkinning: loot only, no Skinning materials and no Skinning requirement.
-    local noSkin=options.noSkinning==true
+    local noSkin=not R.CountsSkinning(spot,options)
     local need=R.RequiredSkill(spot.max)
     local reason
     if not profile.level then reason='Character level unavailable'
@@ -109,14 +131,29 @@ function R.Evaluate(spot, profile, options)
     return row
 end
 
+-- "Show unavailable" lists farms you can reach soon (up to 10 levels / 75 Skinning
+-- points ahead), mixed into the ranking by value so they are actually visible.
+R.REACH_LEVELS,R.REACH_SKILL=10,75
+function R.InReach(row,profile)
+    if row.eligible then return true end
+    local level=profile.level or 0
+    if row.spot.max>level+2+R.REACH_LEVELS then return false end
+    if not row.noSkinning and (profile.skill or 0)+R.REACH_SKILL<row.required then return false end
+    return true
+end
+
 function R.Rank(profile,options)
     local rows={}
+    local farmType=R.FarmType(options)
     for _,spot in ipairs(ns.Spots) do
-        local row=R.Evaluate(spot,profile,options)
-        if row.eligible or (options and options.showLocked) then rows[#rows+1]=row end
+        if R.Matches(spot,farmType) then
+            local row=R.Evaluate(spot,profile,options)
+            if row.eligible or (options and options.showLocked and R.InReach(row,profile)) then rows[#rows+1]=row end
+        end
     end
+    local mixed=options and options.showLocked
     table.sort(rows,function(a,b)
-        if a.eligible~=b.eligible then return a.eligible end
+        if not mixed and a.eligible~=b.eligible then return a.eligible end
         if a.score~=b.score then return a.score>b.score end
         if a.total~=b.total then return a.total>b.total end
         return a.spot.id<b.spot.id

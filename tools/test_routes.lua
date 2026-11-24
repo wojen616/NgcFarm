@@ -182,8 +182,11 @@ end)
 test('the core floor includes every eligible NPC location inside the core', function()
     local row = ns.Routes.Evaluate(spot(113), {level = 6, skill = 1, faction = 'Alliance'}, {coreOnly = true, killsPerHour = 60})
     local expected = 0
+    local maxLevel = {}
+    for _, sp in ipairs(ns.Spots) do maxLevel[sp.id] = sp.max end
+    for id, npc in pairs(ns.RouteData.npcs) do maxLevel[id] = npc.max end
     for _, n in ipairs(ns.Routes.Nodes(113)) do
-        if n.distance <= 300 then expected = expected + 1 end
+        if n.distance <= 300 and (maxLevel[n.npc] or 99) <= 8 then expected = expected + 1 end   -- level 6: up to level 8
     end
     assert(row.eligible and row.routeKills == expected, row.routeKills .. ' vs ' .. expected)
     local names = {}
@@ -241,14 +244,16 @@ test('unavailable routes are listed only on request and still valued', function(
     for _, r in ipairs(rows) do assert(r.eligible) end
     local all = ns.Routes.Rank(profile, {mode = 'ultimate', killsPerHour = 60, showLocked = true})
     assert(#all > #rows and #all <= ns.Routes.MAX_ROUTES + ns.Routes.MAX_LOCKED and #rows <= ns.Routes.MAX_ROUTES)
-    local seenLocked = false
+    -- Reachable locked farms are mixed in by gold/h so they are visible, each with its reason.
+    local locked = 0
     for i, r in ipairs(all) do
         if not r.eligible then
-            seenLocked = true
-            assert(r.reason and r.reason ~= '' and r.perHour > 0)
-        else assert(not seenLocked, 'eligible row after locked row') end
-        if i > 1 and all[i - 1].eligible == r.eligible then assert(all[i - 1].perHour >= r.perHour) end
+            locked = locked + 1
+            assert(r.reason and r.reason ~= '' and r.perHour > 0 and r.spot.max <= profile.level + 12)
+        end
+        if i > 1 then assert(all[i - 1].perHour >= r.perHour, 'sorted by gold/h') end
     end
+    assert(locked > 0)
 end)
 
 test('missing prices and vendor-only mode are handled without zeros', function()
@@ -302,7 +307,7 @@ test('UI renders full and ultimate modes without errors', function()
     ns.UI:Refresh()
     assert(NgcFarmDB.mode == 'ultimate' and panel.listTitle:GetText() == 'FARM AREAS')
     assert(panel.modeButtons.single:GetText():find('Single Mob', 1, true) and panel.modeButtons.ultimate:GetText():find('Extended Farm', 1, true))
-    assert(panel.status:GetText():find('| Extended Farm |', 1, true), panel.status:GetText())
+    assert(panel.status:GetText():find('| Extended Farm • Skinning |', 1, true), panel.status:GetText())
     assert(panel.modeButtons.full == nil)
     for _, mode in ipairs({'single', 'ultimate', 'single', 'ultimate'}) do
         panel.modeButtons[mode].scripts.OnClick()
@@ -702,13 +707,15 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(b:IsShown() and b.row.custom and b.title:GetText():find('Tanaris D1', 1, true) and b.value:GetText():find('4 kills/h', 1, true))
     assert(panel.listTabs.custom:GetText():find('Custom (1)', 1, true) and panel.status:GetText():find('1 custom farms', 1, true))
     assert(panel.routeTitle:GetText():find('custom farm (recorded)', 1, true) and panel.cards[2].value:GetText() == '4')
-    assert(panel.cards[3].value:GetText() == '18,000' and panel.groups.loot:IsShown() and panel.groups.loot.rows[1].data.item.id == 8170 or panel.groups.loot.rows[1].data.item.id == 4304)
+    assert(panel.cards[3].title:GetText() == 'SAMPLE' and panel.cards[3].value:GetText():find('Poor', 1, true))
+    assert(b.title:GetText():find('grade_poor.tga', 1, true) and b.delete:IsShown() and b.delete.farmID == 7, 'grade icon and X on the row')
+    assert(panel.groups.loot:IsShown())
     assert(panel.members.rows[1].value:GetText() == '1 kills' and panel.customDelete:IsShown())
     assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
-    panel.customDelete.scripts.OnClick(panel.customDelete)
-    assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown())
+    b.delete.scripts.OnClick(b.delete)
+    assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown(), 'X removes the farm')
     panel.listTabs.routes.scripts.OnClick()
-    assert(NgcFarmDB.listTab == 'routes' and panel.rows[1]:IsShown() and not panel.rows[1].row.custom)
+    assert(NgcFarmDB.listTab == 'routes' and panel.rows[1]:IsShown() and not panel.rows[1].row.custom and not panel.rows[1].delete:IsShown())
     panel.tabs.options.scripts.OnClick()
     panel.recording:SetChecked(true); panel.recording.scripts.OnClick(panel.recording)
     assert(NgcFarmDB.recording == true)
@@ -1040,6 +1047,107 @@ test('TradeSkillMaster price source: TSM_API prices, app data age, price key and
     panel.sourceButtons.blackthornes.scripts.OnClick()
     assert(P.Source() == 'blackthornes' and panel.tsmPriceButton.enabledState == false)
     TSM_API, TSM_APPHELPER_LOAD_DATA, NgcFarmDB.tsmPrice = nil, nil, nil
+end)
+
+test('farm type: Skinning, Cloth or both - lists, valuation, markers and session window', function()
+    local R = ns.Recommendations
+    local P = {level = 60, skill = 300, faction = 'Horde'}
+    local skin, cloth = 0, 0
+    for _, sp in ipairs(ns.Spots) do
+        if R.Skinnable(sp) then skin = skin + 1 end
+        if sp.cloth then cloth = cloth + 1 end
+    end
+    assert(skin >= 200 and cloth >= 200, skin .. '/' .. cloth)
+    NgcFarmDB.farmType = nil
+    assert(R.FarmType() == 'skin')
+    for _, row in ipairs(R.Rank(P, {showLocked = true})) do assert(R.Skinnable(row.spot)) end
+    local clothRows = R.Rank(P, {farmType = 'cloth', showLocked = true})
+    for _, row in ipairs(clothRows) do
+        assert(row.spot.cloth and row.noSkinning and row.skin == 0, 'cloth farms value corpse loot only')
+    end
+    local both = R.Rank(P, {farmType = 'both', showLocked = true})
+    assert(#both > #clothRows)
+    -- Cloth farms need no Skinning skill.
+    local noSkill = R.Rank({level = 60, skill = 0, faction = 'Horde'}, {farmType = 'cloth'})
+    assert(#noSkill > 0 and noSkill[1].eligible)
+    local routes = ns.Routes.Rank(P, {farmType = 'cloth', killsPerHour = 60})
+    assert(#routes > 0)
+    for _, row in ipairs(routes) do assert(row.spot.cloth and row.skin == 0) end
+    -- Session window: Skins / Cloth only when that farming is on; otherwise plain loot.
+    YOU_LOOT_MONEY = 'You loot %s'
+    ns.Session.Start(true)
+    SlashCmdList.NGCFARM('add 2318 4'); SlashCmdList.NGCFARM('add 4306 6')
+    local s = ns.Session.Current()
+    s.skinItems = {[2318] = 4}; s.clothItems = {[4306] = 6}; ns.Session.Invalidate()
+    NgcFarmDB.farmType = 'skin'; NgcFarmDB.noSkinning = false
+    local r = ns.Session.GetReport()
+    assert(r.showSkins and not r.showCloth and r.skinValue > 0 and r.clothValue == 0 and close(r.lootValue + r.skinValue, r.items))
+    NgcFarmDB.farmType = 'cloth'; ns.Session.Invalidate()
+    r = ns.Session.GetReport()
+    assert(not r.showSkins and r.showCloth and r.skinValue == 0 and r.clothValue > 0 and close(r.lootValue + r.clothValue, r.items))
+    NgcFarmDB.farmType = 'both'; NgcFarmDB.noSkinning = true; ns.Session.Invalidate()
+    r = ns.Session.GetReport()
+    assert(not r.showSkins and r.showCloth, 'No Skinning: leather is ordinary loot')
+    NgcFarmDB.farmType, NgcFarmDB.noSkinning = nil, false
+    ns.Session.Finish()
+    -- Window: farm type buttons in the sidebar.
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.mode = 'single'
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.typeButtons.skin.bar.shown and not panel.typeButtons.cloth.bar.shown)
+    panel.typeButtons.cloth.scripts.OnClick()
+    assert(NgcFarmDB.farmType == 'cloth' and panel.typeButtons.cloth.bar.shown and panel.status:GetText():find('• Cloth', 1, true))
+    assert(panel.rows[1].row.spot.cloth)
+    panel.typeButtons.skin.scripts.OnClick()
+    assert(NgcFarmDB.farmType == 'skin')
+    -- Session window XP/h line can be hidden.
+    ns.SessionHUD:Create(); panel.tabs.options.scripts.OnClick()
+    assert(panel.hudXP:GetChecked())
+    local h = ns.SessionHUD.frame.height
+    panel.hudXP:SetChecked(false); panel.hudXP.scripts.OnClick(panel.hudXP)
+    assert(NgcFarmDB.hud.showXP == false and not ns.SessionHUD.frame.xp:IsShown() and ns.SessionHUD.frame.height < h)
+    panel.hudXP:SetChecked(true); panel.hudXP.scripts.OnClick(panel.hudXP)
+    assert(ns.SessionHUD.frame.xp:IsShown())
+    -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
+    assert(not panel.hudTotal:GetChecked())
+    local h2 = ns.SessionHUD.frame.height
+    panel.hudTotal:SetChecked(true); panel.hudTotal.scripts.OnClick(panel.hudTotal)
+    assert(NgcFarmDB.hud.totalOnly == true and not ns.SessionHUD.frame.split:IsShown() and ns.SessionHUD.frame.height < h2)
+    assert(not ns.SessionHUD.frame.total:GetText():find('coins', 1, true))
+    panel.hudTotal:SetChecked(false); panel.hudTotal.scripts.OnClick(panel.hudTotal)
+    assert(ns.SessionHUD.frame.split:IsShown())
+    -- The Loot / Skins / Cloth line shrinks its font to fit on one line.
+    local sp = ns.SessionHUD.frame.split
+    local fontSize
+    sp.SetFont = function(_, _, size) fontSize = size end
+    sp.GetStringWidth = function() return fontSize * 25 end      -- 25 px per point of font size
+    ns.SessionHUD:FitSplit()
+    assert(fontSize <= 230 / 25 and fontSize >= 7 and ns.SessionHUD.frame.sizes.split == fontSize, tostring(fontSize))
+    sp.GetStringWidth = function() return 100 end
+    ns.SessionHUD:FitSplit()
+    assert(fontSize == ns.SessionHUD.frame.sizes.splitBase, 'short text keeps the normal size')
+    sp.SetFont, sp.GetStringWidth = nil, nil
+    -- A wrapped line (two rows) pushes the next line down instead of overlapping it.
+    local hf = ns.SessionHUD.frame
+    ns.SessionHUD:Layout()
+    local xpY, height = hf.xp.point[3], hf.height
+    hf.split.GetStringHeight = function() return 30 end
+    ns.SessionHUD:Layout()
+    assert(hf.xp.point[3] < xpY and hf.height > height, 'no overlap after wrapping')
+    hf.split.GetStringHeight = nil
+    NgcFarmDB.farmType = nil
+end)
+
+test('no Blizzard-only actions: the combat log event is never registered', function()
+    -- Registering COMBAT_LOG_EVENT_UNFILTERED is blocked for addons on this client
+    -- ("NgcFarm has been blocked from an action only available to the Blizzard UI").
+    for _, name in ipairs({'Core.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
+        assert(not read(name):find('COMBAT_LOG_EVENT', 1, true), name .. ' registers the combat log')
+    end
 end)
 
 local failed = 0

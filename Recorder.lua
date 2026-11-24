@@ -1,11 +1,22 @@
 local _, ns = ...
--- EXPERIMENTAL: record a custom farm during a session (Options -> Experimental).
--- While a recorded session runs: every looted mob (NPC id/name and where you
--- stood when looting it, each corpse once - Skinning the same corpse is not a
--- second kill) and your path every few seconds. Stop saves the farm with the
--- session's loot and XP to NgcFarmDB.customFarms.
-local R = {MAX_KILLS = 600, MAX_PATH = 400, PATH_STEP = 15, SAMPLE = 2, MAX_FARMS = 50, DUP_SECONDS = 60, DUP_YARDS = 8}
+-- EXPERIMENTAL: record your own farm (Options -> Experimental shows a Rec button
+-- in the session window). While recording (and the session runs): every looted
+-- mob (NPC id/name and where you stood, each corpse once - Skinning the same
+-- corpse is not a second kill), your path, and the loot, coins and XP gained.
+-- Stop saves a custom farm: spawn points (kills merged within SPAWN_MERGE yards),
+-- kill rate, recorded gold/h and the gold/h the database loot tables predict
+-- for the same mobs. The sample is graded gold / silver / bronze / poor by kills
+-- and recorded time; the better the sample, the more the estimate trusts it.
+local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, MAX_FARMS = 40, DUP_SECONDS = 60, DUP_YARDS = 8,
+    SPAWN_MERGE = 15}
 ns.Recorder = R
+-- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
+R.GRADES = {
+    {key = 'gold', name = 'Gold', kills = 150, minutes = 45, weight = .85},
+    {key = 'silver', name = 'Silver', kills = 75, minutes = 20, weight = .65},
+    {key = 'bronze', name = 'Bronze', kills = 30, minutes = 10, weight = .45},
+    {key = 'poor', name = 'Poor', kills = 0, minutes = 0, weight = .25},
+}
 
 local function call(fn, ...)
     if type(fn) ~= 'function' then return nil end
@@ -46,6 +57,10 @@ function R.Remove(id)
 end
 
 local function session() return ns.Session and ns.Session.Current and ns.Session.Current() end
+-- The recording in progress (independent of the session table).
+local current
+function R.Current() return current end
+function R.IsRecording() return current ~= nil end
 local function running() return ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() end
 local function position() if ns.MapOverlay then return ns.MapOverlay.PlayerWorld() end end
 local function zone()
@@ -54,15 +69,76 @@ local function zone()
     return public(z) and type(z) == 'string' and z ~= '' and z or nil
 end
 
-function R:Begin(s)
-    if not s or not R.Enabled() then return end
-    s.rec = {kills = {}, path = {}, seen = {}, zone = zone()}
-    self:Sample(true)
+function R:Begin() end   -- 2.3: recording starts with the Rec button, not with the session
+
+local function copy(t) local out = {} for k, v in pairs(t or {}) do out[k] = v end return out end
+
+-- Rec button: starts the session too when nothing is running.
+function R:Start()
+    if current or not R.Enabled() or not ns.Session then return false end
+    local S = ns.Session
+    if not S.IsRunning() then S.Start(not S.IsPaused()) end
+    local s = session()
+    if not s then return false end
+    current = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
+        itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s}
+    -- The session is now a custom farm: no chosen farm is attached to it.
+    s.spot, s.mode = nil, 'custom'
+    self:Sample()
+    self:ScanPlates()
+    if R.events then pcall(R.events.RegisterEvent, R.events, 'UNIT_HEALTH') end
+    changed()
+    R.RefreshViews()
+    return true
+end
+
+function R.RefreshViews()
+    if ns.MobMarkers then ns.MobMarkers:RefreshPlates() end
+    if ns.MapOverlay then
+        ns.MapOverlay:Refresh()
+        if ns.MapOverlay.mini then ns.MapOverlay.mini.last = nil end
+        ns.MapOverlay:UpdateMinimap(true)
+    end
+end
+
+-- Stop saves the farm and ends the farming session as well (the recording is the
+-- farm; History gets it as a custom session). keepSession: only the recording stops.
+function R:Stop(keepSession)
+    if not current then return nil end
+    local s = current.session
+    if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
+    local farm = self:Save(current, s)
+    current = nil
+    if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+    changed()
+    R.RefreshViews()
+    local S = ns.Session
+    if not keepSession and S and s == S.Current() and (S.IsRunning() or S.IsPaused()) then
+        if SlashCmdList and SlashCmdList.NGCFARM then SlashCmdList.NGCFARM('stop') else S.Finish() end
+    end
+    return farm
+end
+
+-- Map row of the recording in progress (rebuilt at most every 2 seconds).
+local live, liveAt
+function R.LiveRow()
+    if not current then return nil end
+    local now = call(GetTime) or 0
+    if live and live.rec == current and liveAt and now >= liveAt and now - liveAt < 2 then return live end
+    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = 'Recording', zone = current.zone or '?'},
+        custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)}}
+    liveAt = now
+    return live
+end
+
+-- Recorded time only while the session runs.
+function R:Tick(dt)
+    if current and running() and session() == current.session then current.seconds = current.seconds + dt end
+    if current and session() ~= current.session then self:Stop(true) end
 end
 
 function R:Sample()
-    local s = session()
-    local rec = s and s.rec
+    local rec = current
     if not rec or not running() then return end
     local x, y, instance = position()
     if not x then return end
@@ -85,8 +161,7 @@ end
 -- kill of the same NPC within DUP_SECONDS and DUP_YARDS of the last one is the
 -- same corpse.
 function R:RecordKill(key, id, name, byGUID)
-    local s = session()
-    local rec = s and s.rec
+    local rec = current
     if not rec or not running() or rec.seen[key] or #rec.kills >= R.MAX_KILLS then return false end
     local now = call(GetTime) or 0
     local x, y, instance = position()
@@ -111,8 +186,7 @@ end
 
 -- Corpses in the open loot window, by GUID; target as the fallback when GUIDs are hidden.
 function R:OnLoot()
-    local s = session()
-    if not (s and s.rec and running()) then return end
+    if not (current and running()) then return end
     local M = ns.MobMarkers
     local found = false
     local count = call(GetNumLootItems) or 0
@@ -135,7 +209,7 @@ function R:OnLoot()
             end
         end
     end
-    if found then return end
+    if found or current.deathTracking then return end
     local name = call(UnitName, 'target')
     if not (public(name) and type(name) == 'string') or call(UnitIsDead, 'target') ~= true then return end
     local guid = call(UnitGUID, 'target')
@@ -145,13 +219,136 @@ function R:OnLoot()
     self:RecordKill(key, id, name, readable)
 end
 
+-- Every hostile mob whose nameplate shows up while recording is a sighting: it
+-- marks a spawn near where you stood (nameplates reach about 40 yards), even if
+-- you never kill it. Each GUID once; without a GUID, the same mob within 30 yd.
+R.SIGHT_YARDS = 30
+function R:Sight(unit)
+    local rec = current
+    if not rec or not running() or #rec.sightings >= R.MAX_KILLS then return false end
+    if call(UnitIsPlayer, unit) == true then return false end
+    local attack = call(UnitCanAttack, 'player', unit)
+    if public(attack) and attack == false then return false end
+    local M = ns.MobMarkers
+    local id = M and M.UnitNPCID and M:UnitNPCID(unit)
+    local name = call(UnitName, unit)
+    if not public(name) or type(name) ~= 'string' then name = id and npcName(id) end
+    if not id and not name then return false end
+    local guid = call(UnitGUID, unit)
+    local readable = type(guid) == 'string' and public(guid)
+    if readable and rec.sighted[guid] then return false end
+    local x, y, instance = position()
+    if not x then return false end
+    rec.map = rec.map or instance
+    if instance ~= rec.map then return false end
+    if not readable then
+        for _, s in ipairs(rec.sightings) do
+            if s.name == name and (s.x - x) ^ 2 + (s.y - y) ^ 2 <= R.SIGHT_YARDS ^ 2 then return false end
+        end
+    else rec.sighted[guid] = true end
+    rec.sightings[#rec.sightings + 1] = {id = id or 0, name = name or '?', x = round(x), y = round(y)}
+    return true
+end
+
+function R:ScanPlates()
+    local api = C_NamePlate
+    if not current or not api or type(api.GetNamePlates) ~= 'function' then return end
+    for _, base in ipairs(call(api.GetNamePlates) or {}) do
+        if base.namePlateUnitToken then self:Sight(base.namePlateUnitToken) end
+    end
+end
+
+-- Kills from nameplates: a mob whose nameplate turns dead while it is tagged by
+-- you (not tap-denied) is a kill, even without looting. (The combat log is off
+-- limits to addons on this client: registering it is blocked.) Each GUID once;
+-- with hidden GUIDs each nameplate death once. When this works, the hidden-GUID
+-- loot fallback (which can merge two mobs killed close together) is skipped.
+local deadPlates = {}
+function R:CheckDeath(unit)
+    local rec = current
+    if not rec or not running() or deadPlates[unit] then return false end
+    local dead = call(UnitIsDead, unit)
+    if not public(dead) or dead ~= true then return false end
+    deadPlates[unit] = true
+    local denied = call(UnitIsTapDenied, unit)
+    if public(denied) and denied == true then return false end
+    if call(UnitIsPlayer, unit) == true then return false end
+    local M = ns.MobMarkers
+    local id = M and M.UnitNPCID and M:UnitNPCID(unit)
+    if not id then return false end
+    local name = call(UnitName, unit)
+    local guid = call(UnitGUID, unit)
+    local readable = type(guid) == 'string' and public(guid)
+    rec.deathTracking = true
+    return self:RecordKill(readable and guid or ('dead:' .. unit .. ':' .. tostring(call(GetTime) or 0)), id,
+        public(name) and type(name) == 'string' and name or npcName(id), true)
+end
+function R.ResetPlate(unit) deadPlates[unit] = nil end
+
 -- Called when the session is archived (Stop, new session, reset, logout).
-function R:Finish(s, report)
-    local rec = s and s.rec
-    if not rec then return nil end
-    s.rec = nil
-    local hasItems = type(s.items) == 'table' and next(s.items) ~= nil
-    if #rec.kills == 0 and not hasItems then return nil end
+function R:Finish(s)
+    if current and current.session == s then return self:Stop(true) end
+end
+
+function R.PathLength(path)
+    local distance = 0
+    for i = 2, #(path or {}) do
+        local a, b = path[i - 1], path[i]
+        distance = distance + math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
+    end
+    return math.floor(distance + .5)
+end
+
+function R.CompactKills(kills)
+    local out = {}
+    for i, k in ipairs(kills or {}) do out[i] = {id = k.id, name = k.name, x = k.x, y = k.y} end
+    return out
+end
+
+-- Sightings per NPC: {id, name, count}.
+function R.SeenNPCs(sightings)
+    local byKey, list = {}, {}
+    for _, s in ipairs(sightings or {}) do
+        local key = s.id ~= 0 and s.id or s.name
+        local n = byKey[key]
+        if not n then n = {id = s.id, name = s.name, count = 0}; byKey[key] = n; list[#list + 1] = n end
+        n.count = n.count + 1
+    end
+    table.sort(list, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
+    return list
+end
+
+-- Kills (and sightings) of the same NPC within SPAWN_MERGE yards are one spawn point.
+function R.SpawnPoints(kills, sightings)
+    local points = {}
+    local all = {}
+    for _, k in ipairs(kills or {}) do all[#all + 1] = k end
+    for _, k in ipairs(sightings or {}) do all[#all + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, sighting = true} end
+    for _, k in ipairs(all) do
+        if k.x then
+            local hit
+            for _, p in ipairs(points) do
+                if p.id == k.id and p.name == k.name and (p.x - k.x) ^ 2 + (p.y - k.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then hit = p; break end
+            end
+            if hit then
+                if k.sighting then hit.seen = (hit.seen or 0) + 1 else
+                    hit.kills = hit.kills + 1
+                    hit.x, hit.y = round((hit.x * (hit.kills - 1) + k.x) / hit.kills), round((hit.y * (hit.kills - 1) + k.y) / hit.kills)
+                end
+            else points[#points + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, kills = k.sighting and 0 or 1, seen = k.sighting and 1 or nil} end
+        end
+    end
+    return points
+end
+
+function R:Save(rec, s)
+    local hasItems = false
+    local items = {}
+    for id, n in pairs(s and s.items or {}) do
+        local gained = n - (rec.itemsStart[id] or 0)
+        if gained > 0 then items[id] = gained; hasItems = true end
+    end
+    if #rec.kills == 0 and #rec.sightings == 0 and not hasItems then return nil end
     local farms = store()
     if not farms then return nil end
     local npcs = {}
@@ -164,19 +361,32 @@ function R:Finish(s, report)
     local npcList = {}
     for _, n in pairs(npcs) do npcList[#npcList + 1] = n end
     table.sort(npcList, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
-    local items = {}
-    for id, n in pairs(s.items or {}) do items[id] = n end
     local id = (tonumber(NgcFarmDB.customNextID) or 1)
     NgcFarmDB.customNextID = id + 1
-    local started = s.startedAt or call(time) or 0
+    local started = rec.startedAt or call(time) or 0
     local stamp = type(date) == 'function' and date('%d.%m %H:%M', started) or tostring(started)
     local farm = {id = id, name = (rec.zone or 'Custom farm') .. ' ' .. stamp, created = call(time) or 0, started = started,
-        zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor((report and report.elapsed or 0) + .5)),
-        xp = report and report.xp or 0, kills = rec.kills, path = rec.path, npcs = npcList, items = items}
+        zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
+        xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
+        -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
+        -- path and the raw sightings are summarised (walked yards, sighting count).
+        kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
+        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
     farms[#farms + 1] = farm
     while #farms > R.MAX_FARMS do table.remove(farms, 1) end
-    changed()
     return farm
+end
+
+-- Grade of a recording from its kills and recorded minutes.
+function R.Grade(kills, seconds)
+    local minutes = (seconds or 0) / 60
+    for _, g in ipairs(R.GRADES) do
+        if (kills or 0) >= g.kills and minutes >= g.minutes then return g end
+    end
+    return R.GRADES[#R.GRADES]
+end
+function R.GradeIcon(grade, size)
+    return '|TInterface\\AddOns\\NgcFarm\\grade_' .. grade.key .. '.tga:' .. (size or 14) .. ':' .. (size or 14) .. '|t'
 end
 
 -- A list/detail row for the UI, valued with current prices (loot per hour).
@@ -210,29 +420,69 @@ function R.Evaluate(farm, options)
         if ea ~= eb then return ea > eb end
         return a.item.id < b.item.id
     end)
+    local seenBy = {}
+    for _, n in ipairs(farm.seen or {}) do seenBy[n.id ~= 0 and n.id or n.name] = n.count end
+    local listed = {}
     for _, n in ipairs(farm.npcs or {}) do
+        local key = n.id ~= 0 and n.id or n.name
+        listed[key] = true
         row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = n.count, kills = n.count,
-            spot = {id = n.id, name = n.name}}
+            seen = seenBy[key], spot = {id = n.id, name = n.name}}
     end
-    local distance = 0
-    for i = 2, #(farm.path or {}) do
-        local a, b = farm.path[i - 1], farm.path[i]
-        distance = distance + math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
+    -- Mobs that were around but not killed.
+    for _, n in ipairs(farm.seen or {}) do
+        local key = n.id ~= 0 and n.id or n.name
+        if not listed[key] then
+            row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = 0, kills = 0, seen = n.count,
+                spot = {id = n.id, name = n.name}}
+        end
     end
-    row.total, row.perHour, row.score = row.loot, row.loot, row.loot
+    row.seenCount = farm.sightingCount or #(farm.sightings or {})
+    local distance = farm.walked or R.PathLength(farm.path)
     row.routeKills = #(farm.kills or {})
     row.killsPerHour = row.routeKills / hours
     row.xpPerHour = (farm.xp or 0) / hours
     row.distanceYards = distance
     row.cycleSeconds = farm.seconds
+    row.coinsPerHour = (farm.coins or 0) / hours
+    -- Recorded: loot at current prices (+ coins) per recorded hour.
+    row.recordedPerHour = row.loot
+    -- Model: the database loot tables of the same mobs, in the recorded kill mix,
+    -- at the recorded kill rate (fills in for luck on short recordings).
+    local valued, weighted = 0, 0
+    for _, n in ipairs(farm.npcs or {}) do
+        local v = n.id and n.id ~= 0 and ns.Routes and ns.Routes.NpcValue and ns.Routes.NpcValue(n.id, options)
+        if v then valued = valued + n.count; weighted = weighted + v * n.count end
+    end
+    row.modelPerKill = valued > 0 and weighted / valued or nil
+    row.modelPerHour = row.modelPerKill and row.modelPerKill * row.killsPerHour or nil
+    -- Grade of the sample and the estimate that trusts it accordingly.
+    row.grade = R.Grade(row.routeKills, farm.seconds)
+    local w = row.grade.weight
+    if valued < row.routeKills * .5 then w = 1 end            -- mostly unknown mobs: the recording only
+    row.perHour = row.modelPerHour and (w * row.recordedPerHour + (1 - w) * row.modelPerHour) or row.recordedPerHour
+    row.total, row.score = row.perHour, row.perHour
+    row.spawnCount = #(farm.spawns or R.SpawnPoints(farm.kills))
     return row
 end
 
 local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
-events:SetScript('OnEvent', function() R:OnLoot() end)
+events:RegisterEvent('NAME_PLATE_UNIT_ADDED')
+events:RegisterEvent('NAME_PLATE_UNIT_REMOVED')
+-- UNIT_HEALTH fires constantly: listened to only while recording (Start/Stop).
+R.events = events
+events:SetScript('OnEvent', function(_, event, unit)
+    if event == 'LOOT_OPENED' then R:OnLoot()
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then R.ResetPlate(unit); if current then R:Sight(unit) end
+    elseif event == 'NAME_PLATE_UNIT_REMOVED' then if current then R:CheckDeath(unit) end; R.ResetPlate(unit)
+    elseif event == 'UNIT_HEALTH' then
+        if current and type(unit) == 'string' and unit:find('^nameplate') then R:CheckDeath(unit) end
+    end
+end)
 local elapsed = 0
 events:SetScript('OnUpdate', function(_, dt)
+    R:Tick(dt)
     elapsed = elapsed + dt
     if elapsed < R.SAMPLE then return end
     elapsed = 0

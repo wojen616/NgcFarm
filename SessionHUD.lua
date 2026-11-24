@@ -9,6 +9,9 @@ local function settings()
 end
 
 local function money(value) return ns.Money(value or 0) end
+-- Inline icons (the game font has no ● / ■ glyphs).
+local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\rec.tga:0|t'
+local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\stop.tga:0|t'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -55,7 +58,7 @@ end
 
 local function label(parent, text, y, size)
     local f = parent:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-    f:SetPoint('TOPLEFT', 10, y); f:SetWidth(220); f:SetJustifyH('LEFT')
+    f:SetPoint('TOPLEFT', 10, y); f:SetWidth(230); f:SetJustifyH('LEFT')
     f:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', size)
     f:SetText(text)
     return f
@@ -66,22 +69,37 @@ function HUD:Refresh()
     if not f or not f:IsShown() then return end
     local r = ns.Session.GetReport()
     f.report = r
+    -- Texts are set only when they change; the layout is redone only then (this runs every second).
+    local dirty = false
+    local function set(line, text)
+        if line.shownText ~= text then line:SetText(text); line.shownText = text; dirty = true; return true end
+    end
     local warning = r.unknown > 0 or r.stale > 0
-    f.value:SetText(money(r.perHour) .. (warning and ' *' or ''))
-    f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
+    set(f.value, money(r.perHour) .. (warning and ' *' or ''))
+    set(f.state, (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
-        .. (ns.Session.IsRecording and ns.Session.IsRecording() and '  |cffff5c5c● REC|r' or ''))
-    f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
-    f.split:SetText('Loot ' .. money(r.lootValue) .. '  •  Skins ' .. money(r.skinValue))
+        .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
+    set(f.total, 'Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
+    local splitChanged = set(f.split, 'Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
+        .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
+    if splitChanged then self:FitSplit() end
     if r.leveling then
         local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
-        f.xp:SetText('XP/h: ' .. thousands(r.xpPerHour) .. eta)
+        set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
-        f.xp:SetText(r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
+        set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
     end
-    f.note:SetText(warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
+    set(f.note, warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
     f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
+    local Rec = ns.Recorder
+    if f.rec then
+        if Rec and Rec.Enabled() then
+            f.rec:Show()
+            f.rec:SetText(Rec.IsRecording() and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec'))
+        else f.rec:Hide() end
+    end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
+    if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
 end
 
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
@@ -103,6 +121,8 @@ local function flatButton(parent, text, width, accent)
         local fs = b:CreateFontString(nil, 'OVERLAY', 'GameFontHighlightSmall')
         fs:SetPoint('CENTER'); b:SetFontString(fs)
     end
+    -- Normal font too: otherwise a button that starts disabled stays grey once enabled.
+    try(b, 'SetNormalFontObject', 'GameFontHighlightSmall'); try(b, 'SetHighlightFontObject', 'GameFontHighlightSmall')
     try(b, 'SetDisabledFontObject', 'GameFontDisableSmall')
     try(b, 'SetHighlightTexture', WHITE)
     local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .07) end
@@ -128,19 +148,66 @@ function HUD:ApplyStyle()
     local base, alpha = HUD.FontSize(), HUD.Opacity()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
-    local y = 8
-    local function put(line, size, gap)
-        try(line, 'SetFont', font, size)
-        try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y)
-        y = y + size + (gap or 4)
+    f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
+        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2)}
+    for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
+    try(f.split, 'SetWordWrap', false)
+    self:FitSplit()
+    self:Layout()
+end
+
+-- The Loot / Skins / Cloth line shrinks its font (down to 7) to stay on one line.
+HUD.LINE_WIDTH, HUD.MIN_SPLIT = 230, 7
+function HUD:FitSplit()
+    local f = self.frame
+    if not f or not f.sizes then return end
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local size = f.sizes.splitBase or f.sizes.split
+    f.sizes.splitBase = size
+    try(f.split, 'SetFont', font, size)
+    local width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
+    while type(width) == 'number' and width > HUD.LINE_WIDTH and size > HUD.MIN_SPLIT do
+        size = math.max(HUD.MIN_SPLIT, size - .5)
+        try(f.split, 'SetFont', font, size)
+        width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
     end
-    put(f.brand, base + 1, 6)
+    f.sizes.split = size
+end
+
+-- Stack the lines by their real height (a long line wraps instead of overlapping
+-- the next one) and size the window to fit. Runs after every text update.
+function HUD:Layout()
+    local f = self.frame
+    if not f or not f.sizes then return end
+    local y = 8
+    local function put(key, gap)
+        local line, size = f[key], f.sizes[key]
+        try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y)
+        local h = try(line, 'GetStringHeight')
+        if type(h) ~= 'number' or h < size then h = size end
+        y = y + h + (gap or 4)
+    end
+    put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
-    put(f.title, math.max(8, base - 2), 3)
-    put(f.value, math.floor(base * 1.8 + .5), 7)
-    put(f.state, base); put(f.total, base); put(f.split, math.max(8, base - 1)); put(f.xp, base)
-    put(f.note, math.max(8, base - 2), 0)
-    f:SetSize(250, y + 46)
+    put('title', 3); put('value', 7); put('state'); put('total')
+    if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
+    if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
+    put('note', 0)
+    f:SetSize(250, math.floor(y + 46 + .5))
+end
+
+-- Total only (Options -> Session window): no Loot / Skins / Cloth breakdown.
+function HUD.TotalOnly() return settings().totalOnly == true end
+function HUD:SetTotalOnly(on)
+    settings().totalOnly = on and true or false
+    self:ApplyStyle(); self:Refresh()
+end
+
+-- XP/h line (Options -> Session window), shown by default.
+function HUD.ShowXP() return settings().showXP ~= false end
+function HUD:SetShowXP(on)
+    settings().showXP = on and true or false
+    self:ApplyStyle(); self:Refresh()
 end
 
 function HUD:SetFontSize(size)
@@ -212,6 +279,21 @@ function HUD:Create()
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
+    -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
+    f.rec = flatButton(f, REC_ICON .. ' Rec', 50)
+    f.rec:SetPoint('TOPRIGHT', -54, -6); f.rec:SetSize(50, 18)
+    f.rec:SetScript('OnClick', function()
+        local Rec = ns.Recorder
+        if not Rec then return end
+        if Rec.IsRecording() then Rec:Stop() else Rec:Start() end
+        HUD:Refresh()
+    end)
+    f.rec:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Record a custom farm')
+        GameTooltip:AddLine('Records the mobs you kill (spawn points), your loot, coins and time. Stop saves it to Extended Farm -> Custom, graded gold / silver / bronze / poor by kills and time.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
     -- Opens the main window (small window pictogram instead of text).
     f.main = flatButton(f, nil, 20)
     f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)
@@ -268,10 +350,11 @@ function HUD:Create()
         local r = ns.Session.GetReport()
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm session')
         GameTooltip:AddLine('Total = coins looted (real gold) + your items at current vendor/AH prices.', 1, 1, 1, true)
-        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Corpse loot: ' .. money(r.lootValue) .. ' | Skins: ' .. money(r.skinValue), 1, .86, .53, true)
+        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Loot: ' .. money(r.lootValue)
+            .. (r.showSkins and (' | Skins: ' .. money(r.skinValue)) or '') .. (r.showCloth and (' | Cloth: ' .. money(r.clothValue)) or ''), 1, .86, .53, true)
         GameTooltip:AddLine(string.format('Kills: %d (%.0f/h) | Skinned: %d | Busy (fight, loot, Skinning): %s', r.kills or 0, r.killsPerHour or 0, r.skins or 0, elapsed(r.busy)), .8, .9, .8, true)
         GameTooltip:AddLine('Unpriced items: ' .. r.unknown .. ' | Items with stale AH prices: ' .. r.stale, 1, .8, .5, true)
-        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Mob nameplates show KTL (kills to level) while the session runs; "~" means estimated until you kill that mob.', .62, .82, 1, true)
+        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Farm mobs get a small X beside their nameplate name while the session runs.', .62, .82, 1, true)
         GameTooltip:AddLine('Pause/Resume keeps the session. Stop ends it and prints a report; Start then begins a new one. Reset clears it and starts tracking again.', 1, 1, 1, true)
         GameTooltip:AddLine('Drag to move. Hiding this window does not stop tracking.', .7, .8, .7, true)
         GameTooltip:Show()
