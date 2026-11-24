@@ -201,7 +201,7 @@ function R:OnLoot()
             end
         end
     end
-    if found or current.combatLog then return end
+    if found or current.deathTracking then return end
     local name = call(UnitName, 'target')
     if not (public(name) and type(name) == 'string') or call(UnitIsDead, 'target') ~= true then return end
     local guid = call(UnitGUID, 'target')
@@ -250,27 +250,32 @@ function R:ScanPlates()
     end
 end
 
--- Kills from the combat log: your (or your party's) killing blows count even
--- without looting. When the log works, the hidden-GUID loot fallback (which can
--- merge two mobs killed close together) is not needed and is skipped.
-function R:OnCombatLog()
+-- Kills from nameplates: a mob whose nameplate turns dead while it is tagged by
+-- you (not tap-denied) is a kill, even without looting. (The combat log is off
+-- limits to addons on this client: registering it is blocked.) Each GUID once;
+-- with hidden GUIDs each nameplate death once. When this works, the hidden-GUID
+-- loot fallback (which can merge two mobs killed close together) is skipped.
+local deadPlates = {}
+function R:CheckDeath(unit)
     local rec = current
-    if not rec or not running() or type(CombatLogGetCurrentEventInfo) ~= 'function' then return end
-    local ok, _, sub, _, sourceGUID, _, _, _, destGUID, destName = pcall(CombatLogGetCurrentEventInfo)
-    if not ok or sub ~= 'PARTY_KILL' then return end
-    if not (public(sourceGUID) and public(destGUID)) or type(destGUID) ~= 'string' then return end
-    local me = call(UnitGUID, 'player')
-    local mine = sourceGUID == me
-    if not mine then
-        for i = 1, 4 do if sourceGUID == call(UnitGUID, 'party' .. i) then mine = true end end
-    end
-    if not mine then return end
+    if not rec or not running() or deadPlates[unit] then return false end
+    local dead = call(UnitIsDead, unit)
+    if not public(dead) or dead ~= true then return false end
+    deadPlates[unit] = true
+    local denied = call(UnitIsTapDenied, unit)
+    if public(denied) and denied == true then return false end
+    if call(UnitIsPlayer, unit) == true then return false end
     local M = ns.MobMarkers
-    local id = M and M.NPCID and M:NPCID(destGUID)
-    if not id then return end
-    rec.combatLog = true
-    self:RecordKill(destGUID, id, public(destName) and destName or npcName(id), true)
+    local id = M and M.UnitNPCID and M:UnitNPCID(unit)
+    if not id then return false end
+    local name = call(UnitName, unit)
+    local guid = call(UnitGUID, unit)
+    local readable = type(guid) == 'string' and public(guid)
+    rec.deathTracking = true
+    return self:RecordKill(readable and guid or ('dead:' .. unit .. ':' .. tostring(call(GetTime) or 0)), id,
+        public(name) and type(name) == 'string' and name or npcName(id), true)
 end
+function R.ResetPlate(unit) deadPlates[unit] = nil end
 
 -- Called when the session is archived (Stop, new session, reset, logout).
 function R:Finish(s)
@@ -443,11 +448,15 @@ end
 local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
 events:RegisterEvent('NAME_PLATE_UNIT_ADDED')
-pcall(events.RegisterEvent, events, 'COMBAT_LOG_EVENT_UNFILTERED')
+events:RegisterEvent('NAME_PLATE_UNIT_REMOVED')
+events:RegisterEvent('UNIT_HEALTH')
 events:SetScript('OnEvent', function(_, event, unit)
     if event == 'LOOT_OPENED' then R:OnLoot()
-    elseif event == 'NAME_PLATE_UNIT_ADDED' then if current then R:Sight(unit) end
-    elseif event == 'COMBAT_LOG_EVENT_UNFILTERED' then if current then R:OnCombatLog() end end
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then R.ResetPlate(unit); if current then R:Sight(unit) end
+    elseif event == 'NAME_PLATE_UNIT_REMOVED' then if current then R:CheckDeath(unit) end; R.ResetPlate(unit)
+    elseif event == 'UNIT_HEALTH' then
+        if current and type(unit) == 'string' and unit:find('^nameplate') then R:CheckDeath(unit) end
+    end
 end)
 local elapsed = 0
 events:SetScript('OnUpdate', function(_, dt)

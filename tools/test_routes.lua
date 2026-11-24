@@ -1123,6 +1123,14 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     NgcFarmDB.farmType = nil
 end)
 
+test('no Blizzard-only actions: the combat log event is never registered', function()
+    -- Registering COMBAT_LOG_EVENT_UNFILTERED is blocked for addons on this client
+    -- ("NgcFarm has been blocked from an action only available to the Blizzard UI").
+    for _, name in ipairs({'Core.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
+        assert(not read(name):find('COMBAT_LOG_EVENT', 1, true), name .. ' registers the combat log')
+    end
+end)
+
 local failed = 0
 for _, name in ipairs(order) do
     fresh()

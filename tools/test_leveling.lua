@@ -554,17 +554,19 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     units.nameplate62 = {name = 'Guard Thomas', level = 30, friendly = true}; guids.nameplate62 = 'Creature-0-1-2-3-261-0062'
     units.nameplate63 = {name = 'Somebody', level = 30, player = true}; guids.nameplate63 = 'Player-1-0063'
     assert(not Rec:Sight('nameplate62') and not Rec:Sight('nameplate63') and #Rec.Current().sightings == 2)
-    -- Combat log: your killing blows count without looting, each GUID once (looting later adds nothing).
-    guids.player = 'Player-1-SELF'
-    local cl = {}
-    function CombatLogGetCurrentEventInfo() return unpack(cl) end
-    cl = {0, 'PARTY_KILL', false, 'Player-1-SELF', 'Me', 0, 0, 'Creature-0-1-2-3-113-EEEE', 'Stonetusk Boar'}
-    Rec:OnCombatLog(); Rec:OnCombatLog()
-    cl = {0, 'PARTY_KILL', false, 'Player-1-OTHER', 'Someone', 0, 0, 'Creature-0-1-2-3-113-FFFF', 'Stonetusk Boar'}
-    Rec:OnCombatLog()                              -- not your kill
+    -- Nameplate deaths: your tagged mobs count without looting, each GUID once (looting later adds nothing);
+    -- mobs tagged by someone else (tap-denied) do not.
+    plate('nameplate64', 113, 'Stonetusk Boar', 6); guids.nameplate64 = 'Creature-0-1-2-3-113-EEEE'
+    function UnitIsDead(u) return units[u] and units[u].dead or false end
+    function UnitIsTapDenied(u) return units[u] and units[u].denied or false end
+    assert(not Rec:CheckDeath('nameplate64'))
+    units.nameplate64.dead = true
+    assert(Rec:CheckDeath('nameplate64') and not Rec:CheckDeath('nameplate64'))
+    plate('nameplate65', 113, 'Stonetusk Boar', 6); guids.nameplate65 = 'Creature-0-1-2-3-113-FFFF'
+    units.nameplate65.dead, units.nameplate65.denied = true, true
+    assert(not Rec:CheckDeath('nameplate65'), 'tagged by someone else')
     loot = {{'Creature-0-1-2-3-113-EEEE', 1}}; Rec:OnLoot()
-    assert(#Rec.Current().kills == 6 and Rec.Current().combatLog)
-    CombatLogGetCurrentEventInfo = nil
+    assert(#Rec.Current().kills == 6 and Rec.Current().deathTracking)
     -- Recorded time only while the session runs; paused: no path, no kills.
     Rec:Tick(600)
     S.Pause(); Rec:Tick(900); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
