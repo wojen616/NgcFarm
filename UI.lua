@@ -201,6 +201,21 @@ local function toggle(parent,x,y)
 end
 UI.Toggle=toggle
 
+-- Flat slider (same look as Window Scale): thin track, round accent thumb.
+local function slider(parent,x,y,width,minValue,maxValue,step)
+    local sl=CreateFrame('Slider',nil,parent,'BackdropTemplate')
+    sl:SetPoint('TOPLEFT',x,y);sl:SetSize(width,8)
+    skin(sl,{.2,.2,.22,1},{.2,.2,.22,1})
+    try(sl,'SetOrientation','HORIZONTAL');try(sl,'SetMinMaxValues',minValue,maxValue)
+    try(sl,'SetValueStep',step);try(sl,'SetObeyStepOnDrag',true)
+    try(sl,'SetThumbTexture',MEDIA..'knob.tga')
+    local thumb=try(sl,'GetThumbTexture');if thumb then try(thumb,'SetSize',14,14);try(thumb,'SetVertexColor',gold[1],gold[2],gold[3],1) end
+    -- Setting the value from code must not count as a change by the player.
+    function sl:SetValueQuiet(v) self.quiet=true;try(self,'SetValue',v);self.quiet=false end
+    return sl
+end
+UI.Slider=slider
+
 tooltip = function(self,title,lines)
     GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:SetText(title)
     for _,line in ipairs(lines) do GameTooltip:AddLine(line,1,1,1,true) end
@@ -508,25 +523,23 @@ function UI:CreateOptions()
     note('Applies from the next Start. Recorded farms are saved in SavedVariables (up to 50).',52,-580)
 
     heading('SESSION WINDOW',-606)
-    label(o,'Font size',22,-634,120,14)
-    panel.hudFont=edit(o,130,-630,44);panel.hudFont:SetMaxLetters(2)
-    label(o,'Opacity',230,-634,100,14)
-    panel.hudOpacity=edit(o,310,-630,50);panel.hudOpacity:SetMaxLetters(3)
-    label(o,'%',366,-634,20,14)
-    local function applyHud(self)
-        local H=ns.SessionHUD
-        if H then
-            if self==panel.hudFont then H:SetFontSize(self:GetText()) else
-                local v=tonumber(self:GetText());if v then H:SetOpacity(v/100) end
-            end
-        end
-        UI:RefreshOptions()
-    end
-    for _,e in ipairs({panel.hudFont,panel.hudOpacity}) do
-        e:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyHud(self) end)
-        e:SetScript('OnEditFocusLost',applyHud)
-    end
-    note('Session window text size (8-20, default 11) and background opacity (20-100%). Scale it with the grip in its corner.',400,-635,600)
+    label(o,'Font size',22,-634,90,14)
+    panel.hudFont=slider(o,110,-638,150,8,20,1)
+    panel.hudFontValue=label(o,'11 pt',270,-634,50,12)
+    label(o,'Opacity',340,-634,80,14)
+    panel.hudOpacity=slider(o,420,-638,150,20,100,5)
+    panel.hudOpacityValue=label(o,'95%',580,-634,50,12)
+    panel.hudFont:SetScript('OnValueChanged',function(self,value)
+        value=math.floor((tonumber(value) or 11)+.5)
+        panel.hudFontValue:SetText(value..' pt')
+        if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetFontSize(value) end
+    end)
+    panel.hudOpacity:SetScript('OnValueChanged',function(self,value)
+        value=math.floor(((tonumber(value) or 95)+2.5)/5)*5
+        panel.hudOpacityValue:SetText(value..'%')
+        if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
+    end)
+    note('Text size and background opacity of the session window; scale it with the grip in its corner.',650,-635,350)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
@@ -556,8 +569,9 @@ function UI:RefreshOptions()
     if panel.areaYards and not panel.areaYards:HasFocus() and ns.MapOverlay then panel.areaYards:SetText(tostring(ns.MapOverlay.Radius())) end
     local H=ns.SessionHUD
     if H and panel.hudFont then
-        if not panel.hudFont:HasFocus() then panel.hudFont:SetText(tostring(H.FontSize())) end
-        if not panel.hudOpacity:HasFocus() then panel.hudOpacity:SetText(tostring(math.floor(H.Opacity()*100+.5))) end
+        local font,opacity=H.FontSize(),math.floor(H.Opacity()*100+.5)
+        panel.hudFont:SetValueQuiet(font);panel.hudFontValue:SetText(font..' pt')
+        panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
     end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
@@ -843,10 +857,10 @@ function UI:Refresh()
             b.avg:SetText(UI.AverageText(row))
             if row.custom then
                 b.subtitle:SetText(row.spot.zone..'\n'..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h recorded')
-                b.value:SetText(money(row.perHour)..'/h  •  '..string.format('%.0f kills/h',row.killsPerHour)..(row.missing>0 and ' *' or ''))
+                b.value:SetText(string.format('%.0f kills/h  •  avg %s/kill',row.killsPerHour,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or ''))
             elseif perLoop then
                 b.subtitle:SetText(row.spot.zone..string.format('\n%d NPC types  •  %d spawns',#(row.members or {}),row.routeKills or 0))
-                b.value:SetText(row.eligible and (money(row.perHour)..'/h'..(row.missing>0 and ' *' or '')) or ('|cffffa18a'..row.reason..'|r'))
+                b.value:SetText(row.eligible and (string.format('%.1f min to clear  •  avg %s/kill',(row.cycleSeconds or 0)/60,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or '')) or ('|cffffa18a'..row.reason..'|r'))
             else
                 b.subtitle:SetText(row.spot.zone..'\nLevel '..row.spot.min..'–'..row.spot.max..'  •  '..(row.noSkinning and 'Loot only' or 'Skinning '..row.required))
                 b.value:SetText(row.eligible and (string.format('%.1f pts  •  %s locations',row.score,
@@ -876,9 +890,10 @@ function UI.AverageValue(row)
     if row.mode=='ultimate' then return (row.routeKills or 0)>0 and (row.routeValue or 0)/row.routeKills or nil end
     return row.total
 end
+-- Estimated gold per hour shown beside each farm name.
 function UI.AverageText(row)
-    local v=UI.AverageValue(row)
-    return v and ('avg '..money(v)..'/kill') or ''
+    local v=row.perHour
+    return v and (money(v)..'/h') or ''
 end
 
 -- One row of the left list; rows are created as needed (hundreds of spots).
@@ -1013,16 +1028,11 @@ function UI:CreatePanel()
     panel.header=label(panel,'Farming',258,-22,600,30)
     panel.dataStatus=label(panel,'',260,-64,700,12);panel.dataStatus:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     local scaleLabel=label(panel,'Window Scale',948,-28,110,12);scaleLabel:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
-    local slider=CreateFrame('Slider',nil,panel,'BackdropTemplate')
-    slider:SetPoint('TOPLEFT',1046,-31);slider:SetSize(120,8)
-    skin(slider,{.2,.2,.22,1},{.2,.2,.22,1})
-    try(slider,'SetOrientation','HORIZONTAL');try(slider,'SetMinMaxValues',UI.MIN_SCALE,UI.MAX_SCALE)
-    try(slider,'SetValueStep',.05);try(slider,'SetObeyStepOnDrag',true)
-    try(slider,'SetThumbTexture',MEDIA..'knob.tga')
-    local thumb=try(slider,'GetThumbTexture');if thumb then try(thumb,'SetSize',14,14);try(thumb,'SetVertexColor',gold[1],gold[2],gold[3],1) end
+    local slider=slider(panel,1046,-31,120,UI.MIN_SCALE,UI.MAX_SCALE,.05)
     -- While the thumb is dragged only the percentage changes; the window is
     -- rescaled on release (rescaling under the cursor made it jump to the max).
     slider:SetScript('OnValueChanged',function(self,value)
+        if self.quiet then return end
         self.pending=value
         local v=math.max(UI.MIN_SCALE,math.min(UI.MAX_SCALE,math.floor((tonumber(value) or 1)*20+.5)/20))
         if panel.scalePct then panel.scalePct:SetText(string.format('%d%%',math.floor(v*100+.5))) end
@@ -1166,7 +1176,7 @@ function UI:CreatePanel()
     self:CreateOptions()
     panel.tab='farming'
     local scale=tonumber(NgcFarmDB.windowScale) or 1
-    try(panel.scaleSlider,'SetValue',scale)
+    panel.scaleSlider:SetValueQuiet(scale)
     self:ApplyScale(scale)
     self:PaintSidebar()
     if ns.History then ns.History.OnChange(function() UI:RefreshHistory() end) end

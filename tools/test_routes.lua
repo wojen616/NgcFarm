@@ -310,7 +310,7 @@ test('UI renders full and ultimate modes without errors', function()
         assert(panel.rows[1]:IsShown() and panel.stats:IsShown(), mode .. ' produced no rows')
         if mode ~= 'single' then
             assert(panel.listTitle:GetText() == 'FARM AREAS')
-            assert(panel.rows[1].value:GetText():find('/h', 1, true))
+            assert(panel.rows[1].avg:GetText():find('/h', 1, true) and panel.rows[1].value:GetText():find('/kill', 1, true))
             assert(panel.members:IsShown() and panel.members.rows[1]:IsShown())
             assert(panel.cards[3].value:GetText():find('spawns', 1, true) and not panel.rows[1].value:GetText():find(' yd', 1, true))
             panel.notesButton.scripts.OnClick()
@@ -940,12 +940,12 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     panel.scaleSlider.scripts.OnMouseUp(panel.scaleSlider)
     assert(applied == 1 and NgcFarmDB.windowScale == 1.3)
     ns.UI.ApplyScale = apply
-    -- Average value per kill beside each farm name.
+    -- Estimated gold/h beside each farm name, average per kill below.
     ns.UI:Refresh()
     local row1 = panel.rows[1]
-    assert(row1.avg:GetText():find('^avg ') and row1.avg:GetText():find('/kill', 1, true), row1.avg:GetText())
     local r = row1.row
-    assert(math.abs(ns.UI.AverageValue(r) - r.routeValue / r.routeKills) < 1e-9)
+    assert(row1.avg:GetText() == ns.Money(r.perHour) .. '/h', row1.avg:GetText())
+    assert(row1.value:GetText():find('avg ' .. ns.Money(r.routeValue / r.routeKills) .. '/kill', 1, true), row1.value:GetText())
     -- Options use toggle switches that keep the knob in sync.
     panel.tabs.options.scripts.OnClick()
     panel.noSkin:SetChecked(true)
@@ -955,16 +955,19 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     -- Session window: font size and opacity from Options.
     assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
     ns.SessionHUD:Create(); ns.UI:RefreshOptions()
-    assert(panel.hudFont:GetText() == '11' and panel.hudOpacity:GetText() == '95')
+    assert(panel.hudFontValue:GetText() == '11 pt' and panel.hudOpacityValue:GetText() == '95%')
     local h0 = ns.SessionHUD.frame.height
-    panel.hudFont:SetText('16'); panel.hudFont.scripts.OnEnterPressed(panel.hudFont)
-    assert(NgcFarmDB.hud.font == 16 and ns.SessionHUD.frame.height > h0, 'bigger text, taller window')
-    panel.hudFont:SetText('99'); panel.hudFont.scripts.OnEnterPressed(panel.hudFont)
-    assert(NgcFarmDB.hud.font == 20 and panel.hudFont:GetText() == '20')
-    panel.hudOpacity:SetText('40'); panel.hudOpacity.scripts.OnEnterPressed(panel.hudOpacity)
-    assert(math.abs(NgcFarmDB.hud.opacity - .4) < 1e-9 and panel.hudOpacity:GetText() == '40')
-    panel.hudOpacity:SetText('5'); panel.hudOpacity.scripts.OnEnterPressed(panel.hudOpacity)
+    panel.hudFont.scripts.OnValueChanged(panel.hudFont, 16)
+    assert(NgcFarmDB.hud.font == 16 and ns.SessionHUD.frame.height > h0 and panel.hudFontValue:GetText() == '16 pt', 'bigger text, taller window')
+    panel.hudFont.scripts.OnValueChanged(panel.hudFont, 99)
+    assert(NgcFarmDB.hud.font == 20)
+    panel.hudOpacity.scripts.OnValueChanged(panel.hudOpacity, 41)
+    assert(math.abs(NgcFarmDB.hud.opacity - .4) < 1e-9 and panel.hudOpacityValue:GetText() == '40%')
+    panel.hudOpacity.scripts.OnValueChanged(panel.hudOpacity, 5)
     assert(NgcFarmDB.hud.opacity == .2)
+    -- Values set from code (refresh) are not treated as changes.
+    panel.hudFont.quiet = true; panel.hudFont.scripts.OnValueChanged(panel.hudFont, 9); panel.hudFont.quiet = false
+    assert(NgcFarmDB.hud.font == 20)
     NgcFarmDB.hud.font, NgcFarmDB.hud.scale, NgcFarmDB.hud.point = 14, 1.7, 'TOPLEFT'
     SlashCmdList.NGCFARM('hud reset')
     assert(NgcFarmDB.hud.font == nil and NgcFarmDB.hud.scale == nil and NgcFarmDB.hud.point == nil and NgcFarmDB.hud.visible == true)
