@@ -135,10 +135,15 @@ class SessionHUDTest(unittest.TestCase):
     def test_hud_controls_visibility_timing_and_position(self):
         self.load_hud()
         self.lua.execute('''
+            -- First ever start: the session window opens once by default.
             hudEvents.scripts.OnEvent(hudEvents, 'PLAYER_LOGIN')
-            assert(ns.SessionHUD.frame == nil)
-            SlashCmdList.NGCFARM('hud')
             local f = ns.SessionHUD.frame
+            assert(f and f:IsShown() and NgcFarmDB.hud.visible == true)
+            SlashCmdList.NGCFARM('hud')
+            assert(not f:IsShown() and NgcFarmDB.hud.visible == false)
+            hudEvents.scripts.OnEvent(hudEvents, 'PLAYER_LOGIN')
+            assert(not f:IsShown(), 'closed by the player: stays closed')
+            SlashCmdList.NGCFARM('hud')
             assert(f:IsShown() and NgcFarmDB.hud.visible)
             assert(not ns.Session.GetReport().active and f.startStop:GetText() == 'Start')
             assert(f.title:GetText() == 'GOLD / H (COINS + ITEMS)')

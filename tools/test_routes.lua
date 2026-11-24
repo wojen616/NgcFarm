@@ -916,6 +916,7 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     ns.UI:Toggle()
     local panel = ns.UI.panel
     assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel)
+    assert(panel.sessionButton:GetText() == 'Session window' and panel.mapLabel:GetText() == 'Farm area on map', 'tools live in the header')
     assert(panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active page marked in the sidebar')
     assert(panel.modeButtons.single.bar.shown and not panel.modeButtons.ultimate.bar.shown)
     panel.tabs.history.scripts.OnClick()
@@ -975,9 +976,10 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     ns.SessionHUD:SetVisible(false)
     -- Sidebar map shortcut toggles the farm area drawing.
     local before = ns.MapOverlay:IsEnabled()
-    panel.mapButton.scripts.OnClick()
-    assert(ns.MapOverlay:IsEnabled() ~= before and panel.mapButton.bar.shown == ns.MapOverlay:IsEnabled())
-    panel.mapButton.scripts.OnClick()
+    panel.mapButton:SetChecked(not before); panel.mapButton.scripts.OnClick(panel.mapButton)
+    assert(ns.MapOverlay:IsEnabled() ~= before and panel.mapButton:GetChecked() == ns.MapOverlay:IsEnabled() and panel.map:GetChecked() == ns.MapOverlay:IsEnabled())
+    panel.mapButton:SetChecked(before); panel.mapButton.scripts.OnClick(panel.mapButton)
+    assert(ns.MapOverlay:IsEnabled() == before)
     panel.footClose.scripts.OnClick(); assert(not panel:IsShown())
     NgcFarmDB.windowScale = nil
 end)

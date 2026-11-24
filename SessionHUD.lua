@@ -306,6 +306,9 @@ local events = CreateFrame('Frame')
 events:RegisterEvent('PLAYER_LOGIN')
 events:RegisterEvent('PLAYER_ENTERING_WORLD')
 events:SetScript('OnEvent', function()
+    -- The very first start of the addon shows the session window once; after that
+    -- it opens as you left it.
+    if settings().visible == nil then settings().visible = true end
     if settings().visible == true then
         local f = HUD:Create()
         if not f:IsShown() then f:Show() end

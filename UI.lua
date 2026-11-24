@@ -421,8 +421,11 @@ function UI:PaintSidebar()
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
-    UI.SetActive(panel.mapButton, ns.MapOverlay and ns.MapOverlay:IsEnabled())
-    UI.SetActive(panel.sessionButton, ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown())
+    if panel.mapButton then panel.mapButton:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled() and true or false) end
+    if panel.sessionButton then
+        local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
+        UI.Skin(panel.sessionButton, shown and {.16, .11, .08, 1} or THEME.control, shown and {gold[1], gold[2], gold[3], 1} or THEME.controlEdge)
+    end
 end
 
 function UI:SelectTab(name)
@@ -507,7 +510,7 @@ function UI:CreateOptions()
 
     heading('MAP DRAWING',-272)
     check('map','World map / OpenMap',-298,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
-        function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end end)
+        function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end)
     check('minimap','Minimap',-328,'Shade the same farm area around you on the minimap while you move.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetMinimapEnabled(self:GetChecked()) end end)
     label(o,'Circle radius',52,-362,170,14)
@@ -1042,19 +1045,25 @@ function UI:CreatePanel()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.modeButtons[mode]=b
     end
-    section('Tools',-336)
-    panel.sessionButton=navButton(side,'Session window',-356,function() if ns.SessionHUD then ns.SessionHUD:Toggle() end end)
-    panel.mapButton=navButton(side,'Farm area on map',-390,function()
-        if ns.MapOverlay then ns.MapOverlay:SetEnabled(not ns.MapOverlay:IsEnabled()) end
-        if panel.map then panel.map:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled()) end
-        UI:PaintSidebar()
-    end)
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '2.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
 
     -- Header: page title, data status, window scale, close.
     panel.header=label(panel,'Farming',258,-22,600,30)
     panel.dataStatus=label(panel,'',260,-64,700,12);panel.dataStatus:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    -- Header tools: session window button and the farm-area-on-map switch.
+    panel.sessionButton=button(panel,'Session window',590,-22,150,function()
+        if ns.SessionHUD then ns.SessionHUD:Toggle() end
+        UI:PaintSidebar()
+    end)
+    panel.sessionButton:SetHeight(26)
+    panel.mapButton=toggle(panel,760,-25)
+    panel.mapButton:SetScript('OnClick',function(self)
+        if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked() and true or false) end
+        if panel.map then panel.map:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled()) end
+        UI:PaintSidebar()
+    end)
+    panel.mapLabel=label(panel,'Farm area on map',806,-28,130,12)
     local scaleLabel=label(panel,'Window Scale',948,-28,110,12);scaleLabel:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     local slider=slider(panel,1046,-31,120,UI.MIN_SCALE,UI.MAX_SCALE,.05)
     -- While the thumb is dragged only the percentage changes; the window is
