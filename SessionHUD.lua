@@ -162,7 +162,10 @@ end
 function HUD:Create()
     if self.frame then return self.frame end
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
-    f:SetSize(250, 190); f:SetFrameStrata('MEDIUM'); f:SetClampedToScreen(true)
+    -- Above the main window (DIALOG strata, 1290 px wide and centred): with MEDIUM
+    -- strata the session window opened behind it and looked missing.
+    f:SetSize(250, 190); f:SetFrameStrata('DIALOG'); try(f, 'SetToplevel', true); f:SetClampedToScreen(true)
+    skin(f, {.055, .055, .06, .95}, {.22, .22, .24, 1})
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
     if type(f.CreateTexture) == 'function' then
         local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(248, 2)
@@ -176,7 +179,7 @@ function HUD:Create()
     local function coordinate(n) return type(n) == 'number' and n == n and math.abs(n) <= 10000 end
     if anchors[db.point] and anchors[db.relativePoint] and coordinate(db.x) and coordinate(db.y) then
         f:SetPoint(db.point, UIParent, db.relativePoint, db.x, db.y)
-    else f:SetPoint('CENTER', UIParent, 'CENTER', 300, 0) end
+    else f:SetPoint('RIGHT', UIParent, 'RIGHT', -60, 120) end
     f:Hide()
     self.frame = f
     f.brand = label(f, 'NgcFarm', -8, 12); f.brand:SetTextColor(.85, .63, .42)
@@ -209,7 +212,8 @@ function HUD:Create()
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
-    self:ApplyStyle()
+    local ok, err = pcall(self.ApplyStyle, self)
+    if not ok and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r session window style error: ' .. tostring(err)) end
     f:SetScript('OnDragStart', function(self) self:StartMoving() end)
     f:SetScript('OnDragStop', function(self)
         self:StopMovingOrSizing()
@@ -281,7 +285,17 @@ end
 function HUD:SetVisible(on)
     local f = self:Create()
     settings().visible = on and true or false
-    if on then f:Show() else f:Hide() end
+    if on then f:Show(); try(f, 'Raise') else f:Hide() end
+end
+
+-- /ngc hud reset: default position, size, font and opacity.
+function HUD:ResetLayout()
+    local db = settings()
+    db.point, db.relativePoint, db.x, db.y, db.scale, db.font, db.opacity = nil, nil, nil, nil, nil, nil, nil
+    local f = self:Create()
+    f:SetScale(1); try(f, 'ClearAllPoints'); f:SetPoint('RIGHT', UIParent, 'RIGHT', -60, 120)
+    self:ApplyStyle()
+    self:SetVisible(true)
 end
 
 function HUD:Toggle()

@@ -965,7 +965,11 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     assert(math.abs(NgcFarmDB.hud.opacity - .4) < 1e-9 and panel.hudOpacity:GetText() == '40')
     panel.hudOpacity:SetText('5'); panel.hudOpacity.scripts.OnEnterPressed(panel.hudOpacity)
     assert(NgcFarmDB.hud.opacity == .2)
-    NgcFarmDB.hud.font, NgcFarmDB.hud.opacity = nil, nil
+    NgcFarmDB.hud.font, NgcFarmDB.hud.scale, NgcFarmDB.hud.point = 14, 1.7, 'TOPLEFT'
+    SlashCmdList.NGCFARM('hud reset')
+    assert(NgcFarmDB.hud.font == nil and NgcFarmDB.hud.scale == nil and NgcFarmDB.hud.point == nil and NgcFarmDB.hud.visible == true)
+    assert(ns.SessionHUD.frame:IsShown() and ns.SessionHUD.frame.point[1] == 'RIGHT')
+    ns.SessionHUD:SetVisible(false)
     -- Sidebar map shortcut toggles the farm area drawing.
     local before = ns.MapOverlay:IsEnabled()
     panel.mapButton.scripts.OnClick()

@@ -273,7 +273,10 @@ SlashCmdList.NGCFARM = function(text)
     elseif command == 'map' then
         if ns.MapOverlay then ns.MapOverlay:Diagnose(printLine) end
     elseif command == 'hud' then
-        if ns.SessionHUD then ns.SessionHUD:Toggle() end
+        if ns.SessionHUD then
+            if rest:lower() == 'reset' then ns.SessionHUD:ResetLayout(); printLine('Session window reset to its default place and look.')
+            else ns.SessionHUD:Toggle() end
+        end
     elseif command == 'price' then
         local item, quantity = rest:match('^(|c%x+|Hitem:[^|]+|h.-|h|r)%s*(.*)$')
         if not item then item, quantity = rest:match('^(|cn[%w_]+:|Hitem:[^|]+|h.-|h|r)%s*(.*)$') end
@@ -318,7 +321,7 @@ SlashCmdList.NGCFARM = function(text)
             printLine('Auction House cut: ' .. percent .. '%')
         else printLine('/ngc fee PERCENT (0-100)') end
     else
-        printLine('/ngc hud | map | skins | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT')
+        printLine('/ngc hud [reset] | map | skins | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT')
         printLine('Market: ' .. (P.RealmKey() or 'realm/faction unavailable') .. '. Auction House cut: ' .. NgcFarmDB.fee * 100 .. '%.')
     end
 end
