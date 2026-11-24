@@ -232,7 +232,7 @@ local function npcValue(id, level, skill, options, cache)
         local R = ns.Recommendations
         local needSkill = R.RequiredSkill(info.max)
         local tooHigh = info.max > level + 2
-        local skinBlocked = info.skinnable and (options.noSkinning == true or skill < needSkill)
+        local skinBlocked = info.skinnable and (not R.CountsSkinning(nil, options) or skill < needSkill)
         result = {id = id, info = info, eligible = not tooHigh, skinBlocked = skinBlocked, requiredSkill = needSkill,
             loot = 0, skin = 0, vendor = 0, auction = 0, items = {}}
         local loot, skin = info.loot, info.skin
@@ -436,7 +436,8 @@ local function rankKey(profile, options)
     local function flag(v) return v == true and '1' or '0' end
     return table.concat({tostring(profile.level), tostring(profile.skill), tostring(profile.faction), tostring(options.fee),
         tostring(options.killsPerHour), flag(options.vendorOnly), flag(options.noSkinning), flag(options.showLocked),
-        tostring(ns.Prices and ns.Prices.Source and ns.Prices.Source()), flag(options.observed)}, ':')
+        tostring(ns.Prices and ns.Prices.Source and ns.Prices.Source()), flag(options.observed),
+        ns.Recommendations.FarmType(options), ns.Prices and ns.Prices.TSMPrice and ns.Prices.TSMPrice() or ''}, ':')
 end
 
 local function clock() return type(GetTime) == 'function' and GetTime() or 0 end
@@ -500,9 +501,13 @@ function Routes.RankNow(profile, options, step)
     step = step or function() end
     local R = ns.Recommendations
     local eligible, locked = {}, {}
+    local farmType = R.FarmType(options)
     for i, spot in ipairs(ns.Spots or {}) do
-        local base = R.Evaluate(spot, profile, options)
-        if base.eligible then eligible[#eligible + 1] = base else locked[#locked + 1] = base end
+        if R.Matches(spot, farmType) then
+            local base = R.Evaluate(spot, profile, options)
+            if base.eligible then eligible[#eligible + 1] = base
+            elseif options.showLocked and R.InReach(base, profile) then locked[#locked + 1] = base end
+        end
         if i % 20 == 0 then step() end
     end
     local function byScore(a, b)
@@ -519,8 +524,9 @@ function Routes.RankNow(profile, options, step)
     if options.showLocked then
         for i = 1, math.min(#locked, Routes.MAX_LOCKED) do step(); rows[#rows + 1] = Routes.Evaluate(locked[i].spot, profile, options) end
     end
+    -- With "Show unavailable" the reachable locked farms are mixed in by gold/h.
     table.sort(rows, function(a, b)
-        if a.eligible ~= b.eligible then return a.eligible end
+        if not options.showLocked and a.eligible ~= b.eligible then return a.eligible end
         if a.perHour ~= b.perHour then return a.perHour > b.perHour end
         return a.spot.id < b.spot.id
     end)

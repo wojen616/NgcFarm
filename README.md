@@ -10,8 +10,10 @@ you are really making while you farm.
 ## Features
 
 **Farms**
-- 230+ farming spots: every worthwhile skinnable mob with a dense spawn area
-  (generated from the Classic database and Questie), plus hand-picked classics.
+- **Farm type** (sidebar): **Skinning**, **Cloth** or **Cloth + Skinning**.
+  Around 230 Skinning farms and 270 cloth farms (humanoids dropping Linen to Runecloth),
+  generated from the Classic database and Questie, plus hand-picked classics.
+  Cloth farms value corpse loot only and need no Skinning.
 - **Single Mob**: compare mobs by loot + Skinning value per kill and spawn availability.
 - **Extended Farm**: a farm area around each spot. It starts with the main mob and
   adds nearby mobs only when they raise modeled gold/hour, including walking and
@@ -24,7 +26,9 @@ you are really making while you farm.
 - **Real gold**: coins looted count as real gold. Items are split into corpse loot
   and Skins at current prices.
 - Pause / Resume / Stop. Every stopped session goes to History.
-- `[SG]` marker and **KTL** (kills to level) on nameplates and tooltips while a farm runs.
+- A small gold **X** beside the names of farm mobs (nameplates and tooltips) while a farm runs.
+- Skins and Cloth are listed separately only when that farming is switched on;
+  otherwise they count as ordinary loot. The XP/h line can be hidden in Options.
 
 **Learns from your play**
 - **Your kill rate**: kills and fight/loot/Skinning time are measured per session.
@@ -53,7 +57,7 @@ you are really making while you farm.
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
    This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
-   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`). A release zip already contains
+   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`). A release zip already contains
    the `NgcFarm/` folder.
 2. Restart the game (a reload does not pick up new files).
 3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for

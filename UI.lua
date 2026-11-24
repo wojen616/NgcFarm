@@ -377,7 +377,9 @@ function UI:RefreshHistory()
                 if not e then return end
                 local lines = {'Total: ' .. money(e.total) .. ' (coins looted + item value)'}
                 if e.coins or e.skinValue or e.lootValue then
-                    lines[#lines + 1] = 'Coins: ' .. money(e.coins or 0) .. '  •  Corpse loot: ' .. money(e.lootValue or 0) .. '  •  Skins: ' .. money(e.skinValue or 0)
+                    lines[#lines + 1] = 'Coins: ' .. money(e.coins or 0) .. '  •  Loot: ' .. money(e.lootValue or 0)
+                        .. ((e.skinValue or 0) > 0 and ('  •  Skins: ' .. money(e.skinValue)) or '')
+                        .. ((e.clothValue or 0) > 0 and ('  •  Cloth: ' .. money(e.clothValue)) or '')
                 else lines[#lines + 1] = 'Saved before 1.1.0: item value only, no coin/skin split.' end
                 if (e.kills or 0) > 0 then
                     lines[#lines + 1] = string.format('Kills: %d (%.0f/h)', e.kills, e.kills * 3600 / math.max(e.seconds, 1))
@@ -421,6 +423,8 @@ function UI:PaintSidebar()
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
+    local farmType = ns.Recommendations.FarmType()
+    for key, b in pairs(panel.typeButtons or {}) do UI.SetActive(b, key == farmType) end
     if panel.mapButton then panel.mapButton:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled() and true or false) end
     if panel.sessionButton then
         local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
@@ -565,7 +569,11 @@ function UI:CreateOptions()
         panel.hudOpacityValue:SetText(value..'%')
         if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
     end)
-    note('Text size and background opacity of the session window; scale it with the grip in its corner.',650,-635,350)
+    panel.hudXP=toggle(o,650,-632)
+    panel.hudXP:SetScript('OnClick',function(self)
+        self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
+    end)
+    label(o,'Show XP/h',698,-634,120,14)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
@@ -603,6 +611,7 @@ function UI:RefreshOptions()
         local font,opacity=H.FontSize(),math.floor(H.Opacity()*100+.5)
         panel.hudFont:SetValueQuiet(font);panel.hudFontValue:SetText(font..' pt')
         panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
+        panel.hudXP:SetChecked(H.ShowXP())
     end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
@@ -864,7 +873,7 @@ function UI:Refresh()
         return
     end
     if not measured then NgcFarmDB.killsPerHour=kph end
-    local options={fee=NgcFarmDB.fee,killsPerHour=kph,mode=mode,observed=NgcFarmDB.useObserved==true,
+    local options={fee=NgcFarmDB.fee,killsPerHour=kph,mode=mode,observed=NgcFarmDB.useObserved==true,farmType=ns.Recommendations.FarmType(),
         vendorOnly=panel.vendor:GetChecked() and true or false,showLocked=panel.locked:GetChecked() and true or false,
         noSkinning=panel.noSkin:GetChecked() and true or false}
     NgcFarmDB.noSkinning,NgcFarmDB.vendorOnly,NgcFarmDB.showLocked=options.noSkinning,options.vendorOnly,options.showLocked
@@ -875,9 +884,13 @@ function UI:Refresh()
         for _,farm in ipairs(ns.Recorder.List()) do rows[#rows+1]=ns.Recorder.Evaluate(farm,options) end
     else rows=perLoop and ns.Routes.Rank(profile,options) or ns.Recommendations.Rank(profile,options) end
     local modeName=modeNames[mode]
-    panel.status:SetText(string.format('%s | %s | %s%s | %d %s | AH cut %.0f%%',
-        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,options.noSkinning and ' (loot only)' or '',#rows,custom and 'custom farms' or perLoop and 'routes' or 'spots',NgcFarmDB.fee*100))
-    if profile.skill==nil and not options.noSkinning then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
+    local locked=0
+    for _,r in ipairs(rows) do if not r.eligible then locked=locked+1 end end
+    panel.status:SetText(string.format('%s | %s | %s • %s%s | %d %s%s | AH cut %.0f%%',
+        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,ns.Recommendations.FARM_TYPE_NAMES[options.farmType],
+        options.noSkinning and ' (loot only)' or '',#rows-locked,custom and 'custom farms' or perLoop and 'routes' or 'spots',
+        options.showLocked and string.format(' + %d unavailable',locked) or '',NgcFarmDB.fee*100))
+    if profile.skill==nil and not options.noSkinning and options.farmType~='cloth' then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
     local selected
     for i=1,#rows do self:ListRow(i) end
     for i,b in ipairs(panel.rows) do
@@ -1046,6 +1059,25 @@ function UI:CreatePanel()
         end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.modeButtons[mode]=b
+    end
+    -- Farm type: which farms are listed and marked.
+    section('Farm type',-336)
+    panel.typeButtons={}
+    for i,t in ipairs(ns.Recommendations.FARM_TYPES) do
+        local b=navButton(side,ns.Recommendations.FARM_TYPE_NAMES[t],-356-(i-1)*34,function()
+            NgcFarmDB.farmType=t;panel.selected=nil
+            if panel.tab~='farming' then UI:SelectTab('farming') end
+            if ns.MobMarkers then ns.MobMarkers:InvalidateList();ns.MobMarkers:NearbyRoute(true);ns.MobMarkers:RefreshPlates() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end
+            panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
+        end)
+        b:SetScript('OnEnter',function(self)
+            tooltip(self,ns.Recommendations.FARM_TYPE_NAMES[t],{t=='skin' and 'Skinnable mobs: loot plus Skinning materials (needs Skinning).'
+                or t=='cloth' and 'Humanoids that drop cloth: corpse loot only, no Skinning needed.'
+                or 'Both kinds of farms; Skinning materials count where the mob can be skinned.'})
+        end)
+        b:SetScript('OnLeave',function() GameTooltip:Hide() end)
+        panel.typeButtons[t]=b
     end
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '2.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])

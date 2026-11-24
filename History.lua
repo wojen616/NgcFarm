@@ -70,7 +70,7 @@ function H.Merge(ids)
     end
     if #picked < 2 then return nil end
     local merged = {started = math.huge, seconds = 0, total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, xp = 0, merged = 0}
-    local extra = {'coins', 'skinValue', 'lootValue', 'kills'}
+    local extra = {'coins', 'skinValue', 'clothValue', 'lootValue', 'kills'}
     local function join(field, sep)
         local seen, out = {}, {}
         for _, e in ipairs(picked) do

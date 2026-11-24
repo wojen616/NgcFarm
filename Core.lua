@@ -3,7 +3,7 @@ local P = ns.Prices
 local session
 local S = {}
 ns.Session = S
-local cached, cachedSkin, cachedAt, cachedFee, cachedRealm, cachedSource
+local cached, cachedSkin, cachedCloth, cachedAt, cachedFee, cachedRealm, cachedSource
 
 function S.Invalidate()
     cached = nil
@@ -64,7 +64,7 @@ function S.Archive()
     if r.total <= 0 and (r.xp or 0) <= 0 and r.elapsed < 60 then return nil end
     return ns.History.Add({started = session.startedAt or (time and time()) or 0, seconds = math.floor(r.elapsed + .5),
         total = r.total, vendor = r.vendor, auction = r.auction, unknown = r.unknown, stale = r.stale,
-        coins = r.coins, skinValue = r.skinValue, lootValue = r.lootValue, kills = r.kills,
+        coins = r.coins, skinValue = r.skinValue, clothValue = r.clothValue, lootValue = r.lootValue, kills = r.kills,
         xp = r.xp or 0, zone = session.zone or zone(), spot = session.spot, mode = session.mode})
 end
 
@@ -76,7 +76,7 @@ function S.Start(reset)
             if not session.minutes then S.Stop() end
             S.Archive()
         end
-        session = {items = {}, skinItems = {}, copper = 0, kills = 0, skins = 0, busy = 0, started = GetTime(), xp = 0, startedAt = time and time() or 0,
+        session = {items = {}, skinItems = {}, clothItems = {}, copper = 0, kills = 0, skins = 0, busy = 0, started = GetTime(), xp = 0, startedAt = time and time() or 0,
             zone = zone(), spot = spotName(), mode = NgcFarmDB and NgcFarmDB.mode or 'single'}
         if ns.Recorder then ns.Recorder:Begin(session) end
         S.Invalidate()
@@ -117,7 +117,7 @@ function S.GetReport()
     if not session then
         return {active = false, running = false, elapsed = 0, minutes = 0,
             total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, perHour = 0, xp = 0, xpPerHour = 0, paused = false, finished = false,
-            coins = 0, items = 0, skinValue = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0}
+            coins = 0, items = 0, skinValue = 0, clothValue = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0}
     end
     local now = GetTime()
     local elapsed = session.minutes and session.minutes * 60 or math.max(0, now - session.started)
@@ -128,6 +128,7 @@ function S.GetReport()
     if not cached or fee ~= cachedFee or realm ~= cachedRealm or source ~= cachedSource or now < cachedAt or now - cachedAt >= 5 then
         cached = P.Basket(session.items, 1, fee)
         cachedSkin = next(session.skinItems or {}) ~= nil and P.Basket(session.skinItems, 1, fee) or nil
+        cachedCloth = next(session.clothItems or {}) ~= nil and P.Basket(session.clothItems, 1, fee) or nil
         cachedAt, cachedFee, cachedRealm, cachedSource = now, fee, realm, source
     end
     local result = {}
@@ -137,8 +138,15 @@ function S.GetReport()
     result.elapsed, result.minutes = elapsed, elapsed / 60
     -- Total = item value + coins looted; items split into Skinning materials and corpse loot.
     result.items = cached.total
-    result.skinValue = math.min(cachedSkin and cachedSkin.total or 0, cached.total)
-    result.lootValue = cached.total - result.skinValue
+    -- Skins / Cloth are shown separately only when that farming is switched on
+    -- (farm type, No Skinning); otherwise they count as ordinary loot (same AH value).
+    local db = NgcFarmDB or {}
+    local R = ns.Recommendations
+    result.showSkins = not R or R.CountsSkinning(nil, {noSkinning = db.noSkinning == true, farmType = db.farmType})
+    result.showCloth = R and R.FarmType() ~= 'skin' or false
+    result.skinValue = result.showSkins and math.min(cachedSkin and cachedSkin.total or 0, cached.total) or 0
+    result.clothValue = result.showCloth and math.min(cachedCloth and cachedCloth.total or 0, cached.total - result.skinValue) or 0
+    result.lootValue = cached.total - result.skinValue - result.clothValue
     result.coins = session.copper or 0
     result.total = cached.total + result.coins
     result.kills, result.skins = session.kills or 0, session.skins or 0
@@ -202,8 +210,9 @@ local function report()
     printLine(string.format('Session %.1f min: %s; estimated %s/h.', r.minutes, money(r.total), money(r.perHour)))
     printLine(string.format('Vendor: %s | AH after cut: %s | Unpriced items: %d | Items with stale AH prices: %d',
         money(r.vendor), money(r.auction), r.unknown, r.stale))
-    printLine(string.format('Coins looted: %s | Corpse loot: %s | Skins: %s | Kills: %d (%.0f/h)',
-        money(r.coins), money(r.lootValue), money(r.skinValue), r.kills, r.killsPerHour))
+    printLine(string.format('Coins looted: %s | Loot: %s%s%s | Kills: %d (%.0f/h)',
+        money(r.coins), money(r.lootValue), r.showSkins and (' | Skins: ' .. money(r.skinValue)) or '',
+        r.showCloth and (' | Cloth: ' .. money(r.clothValue)) or '', r.kills, r.killsPerHour))
     printLine('Coins are real gold; item values are estimates, not gold earned. Does not account for repairs, lost deposits or items failing to sell.')
 end
 
@@ -253,6 +262,9 @@ frame:SetScript('OnEvent', function(_, event, arg)
             if ns.Tracker and ns.Tracker.SourceOf(id, n) == 'skin' then
                 session.skinItems = session.skinItems or {}
                 session.skinItems[id] = (session.skinItems[id] or 0) + n
+            elseif ns.Tracker and ns.Tracker.IsClothItem(id) then
+                session.clothItems = session.clothItems or {}
+                session.clothItems[id] = (session.clothItems[id] or 0) + n
             end
             S.Invalidate()
         end

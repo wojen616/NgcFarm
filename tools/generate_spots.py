@@ -1,5 +1,6 @@
-"""Generate extra farming spots (SpotsExtra.lua) for every skinnable mob that is
-worth a farm, from public Classic-baseline data. Development tool only.
+"""Generate extra farming spots (SpotsExtra.lua) for every skinnable mob and every
+cloth-dropping mob that is worth a farm, from public Classic-baseline data.
+Development tool only.
 
   python tools/generate_spots.py --addons "D:/World of Warcraft/_forever_/Interface/AddOns"
   python tools/generate_spots.py --offline      (cache only)
@@ -8,8 +9,9 @@ Inputs: .route-cache/npcs.json + items.json (levels, skinning templates, which
 items an NPC can drop), npc-data/<npc>.json (world spawns, downloaded and cached),
 item-data/<item>.json (loot and Skinning chances, downloaded and cached) and the
 installed QuestieDB/Questie addons (spawns per zone and zone names), read only.
-A spot needs: Normal rank, level 1-60, Skinning loot, 12+ spawns, 80%+ of them in
-one zone and 15+ spawns inside one 300-yard cluster. The 10 hand-made spots in
+A spot needs: Normal rank, level 1-60, Skinning loot or cloth drops (10%+ total
+cloth chance), 12+ spawns, 80%+ of them in one zone and 15+ spawns inside one
+300-yard cluster. Cloth spots are written with cloth=true (the addon's farm type). The 10 hand-made spots in
 Spots.lua stay as they are. Afterwards run tools/generate_route_data.py.
 """
 import argparse
@@ -32,6 +34,9 @@ OUT_JSON = TOOLS / 'spots_generated.json'
 OUT_LUA = ROOT / 'SpotsExtra.lua'
 DEFAULT_ADDONS = Path('D:/World of Warcraft/_forever_/Interface/AddOns')
 MIN_SPAWNS, MIN_SHARE, MIN_CLUSTER = 12, 0.8, 15
+# Cloth for tailoring/AH: Linen, Wool, Silk, Mageweave, Runecloth, Felcloth.
+CLOTH = (2589, 2592, 4306, 4338, 14047, 14256)
+MIN_CLOTH = 0.10
 TYPES = {'Beast', 'Humanoid', 'Dragonkin', 'Demon', 'Elemental', 'Undead', 'Giant', 'Unspecified'}
 ALLIANCE = {'Elwynn Forest', 'Dun Morogh', 'Teldrassil', 'Darkshore', 'Westfall', 'Loch Modan', 'Redridge Mountains', 'Duskwood', 'Wetlands'}
 HORDE = {'Durotar', 'Mulgore', 'Tirisfal Glades', 'Silverpine Forest', 'The Barrens'}
@@ -125,14 +130,17 @@ def densest(points, radius, key=lambda p: (p[0], p[1])):
 
 
 def candidates(npcs, items, exclude):
-    skinners = set()
+    skinners, cloth = set(), set()
     for r in items:
         skinners.update(r.get('skinningNpcIds') or ())
+        if r['id'] in CLOTH:
+            cloth.update(r.get('dropNpcIds') or ())
     out = []
     for r in npcs:
-        if r['id'] in exclude or r['id'] not in skinners:
+        if r['id'] in exclude or (r['id'] not in skinners and r['id'] not in cloth):
             continue
-        if (r.get('lootTemplateIds') or {}).get('skinning', 0) <= 0 or r.get('rank') != 'Normal' or r.get('type') not in TYPES:
+        skins = r['id'] in skinners and (r.get('lootTemplateIds') or {}).get('skinning', 0) > 0
+        if not (skins or r['id'] in cloth) or r.get('rank') != 'Normal' or r.get('type') not in TYPES:
             continue
         if not (1 <= r['minLevel'] <= r['maxLevel'] <= 60) or (r.get('spawnCount') or 0) < MIN_SPAWNS:
             continue
@@ -160,7 +168,7 @@ def main(argv=None):
     items_list = json.loads((gen.CACHE / 'items.json').read_text(encoding='utf-8'))['items']
     items = {r['id']: r for r in items_list}
     cands = candidates(npcs, items_list, set(gen.HAND_ANCHORS))
-    print(f'{len(cands)} skinnable candidates')
+    print(f'{len(cands)} skinnable or cloth candidates')
     zones = zone_names(args.addons)
     spawns_by_zone = questie_spawns(args.addons, [r['id'] for r in cands])
 
@@ -207,12 +215,13 @@ def main(argv=None):
     final = []
     for s in spots:
         t = tables[s['id']]
-        if not t['loot'] or not t['skin']:
+        cloth = sum(r[1] for r in t['loot'] if r[0] in CLOTH)
+        if not t['loot'] or (not t['skin'] and cloth < MIN_CLOTH):
             continue
-        s['loot'], s['skin'] = t['loot'], t['skin']
+        s['loot'], s['skin'], s['cloth'] = t['loot'], t['skin'], round(cloth, 4)
         final.append(s)
     final.sort(key=lambda s: (s['max'], s['min'], s['name']))
-    print(f'{len(final)} spots with loot and Skinning tables')
+    print(f"{len(final)} spots: {sum(1 for s in final if s['skin'])} with Skinning, {sum(1 for s in final if s['cloth'] >= MIN_CLOTH)} with cloth")
 
     OUT_JSON.write_text(json.dumps({'generated': len(final), 'spots': final}, indent=1) + '\n', encoding='utf-8')
     lines = ['local _, ns = ...',
@@ -227,7 +236,8 @@ def main(argv=None):
         zone = s['zone'].replace("'", "\\'")
         name = s['name'].replace("'", "\\'")
         lines.append(f"    {{id={s['id']}, name='{name}', zone='{zone}', min={s['min']}, max={s['max']}, x={s['x']}, y={s['y']},"
-                     + (f" side='{side}'," if side else '') + f" spawnCount={s['spawns']}, generated=true,")
+                     + (f" side='{side}'," if side else '') + f" spawnCount={s['spawns']}, generated=true,"
+                     + (" cloth=true," if s['cloth'] >= MIN_CLOTH else ''))
         lines.append(f"        note='Generated from Classic-baseline data: {s['spawns']} spawns in {zone}, {s['cluster']} within 300 yards.',")
         lines.append(f'        loot={{{loot}}},')
         lines.append(f'        skin={{{skin}}}}},')

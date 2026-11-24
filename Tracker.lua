@@ -56,6 +56,10 @@ function T.MoneyFromChat(message)
 end
 
 -- Skinning items ------------------------------------------------------------
+-- Cloth for the Cloth farm type: Linen, Wool, Silk, Mageweave, Runecloth, Felcloth.
+T.CLOTH = {[2589] = true, [2592] = true, [4306] = true, [4338] = true, [14047] = true, [14256] = true}
+function T.IsClothItem(id) return T.CLOTH[id] == true end
+
 local skinItems
 function T.IsSkinItem(id)
     if not skinItems then

@@ -168,15 +168,12 @@ test('learned XP replaces the estimate for the current level only', function()
     assert(L:UnitKTL('u1') == nil, 'no KTL at max level')
 end)
 
-test('gray and unknown-level mobs still get a KTL label', function()
+test('mobs that are not farm mobs get no marker (KTL is gone from nameplates)', function()
     ns.Session.Start(true)
     units.gray = {name = 'Kobold Vermin', level = 2}
-    units.skull = {name = 'Hogger', level = -1}
-    assert(ns.Leveling:Label('gray') == 'KTL: no XP')
-    assert(ns.Leveling:Label('skull') == 'KTL: ?')
     local gray = plate('nameplate6', 6, 'Kobold Vermin', 2)
     ns.MobMarkers:AddUnit('nameplate6')
-    assert(marker(gray) and marker(gray):IsShown() and marker(gray).text:GetText() == 'KTL: no XP')
+    assert(marker(gray) == nil or not marker(gray):IsShown())
 end)
 
 test('KTL label only while the session runs', function()
@@ -308,35 +305,34 @@ test('HUD pause, resume, stop and XP line', function()
     assert(f.xp:GetText():find('max level', 1, true))
 end)
 
-test('nameplates show KTL during the session and SG for Ultimate route NPCs', function()
+test('nameplates mark farm mobs with an X during the session, route NPCs in Extended Farm', function()
     local M = ns.MobMarkers
+    local MARK = M.MARK
     local boar = plate('nameplate1', 113, 'Stonetusk Boar', 10)
     local spider = plate('nameplate2', 30, 'Forest Spider', 10)
     M:AddUnit('nameplate1'); M:AddUnit('nameplate2')
     assert(marker(boar) == nil and marker(spider) == nil, 'no markers while the farm is inactive')
     ns.Session.Start(true)
-    assert(marker(boar).text:GetText() == '[SG] KTL: ~10')
-    assert(marker(spider).text:GetText() == 'KTL: ~10' and marker(spider):IsShown())
-    levelEvents.scripts.OnEvent(levelEvents, 'CHAT_MSG_COMBAT_XP_GAIN', 'Forest Spider dies, you gain 100 experience.')
-    assert(marker(spider).text:GetText() == 'KTL: 9')
+    assert(marker(boar):IsShown() and marker(boar).text:GetText() == MARK)
+    assert(marker(spider) == nil, 'not a farm mob: nothing (no KTL any more)')
     ns.Session.Pause()
-    assert(not marker(boar):IsShown() and not marker(spider):IsShown(), 'paused farm hides SG and KTL')
+    assert(not marker(boar):IsShown(), 'paused farm hides the marker')
     -- Route NPCs of the selected Ultimate route are marked only in Ultimate mode.
     M:SetRouteNPCs({30, 113, 525})
     NgcFarmDB.mode = 'ultimate'; M:RefreshPlates()
-    assert(not marker(spider):IsShown(), 'still hidden while paused')
+    assert(marker(spider) == nil or not marker(spider):IsShown(), 'still hidden while paused')
     ns.Session.Start(false)
-    assert(marker(spider):IsShown() and marker(spider).text:GetText() == '[SG] KTL: 9')
+    assert(marker(spider):IsShown() and marker(spider).text:GetText() == MARK)
     NgcFarmDB.mode = 'single'; M:RefreshPlates()
-    assert(marker(spider).text:GetText() == 'KTL: 9')
+    assert(not marker(spider):IsShown())
     ns.Session.Pause()
-    -- Tooltip: tag for route NPCs and a KTL line during the session.
+    -- Tooltip: the X for route NPCs, no KTL line.
     NgcFarmDB.mode = 'ultimate'
     ns.Session.Start(false)
     GameTooltipTextLeft1:SetText('Forest Spider'); GameTooltip.unit = 'nameplate2'; GameTooltip.lines = nil
     M:UpdateTooltip(GameTooltip, {guid = guids.nameplate2})
-    assert(GameTooltipTextLeft1:GetText():find('[SG]', 1, true))
-    assert(GameTooltip.lines and GameTooltip.lines[1] == 'KTL: 9')
+    assert(GameTooltipTextLeft1:GetText():find(MARK, 1, true))
+    assert(GameTooltip.lines == nil, 'no KTL line')
 end)
 
 test('history records merge into one with summed values', function()
@@ -411,21 +407,21 @@ test('Extended Farm marks the extra NPCs of the farm you are standing in', funct
     local hunter = plate('nameplate3', 858, 'Sorrow Spinner', 36)
     ns.Session.Start(true)
     M:AddUnit('nameplate3')
-    assert(marker(hunter) and marker(hunter):IsShown() and marker(hunter).text:GetText():find('^%[SG%]'), 'extra NPC not marked')
+    assert(marker(hunter) and marker(hunter):IsShown() and marker(hunter).text:GetText() == M.MARK, 'extra NPC not marked')
     assert(M:Describe():find('farm here: Swamp Jaguar', 1, true) and M:Describe():find('Sorrow Spinner', 1, true), M:Describe())
-    -- Far away from every farm (and not on a listed route): only the database NPCs keep [SG].
+    -- Far away from every farm (and not on a listed route): only the database NPCs keep the X.
     NgcFarmDB.routeNPCs = {}
     function UnitPosition() return center.x + 5000, center.y, 0, center.map end
     M:NearbyRoute(true); M:RefreshPlates()
-    assert(marker(hunter).text:GetText():find('[SG]', 1, true) == nil, 'far away: ' .. marker(hunter).text:GetText())
+    assert(not marker(hunter):IsShown(), 'far away')
     -- Single Mob mode never marks extra NPCs.
     function UnitPosition() return center.x, center.y, 0, center.map end
     NgcFarmDB.mode = 'single'; M:NearbyRoute(true); M:RefreshPlates()
-    assert(marker(hunter).text:GetText():find('[SG]', 1, true) == nil and not M:IsMarked(858))
+    assert(not marker(hunter):IsShown() and not M:IsMarked(858))
     assert(M:Describe():find('Single Mob mode', 1, true))
 end)
 
-test('[SG] survives hidden GUIDs and a hidden player position', function()
+test('the X survives hidden GUIDs and a hidden player position', function()
     local M = ns.MobMarkers
     function issecretvalue(v) return v == 'secret' end
     NgcFarmDB.mode = 'single'
@@ -433,28 +429,28 @@ test('[SG] survives hidden GUIDs and a hidden player position', function()
     guids.nameplate4 = 'secret'
     ns.Session.Start(true)
     M:AddUnit('nameplate4')
-    assert(marker(boar).text:GetText():find('^%[SG%] KTL'), 'database mob must keep [SG] when its GUID is hidden')
+    assert(marker(boar):IsShown() and marker(boar).text:GetText() == M.MARK, 'database mob must keep the X when its GUID is hidden')
     GameTooltipTextLeft1:SetText('Stonetusk Boar'); GameTooltip.unit = 'nameplate4'; GameTooltip.lines = nil
     M:UpdateTooltip(GameTooltip, {guid = 'secret'})
-    assert(GameTooltipTextLeft1:GetText():find('[SG]', 1, true))
+    assert(GameTooltipTextLeft1:GetText():find(M.MARK, 1, true))
     -- Readable GUID of another creature with a database name: not marked.
     guids.nameplate4 = 'Creature-0-1-2-3-999999-0001'; M:RefreshPlates()
-    assert(marker(boar).text:GetText() == 'KTL: ~10')
+    assert(not marker(boar):IsShown())
     -- Extended Farm with a hidden position: the farm is found by zone name.
     NgcFarmDB.mode = 'ultimate'; NgcFarmDB.routeNPCs = nil; NgcFarmDB.killsPerHour = 1000
     function UnitPosition() return 'secret', 'secret', 0, 1 end
     function GetRealZoneText() return 'Tanaris' end
     local hunter = plate('nameplate5', 5422, 'Scorpid Hunter', 41); guids.nameplate5 = 'secret'
     M:NearbyRoute(true); M:AddUnit('nameplate5')
-    assert(marker(hunter).text:GetText():find('^%[SG%]'), 'extra NPC by zone + name')
+    assert(marker(hunter):IsShown() and marker(hunter).text:GetText() == M.MARK, 'extra NPC by zone + name')
     units.target = units.nameplate5; guids.target = 'secret'
     function UnitExists(u) return units[u] ~= nil end
     local d = M:Describe()
-    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, [SG] yes', 1, true), d)
+    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
     issecretvalue = nil
 end)
 
-test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', function()
+test('every mob on the Single Mob and Extended Farm lists gets the X', function()
     local M = ns.MobMarkers
     player.level, player.max = 59, 200000
     C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function() return {skillLevel = 300, maxSkillLevel = 300} end}
@@ -474,14 +470,16 @@ test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', fu
             local p = plate(unit, id, mobName, level)
             M:AddUnit(unit)
             local text = marker(p) and marker(p):IsShown() and marker(p).text:GetText() or 'nothing'
-            assert(text:find('^%[SG%] KTL: '), label .. ': ' .. mobName .. ' shows ' .. text)
+            assert(text == M.MARK, label .. ': ' .. mobName .. ' shows ' .. text)
         end
         return n
     end
     NgcFarmDB.mode = 'single'
     local spotIDs = {}
     for _, spot in ipairs(ns.Spots) do spotIDs[spot.id] = true end
-    assert(check(spotIDs, 'Single Mob') == #ns.Spots)
+    local skinSpots = 0
+    for _, spot in ipairs(ns.Spots) do if ns.Recommendations.Matches(spot) then skinSpots = skinSpots + 1 else spotIDs[spot.id] = nil end end
+    assert(check(spotIDs, 'Single Mob') == skinSpots)
     NgcFarmDB.mode = 'ultimate'
     local rows = ns.Routes.Rank(ns.Recommendations.Profile(), {mode = 'ultimate', killsPerHour = 1000, fee = NgcFarmDB.fee})
     local routeIDs, extra = {}, 0
@@ -499,7 +497,7 @@ test('every mob on the Single Mob and Extended Farm lists gets [SG] and KTL', fu
     guids.nameplate300 = 'secret'
     units.nameplate300.level = 'secret'
     M:AddUnit('nameplate300')
-    assert(marker(hunter).text:GetText():find('^%[SG%] KTL: ~%d'), marker(hunter).text:GetText())
+    assert(marker(hunter).text:GetText() == M.MARK, marker(hunter).text:GetText())
     -- An unknown mob with hidden checks: no label and no error.
     local other = plate('nameplate301', 424242, 'Somebody Else', 50); guids.nameplate301 = 'secret'
     M:AddUnit('nameplate301')

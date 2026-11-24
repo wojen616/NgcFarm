@@ -1,9 +1,11 @@
 local _, ns = ...
-local M = {npcIDs={}, active={}}
+local M = {npcIDs={}, spots={}, active={}}
 ns.MobMarkers = M
-for _,spot in ipairs(ns.Spots) do M.npcIDs[spot.id]=true end
+for _,spot in ipairs(ns.Spots) do M.npcIDs[spot.id]=true;M.spots[spot.id]=spot end
 
-local TAG = ' |cffd6b76a[SG]|r'
+-- Farm mobs get a small gold X beside their name (nameplate and tooltip).
+M.MARK = '|TInterface\\AddOns\\NgcFarm\\mark.tga:0|t'
+local TAG = ' ' .. M.MARK
 local overlays = setmetatable({}, {__mode='k'})
 local watchedNames = setmetatable({}, {__mode='k'})
 
@@ -11,7 +13,7 @@ local function public(value)
     return not (type(issecretvalue)=='function' and issecretvalue(value))
 end
 
--- Markers, tags and KTL exist only while a farming session is running.
+-- Markers exist only while a farming session is running.
 local function active()
     return ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() or false
 end
@@ -49,8 +51,9 @@ function M:NearbyRoute(force)
     local best,bestDistance
     if x then
         local limit=(ns.RouteData.candidateRadius or 800)+200
+        local farmType=ns.Recommendations.FarmType()
         for _,spot in ipairs(ns.Spots or {}) do
-            local r=data[spot.id]
+            local r=ns.Recommendations.Matches(spot,farmType) and data[spot.id]
             if r and r.map==instance then
                 local d=math.sqrt((r.x-x)^2+(r.y-y)^2)
                 if d<=limit and (not bestDistance or d<bestDistance) then best,bestDistance=spot,d end
@@ -68,10 +71,10 @@ function M:NearbyRoute(force)
         local db=type(NgcFarmDB)=='table' and NgcFarmDB or {}
         local profile=ns.Recommendations.Profile()
         local options={fee=db.fee,killsPerHour=ns.Tracker and ns.Tracker.KillsPerHour('ultimate') or db.killsPerHour or 60,
-            mode='ultimate',vendorOnly=db.vendorOnly==true,noSkinning=db.noSkinning==true,observed=db.useObserved==true}
+            mode='ultimate',vendorOnly=db.vendorOnly==true,noSkinning=db.noSkinning==true,observed=db.useObserved==true,farmType=db.farmType}
         -- The same farm with the same settings: reuse the members (a farm costs milliseconds to build).
         local key=table.concat({best.id,tostring(profile.level),tostring(profile.skill),tostring(options.fee),tostring(options.killsPerHour),
-            tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.observed),tostring(db.priceSource)},':')
+            tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.observed),tostring(db.priceSource),tostring(db.farmType)},':')
         if key==nearby.key and nearby.cached and now-nearby.built<600 then
             nearby.ids,nearby.spot=nearby.cached,best
             return nearby.ids,nearby.spot
@@ -101,10 +104,10 @@ function M:ListedRouteNPCs()
     local okProfile,profile=pcall(ns.Recommendations.Profile)
     if not okProfile or type(profile)~='table' then return listed.ids end
     local options={fee=db.fee,killsPerHour=ns.Tracker and ns.Tracker.KillsPerHour('ultimate') or db.killsPerHour or 60,mode='ultimate',vendorOnly=db.vendorOnly==true,
-        noSkinning=db.noSkinning==true,showLocked=db.showLocked==true,observed=db.useObserved==true}
+        noSkinning=db.noSkinning==true,showLocked=db.showLocked==true,observed=db.useObserved==true,farmType=db.farmType}
     local key=table.concat({tostring(profile.level),tostring(profile.skill),tostring(profile.faction),tostring(options.fee),
         tostring(options.killsPerHour),tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.showLocked),
-        tostring(db.priceSource),tostring(options.observed)},':')
+        tostring(db.priceSource),tostring(options.observed),tostring(db.farmType)},':')
     if key==listed.key and now>=listed.built and now-listed.built<600 then return listed.ids end
     if listed.pending==key then return listed.ids end
     -- Built in the background (spread over frames); the old list stays until then.
@@ -124,7 +127,9 @@ end
 
 function M:IsMarked(id)
     if not id then return false end
-    if self.npcIDs[id] then return true end
+    -- Farm mobs of the chosen farm type (Skinning / Cloth / both).
+    local spot=self.spots[id]
+    if spot and (not ns.Recommendations or ns.Recommendations.Matches(spot)) then return true end
     local db=NgcFarmDB
     if type(db)~='table' or db.mode~='ultimate' then return false end
     if type(db.routeNPCs)=='table' then
@@ -133,16 +138,16 @@ function M:IsMarked(id)
     return self:ListedRouteNPCs()[id]==true or self:NearbyRoute()[id]==true
 end
 
--- For /ngc map: which extra NPCs get [SG] and why.
+-- For /ngc map: which extra NPCs get the farm marker and why.
 function M:Describe()
     local db=type(NgcFarmDB)=='table' and NgcFarmDB or {}
     if db.mode~='ultimate' then
         local target=''
         if type(UnitExists)=='function' and UnitExists('target') then
             local id,how=self:UnitNPCID('target')
-            target=' | target recognised: '..(id and (tostring(id)..' by '..how) or 'no')..', [SG] '..(self:IsMarked(id) and 'yes' or 'no')
+            target=' | target recognised: '..(id and (tostring(id)..' by '..how) or 'no')..', marker '..(self:IsMarked(id) and 'yes' or 'no')
         end
-        return '[SG] marks: Single Mob mode (only the database NPCs, only while the farm runs).'..target
+        return 'Farm markers: Single Mob mode (only the database NPCs, only while the farm runs).'..target
     end
     local names={}
     local function name(id)
@@ -159,13 +164,13 @@ function M:Describe()
     if type(UnitExists)=='function' and UnitExists('target') then
         local id,how=self:UnitNPCID('target')
         local ok,guid=pcall(UnitGUID or function() end,'target')
-        target=string.format(' | target: GUID %s, recognised %s, [SG] %s',ok and public(guid) and guid and 'readable' or 'HIDDEN',
+        target=string.format(' | target: GUID %s, recognised %s, marker %s',ok and public(guid) and guid and 'readable' or 'HIDDEN',
             id and (name(id)..' by '..how) or 'no',self:IsMarked(id) and 'yes' or 'no')
     end
     local listedNames={}
     for lid in pairs(self:ListedRouteNPCs()) do listedNames[#listedNames+1]=name(lid) end
     table.sort(listedNames)
-    return '[SG] marks (Extended Farm, only while the farm runs): all listed routes: '..(#listedNames>0 and table.concat(listedNames,', ') or 'none')
+    return 'Farm markers (Extended Farm, only while the farm runs): all listed routes: '..(#listedNames>0 and table.concat(listedNames,', ') or 'none')
         ..' | selected route: '..(#names>0 and table.concat(names,', ') or 'none')
         ..' | farm here: '..(spot and (spot.name..' -> '..table.concat(here,', ')) or 'none (no route within reach or position hidden)')..target
 end
@@ -239,17 +244,6 @@ function M:UpdateTooltip(tooltip,data)
     if not id then id=self:IDByName(clean) end
     local updated=clean..(active() and self:IsMarked(id) and TAG or '')
     if updated~=text then title:SetText(updated) end
-    -- During a farming session add kills-to-level as its own line.
-    if active() and ns.Leveling and type(tooltip.AddLine)=='function' then
-        local unit
-        if type(tooltip.GetUnit)=='function' then local _,u=tooltip:GetUnit();if public(u) then unit=u end end
-        if not unit and guid and type(UnitGUID)=='function' then
-            local ok,mouse=pcall(UnitGUID,'mouseover')
-            if ok and public(mouse) and mouse==guid then unit='mouseover' end
-        end
-        local label=unit and ns.Leveling:Label(unit,self:IsMarked(id) and id or nil)
-        if label then tooltip:AddLine(label,.84,.72,.42) end
-    end
 end
 
 local function nameAnchor(base,unit)
@@ -295,17 +289,16 @@ function M:UpdatePlate(unit,light)
     if not active() then return end
     local now=type(GetTime)=='function' and GetTime() or 0
     local m=memo[base]
-    local tagged,ktl
+    local tagged
     if light and m and m.unit==unit and now>=m.at and now-m.at<1 then
-        tagged,ktl=m.tagged,m.ktl
+        tagged=m.tagged
     else
         local ok,id=pcall(self.UnitNPCID,self,unit)
         if not ok then id=nil end
         tagged=self:IsMarked(id)
-        ktl=ns.Leveling and ns.Leveling:Label(unit,tagged and id or nil)
-        memo[base]={unit=unit,at=now,tagged=tagged,ktl=ktl}
+        memo[base]={unit=unit,at=now,tagged=tagged}
     end
-    if not tagged and not ktl then return end
+    if not tagged then return end
     if base.IsForbidden and base:IsForbidden() then return end
     local name=nameAnchor(base,unit)
     if not name then return end
@@ -318,13 +311,12 @@ function M:UpdatePlate(unit,light)
         overlay:SetSize(1,1)
         overlay.text=overlay:CreateFontString(nil,'OVERLAY','GameFontNormalSmall')
         overlay.text:SetPoint('LEFT',overlay,'LEFT')
-        overlay.text:SetText('[SG]');overlay.text:SetTextColor(.84,.72,.42)
+        overlay.text:SetText(M.MARK)
         overlays[base]=overlay
     elseif overlay:GetParent()~=host then
         overlay:SetParent(host)
     end
-    local text=(tagged and '[SG]' or '')..(ktl and ((tagged and ' ' or '')..ktl) or '')
-    if overlay.shownText~=text then overlay.text:SetText(text);overlay.shownText=text end
+    if overlay.shownText~=M.MARK then overlay.text:SetText(M.MARK);overlay.shownText=M.MARK end
     overlay:SetFrameLevel(host:GetFrameLevel()+1)
     local font,size,flags=name:GetFont()
     if font and (overlay.font~=font or overlay.size~=size or overlay.flags~=flags) then

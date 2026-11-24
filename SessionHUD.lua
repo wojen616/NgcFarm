@@ -72,7 +72,8 @@ function HUD:Refresh()
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Session.IsRecording and ns.Session.IsRecording() and '  |cffff5c5c● REC|r' or ''))
     f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
-    f.split:SetText('Loot ' .. money(r.lootValue) .. '  •  Skins ' .. money(r.skinValue))
+    f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
+        .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
     if r.leveling then
         local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
         f.xp:SetText('XP/h: ' .. thousands(r.xpPerHour) .. eta)
@@ -138,9 +139,17 @@ function HUD:ApplyStyle()
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
     put(f.title, math.max(8, base - 2), 3)
     put(f.value, math.floor(base * 1.8 + .5), 7)
-    put(f.state, base); put(f.total, base); put(f.split, math.max(8, base - 1)); put(f.xp, base)
+    put(f.state, base); put(f.total, base); put(f.split, math.max(8, base - 1))
+    if HUD.ShowXP() then f.xp:Show(); put(f.xp, base) else f.xp:Hide() end
     put(f.note, math.max(8, base - 2), 0)
     f:SetSize(250, y + 46)
+end
+
+-- XP/h line (Options -> Session window), shown by default.
+function HUD.ShowXP() return settings().showXP ~= false end
+function HUD:SetShowXP(on)
+    settings().showXP = on and true or false
+    self:ApplyStyle(); self:Refresh()
 end
 
 function HUD:SetFontSize(size)
@@ -268,10 +277,11 @@ function HUD:Create()
         local r = ns.Session.GetReport()
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm session')
         GameTooltip:AddLine('Total = coins looted (real gold) + your items at current vendor/AH prices.', 1, 1, 1, true)
-        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Corpse loot: ' .. money(r.lootValue) .. ' | Skins: ' .. money(r.skinValue), 1, .86, .53, true)
+        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Loot: ' .. money(r.lootValue)
+            .. (r.showSkins and (' | Skins: ' .. money(r.skinValue)) or '') .. (r.showCloth and (' | Cloth: ' .. money(r.clothValue)) or ''), 1, .86, .53, true)
         GameTooltip:AddLine(string.format('Kills: %d (%.0f/h) | Skinned: %d | Busy (fight, loot, Skinning): %s', r.kills or 0, r.killsPerHour or 0, r.skins or 0, elapsed(r.busy)), .8, .9, .8, true)
         GameTooltip:AddLine('Unpriced items: ' .. r.unknown .. ' | Items with stale AH prices: ' .. r.stale, 1, .8, .5, true)
-        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Mob nameplates show KTL (kills to level) while the session runs; "~" means estimated until you kill that mob.', .62, .82, 1, true)
+        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Farm mobs get a small X beside their nameplate name while the session runs.', .62, .82, 1, true)
         GameTooltip:AddLine('Pause/Resume keeps the session. Stop ends it and prints a report; Start then begins a new one. Reset clears it and starts tracking again.', 1, 1, 1, true)
         GameTooltip:AddLine('Drag to move. Hiding this window does not stop tracking.', .7, .8, .7, true)
         GameTooltip:Show()

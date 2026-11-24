@@ -195,5 +195,4 @@ for _, event in ipairs({'CHAT_MSG_COMBAT_XP_GAIN', 'PLAYER_XP_UPDATE', 'PLAYER_L
 end
 events:SetScript('OnEvent', function(_, event, arg)
     if event == 'CHAT_MSG_COMBAT_XP_GAIN' then L:Learn(arg) end
-    if ns.MobMarkers and ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() then ns.MobMarkers:RefreshPlates() end
 end)

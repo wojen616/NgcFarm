@@ -7,7 +7,7 @@ import pathlib
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TEXTURES = ('ring.tga', 'pill.tga', 'knob.tga', 'logo.tga', 'icon.tga', 'menu.tga')
+TEXTURES = ('ring.tga', 'pill.tga', 'knob.tga', 'logo.tga', 'icon.tga', 'menu.tga', 'mark.tga')
 
 
 def main():

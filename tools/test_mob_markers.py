@@ -64,7 +64,7 @@ class MobMarkersTest(unittest.TestCase):
             end
             function FindMarker(host)
                 for _,f in ipairs(frames) do
-                    if f.kind=='Frame' and f.parent==host and f.text and type(f.text)=='table' and f.text:GetText()=='[SG]' then return f end
+                    if f.kind=='Frame' and f.parent==host and f.text and type(f.text)=='table' and f.text:GetText()==ns.MobMarkers.MARK then return f end
                 end
             end
             C_NamePlate={GetNamePlateForUnit=function(u) return plates[u] end,
@@ -107,7 +107,7 @@ class MobMarkersTest(unittest.TestCase):
             GameTooltipTextLeft1:SetText('Swamp Jaguar')
             local data={guid='Creature-0-1-2-3-767-0001'}
             tooltipCallback(GameTooltip,data);tooltipCallback(GameTooltip,data)
-            assert(GameTooltipTextLeft1:GetText()=='Swamp Jaguar |cffd6b76a[SG]|r')
+            assert(GameTooltipTextLeft1:GetText()=='Swamp Jaguar '..ns.MobMarkers.MARK)
             assert(GameTooltipTextLeft2:GetText()=='Level 10 Beast')
             tooltipCallback(GameTooltip,{guid='Creature-0-1-2-3-999999-0001'})
             assert(GameTooltipTextLeft1:GetText()=='Swamp Jaguar')
@@ -122,7 +122,7 @@ class MobMarkersTest(unittest.TestCase):
             GameTooltip.unit='mouseover';guids.mouseover='Creature-0-1-2-3-113-0001'
             GameTooltipTextLeft1:SetText('Stonetusk Boar')
             GameTooltip.hooks.OnTooltipSetUnit(GameTooltip)
-            assert(GameTooltipTextLeft1:GetText():find('[SG]',1,true))
+            assert(GameTooltipTextLeft1:GetText():find(ns.MobMarkers.MARK,1,true))
             ns.MobMarkers:AddUnit('nameplate1')
         ''')
 
@@ -199,13 +199,13 @@ class MobMarkersTest(unittest.TestCase):
             assert(FindMarker(host):IsShown())
             sessionRunning=false;ns.MobMarkers:RefreshPlates()
             assert(not FindMarker(host):IsShown())
-            GameTooltip.unit='nameplate1';GameTooltipTextLeft1:SetText('Stonetusk Boar |cffd6b76a[SG]|r')
+            GameTooltip.unit='nameplate1';GameTooltipTextLeft1:SetText('Stonetusk Boar '..ns.MobMarkers.MARK)
             tooltipCallback(GameTooltip,{guid=guids.nameplate1})
             assert(GameTooltipTextLeft1:GetText()=='Stonetusk Boar','stale tag must be removed')
             sessionRunning=true;ns.MobMarkers:RefreshPlates()
             assert(FindMarker(host):IsShown())
             tooltipCallback(GameTooltip,{guid=guids.nameplate1})
-            assert(GameTooltipTextLeft1:GetText()=='Stonetusk Boar |cffd6b76a[SG]|r')
+            assert(GameTooltipTextLeft1:GetText()=='Stonetusk Boar '..ns.MobMarkers.MARK)
         ''')
 
 
