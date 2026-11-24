@@ -110,14 +110,62 @@ local function flatButton(parent, text, width, accent)
     return b
 end
 
+HUD.MIN_FONT, HUD.MAX_FONT, HUD.MIN_OPACITY = 8, 20, .2
+-- Font size (base, default 11) and background opacity (default 95%) from Options.
+function HUD.FontSize()
+    local v = tonumber(settings().font)
+    return v and math.max(HUD.MIN_FONT, math.min(HUD.MAX_FONT, math.floor(v + .5))) or 11
+end
+function HUD.Opacity()
+    local v = tonumber(settings().opacity)
+    return v and math.max(HUD.MIN_OPACITY, math.min(1, v)) or .95
+end
+
+-- Stack the lines from the font size and size the window to fit.
+function HUD:ApplyStyle()
+    local f = self.frame
+    if not f then return end
+    local base, alpha = HUD.FontSize(), HUD.Opacity()
+    skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local y = 8
+    local function put(line, size, gap)
+        try(line, 'SetFont', font, size)
+        try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y)
+        y = y + size + (gap or 4)
+    end
+    put(f.brand, base + 1, 6)
+    if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
+    put(f.title, math.max(8, base - 2), 3)
+    put(f.value, math.floor(base * 1.8 + .5), 7)
+    put(f.state, base); put(f.total, base); put(f.split, math.max(8, base - 1)); put(f.xp, base)
+    put(f.note, math.max(8, base - 2), 0)
+    f:SetSize(250, y + 46)
+end
+
+function HUD:SetFontSize(size)
+    size = tonumber(size)
+    if not size or size ~= size then return false end
+    settings().font = math.max(HUD.MIN_FONT, math.min(HUD.MAX_FONT, math.floor(size + .5)))
+    self:ApplyStyle(); self:Refresh()
+    return true
+end
+
+function HUD:SetOpacity(value)
+    value = tonumber(value)
+    if not value or value ~= value then return false end
+    settings().opacity = math.max(HUD.MIN_OPACITY, math.min(1, value))
+    self:ApplyStyle()
+    return true
+end
+
 function HUD:Create()
     if self.frame then return self.frame end
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
-    f:SetSize(240, 165); f:SetFrameStrata('MEDIUM'); f:SetClampedToScreen(true)
+    f:SetSize(250, 190); f:SetFrameStrata('MEDIUM'); f:SetClampedToScreen(true)
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
-    skin(f, {.055, .055, .06, .95}, {.22, .22, .24, 1})
     if type(f.CreateTexture) == 'function' then
-        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(238, 2)
+        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(248, 2)
         bar:SetColorTexture(.85, .63, .42, 1)
     end
     local db = settings()
@@ -131,33 +179,37 @@ function HUD:Create()
     else f:SetPoint('CENTER', UIParent, 'CENTER', 300, 0) end
     f:Hide()
     self.frame = f
+    f.brand = label(f, 'NgcFarm', -8, 12); f.brand:SetTextColor(.85, .63, .42)
+    f.rule = type(f.CreateTexture) == 'function' and f:CreateTexture(nil, 'ARTWORK') or nil
+    if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(250, 1) end
     f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
-    f.title:SetTextColor(.85, .63, .42)
+    f.title:SetTextColor(.58, .58, .6)
     f.value = label(f, '', -27, 20); f.value:SetTextColor(.96, .96, .96)
     f.state = label(f, '', -52, 11)
     f.total = label(f, '', -67, 11)
     f.split = label(f, '', -82, 10); f.split:SetTextColor(.75, .75, .77)
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
     f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
-    f.startStop = flatButton(f, 'Start', 70, true)
+    f.startStop = flatButton(f, 'Start', 74, true)
     f.startStop:SetPoint('BOTTOMLEFT', 10, 9)
     f.startStop:SetScript('OnClick', function()
         local r = ns.Session.GetReport()
         if r.running then ns.Session.Pause() else ns.Session.Start(not r.paused) end
         HUD:Refresh()
     end)
-    f.stop = flatButton(f, 'Stop', 70)
-    f.stop:SetPoint('BOTTOMLEFT', 84, 9)
+    f.stop = flatButton(f, 'Stop', 74)
+    f.stop:SetPoint('BOTTOMLEFT', 88, 9)
     f.stop:SetScript('OnClick', function()
         if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
         HUD:Refresh()
     end)
-    f.reset = flatButton(f, 'Reset', 70)
-    f.reset:SetPoint('BOTTOMLEFT', 158, 9)
+    f.reset = flatButton(f, 'Reset', 74)
+    f.reset:SetPoint('BOTTOMLEFT', 166, 9)
     f.reset:SetScript('OnClick', function() ns.Session.Reset(); HUD:Refresh() end)
     f.close = flatButton(f, 'X', 20)
-    f.close:SetPoint('TOPRIGHT', -6, -8); f.close:SetSize(20, 18)
+    f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
+    self:ApplyStyle()
     f:SetScript('OnDragStart', function(self) self:StartMoving() end)
     f:SetScript('OnDragStop', function(self)
         self:StopMovingOrSizing()

@@ -90,8 +90,9 @@ the modes and tools. Its size is set with **Window Scale** in the header (60–1
 
 ```
 NgcFarm.toc, *.lua, *.tga   the addon (load order in NgcFarm.toc)
-tools/                       data generators, updater and tests
+tools/                       data generators, updater, release builder and tests
 curseforge/                  CurseForge listing text and logo
+release/                     ready-to-install packages (NgcFarm-<version>.zip)
 ```
 
 Main modules:
@@ -115,6 +116,9 @@ python tools/update_data.py --dry-run                             # compare only
 python tools/generate_spots.py --addons "<game>/Interface/AddOns" # SpotsExtra.lua
 python tools/generate_route_data.py                               # RouteData.lua
 ```
+
+Release package: `python tools/build_release.py` writes `release/NgcFarm-<version>.zip`
+(version and file list from `NgcFarm.toc`).
 
 Downloaded source data is cached in `tools/.route-cache/` (not in git).
 

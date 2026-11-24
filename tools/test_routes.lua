@@ -930,12 +930,42 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     assert(NgcFarmDB.windowScale == 1.5 and panel.scalePct:GetText() == '150%')
     panel.scaleSlider.scripts.OnValueChanged(panel.scaleSlider, .1, true)
     assert(NgcFarmDB.windowScale == .6)
+    -- Dragging the thumb only previews the percentage; the window rescales on release.
+    local applied = 0
+    local apply = ns.UI.ApplyScale
+    ns.UI.ApplyScale = function(...) applied = applied + 1; return apply(...) end
+    panel.scaleSlider.scripts.OnMouseDown(panel.scaleSlider)
+    for _, v in ipairs({.7, .9, 1.1, 1.3}) do panel.scaleSlider.scripts.OnValueChanged(panel.scaleSlider, v, true) end
+    assert(applied == 0 and panel.scalePct:GetText() == '130%' and NgcFarmDB.windowScale == .6, 'no rescale while dragging')
+    panel.scaleSlider.scripts.OnMouseUp(panel.scaleSlider)
+    assert(applied == 1 and NgcFarmDB.windowScale == 1.3)
+    ns.UI.ApplyScale = apply
+    -- Average value per kill beside each farm name.
+    ns.UI:Refresh()
+    local row1 = panel.rows[1]
+    assert(row1.avg:GetText():find('^avg ') and row1.avg:GetText():find('/kill', 1, true), row1.avg:GetText())
+    local r = row1.row
+    assert(math.abs(ns.UI.AverageValue(r) - r.routeValue / r.routeKills) < 1e-9)
     -- Options use toggle switches that keep the knob in sync.
     panel.tabs.options.scripts.OnClick()
     panel.noSkin:SetChecked(true)
     assert(panel.noSkin.knob.point[3] == 'RIGHT')
     panel.noSkin:SetChecked(false)
     assert(panel.noSkin.knob.point[3] == 'LEFT')
+    -- Session window: font size and opacity from Options.
+    assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
+    ns.SessionHUD:Create(); ns.UI:RefreshOptions()
+    assert(panel.hudFont:GetText() == '11' and panel.hudOpacity:GetText() == '95')
+    local h0 = ns.SessionHUD.frame.height
+    panel.hudFont:SetText('16'); panel.hudFont.scripts.OnEnterPressed(panel.hudFont)
+    assert(NgcFarmDB.hud.font == 16 and ns.SessionHUD.frame.height > h0, 'bigger text, taller window')
+    panel.hudFont:SetText('99'); panel.hudFont.scripts.OnEnterPressed(panel.hudFont)
+    assert(NgcFarmDB.hud.font == 20 and panel.hudFont:GetText() == '20')
+    panel.hudOpacity:SetText('40'); panel.hudOpacity.scripts.OnEnterPressed(panel.hudOpacity)
+    assert(math.abs(NgcFarmDB.hud.opacity - .4) < 1e-9 and panel.hudOpacity:GetText() == '40')
+    panel.hudOpacity:SetText('5'); panel.hudOpacity.scripts.OnEnterPressed(panel.hudOpacity)
+    assert(NgcFarmDB.hud.opacity == .2)
+    NgcFarmDB.hud.font, NgcFarmDB.hud.opacity = nil, nil
     -- Sidebar map shortcut toggles the farm area drawing.
     local before = ns.MapOverlay:IsEnabled()
     panel.mapButton.scripts.OnClick()

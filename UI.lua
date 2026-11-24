@@ -507,6 +507,27 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false end)
     note('Applies from the next Start. Recorded farms are saved in SavedVariables (up to 50).',52,-580)
 
+    heading('SESSION WINDOW',-606)
+    label(o,'Font size',22,-634,120,14)
+    panel.hudFont=edit(o,130,-630,44);panel.hudFont:SetMaxLetters(2)
+    label(o,'Opacity',230,-634,100,14)
+    panel.hudOpacity=edit(o,310,-630,50);panel.hudOpacity:SetMaxLetters(3)
+    label(o,'%',366,-634,20,14)
+    local function applyHud(self)
+        local H=ns.SessionHUD
+        if H then
+            if self==panel.hudFont then H:SetFontSize(self:GetText()) else
+                local v=tonumber(self:GetText());if v then H:SetOpacity(v/100) end
+            end
+        end
+        UI:RefreshOptions()
+    end
+    for _,e in ipairs({panel.hudFont,panel.hudOpacity}) do
+        e:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyHud(self) end)
+        e:SetScript('OnEditFocusLost',applyHud)
+    end
+    note('Session window text size (8-20, default 11) and background opacity (20-100%). Scale it with the grip in its corner.',400,-635,600)
+
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
@@ -533,6 +554,11 @@ function UI:RefreshOptions()
     panel.sourceNote:SetText(table.concat(parts,'   •   ')..'   |cff8f8f94(Blackthornes also uses the imported snapshot; Auctionator ages are in whole days.)|r')
     if not panel.fee:HasFocus() then panel.fee:SetText(tostring(math.floor((NgcFarmDB.fee or .05)*100+.5))) end
     if panel.areaYards and not panel.areaYards:HasFocus() and ns.MapOverlay then panel.areaYards:SetText(tostring(ns.MapOverlay.Radius())) end
+    local H=ns.SessionHUD
+    if H and panel.hudFont then
+        if not panel.hudFont:HasFocus() then panel.hudFont:SetText(tostring(H.FontSize())) end
+        if not panel.hudOpacity:HasFocus() then panel.hudOpacity:SetText(tostring(math.floor(H.Opacity()*100+.5))) end
+    end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
         for key,b in pairs(panel.styleButtons) do
@@ -814,6 +840,7 @@ function UI:Refresh()
         if row then
             b:Show();b.row=row
             b.title:SetText((row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
+            b.avg:SetText(UI.AverageText(row))
             if row.custom then
                 b.subtitle:SetText(row.spot.zone..'\n'..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h recorded')
                 b.value:SetText(money(row.perHour)..'/h  •  '..string.format('%.0f kills/h',row.killsPerHour)..(row.missing>0 and ' *' or ''))
@@ -843,6 +870,17 @@ function UI:Refresh()
 end
 
 
+-- Average value of one kill on this farm (loot + Skinning), for the list.
+function UI.AverageValue(row)
+    if row.custom then return (row.killsPerHour or 0)>0 and row.perHour/row.killsPerHour or nil end
+    if row.mode=='ultimate' then return (row.routeKills or 0)>0 and (row.routeValue or 0)/row.routeKills or nil end
+    return row.total
+end
+function UI.AverageText(row)
+    local v=UI.AverageValue(row)
+    return v and ('avg '..money(v)..'/kill') or ''
+end
+
 -- One row of the left list; rows are created as needed (hundreds of spots).
 function UI:ListRow(i)
     if panel.rows[i] then return panel.rows[i] end
@@ -857,7 +895,9 @@ function UI:ListRow(i)
     b.selected.Hide=function(self) hide(self);bar:Hide() end
     b:SetHighlightTexture(WHITE)
     local hl=try(b,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end
-    b.title=label(b,'',10,-8,276,15);b.subtitle=label(b,'',10,-31,276,13)
+    b.title=label(b,'',10,-8,170,14);b.subtitle=label(b,'',10,-31,276,13)
+    try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
+    b.avg=label(b,'',150,-9,136,12);b.avg:SetJustifyH('RIGHT');b.avg:SetTextColor(gold[1],gold[2],gold[3])
     b.value=label(b,'',10,-70,276,13)
     b:SetScript('OnClick',function(self)
         if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
@@ -895,9 +935,18 @@ function UI:ApplyScale(value,save)
     value=tonumber(value) or 1
     value=math.max(UI.MIN_SCALE,math.min(UI.MAX_SCALE,math.floor(value*20+.5)/20))
     local fit=math.min(1,UIParent:GetWidth()/1310,UIParent:GetHeight()/840)
-    panel:SetScale(fit*value)
+    local old=try(panel,'GetScale') or 1
+    local new=fit*value
     if panel.scalePct then panel.scalePct:SetText(string.format('%d%%',math.floor(value*100+.5))) end
     if save then NgcFarmDB.windowScale=value end
+    if math.abs(new-old)<1e-6 then return value end
+    -- Keep the top-left corner where it is (otherwise the window jumps).
+    local left,top=try(panel,'GetLeft'),try(panel,'GetTop')
+    panel:SetScale(new)
+    if left and top then
+        panel:ClearAllPoints();panel:SetPoint('TOPLEFT',UIParent,'BOTTOMLEFT',left*old/new,top*old/new)
+        NgcFarmDB.window={'TOPLEFT','BOTTOMLEFT',left*old/new,top*old/new}
+    end
     return value
 end
 
@@ -971,7 +1020,19 @@ function UI:CreatePanel()
     try(slider,'SetValueStep',.05);try(slider,'SetObeyStepOnDrag',true)
     try(slider,'SetThumbTexture',MEDIA..'knob.tga')
     local thumb=try(slider,'GetThumbTexture');if thumb then try(thumb,'SetSize',14,14);try(thumb,'SetVertexColor',gold[1],gold[2],gold[3],1) end
-    slider:SetScript('OnValueChanged',function(_,value,user) UI:ApplyScale(value,true) end)
+    -- While the thumb is dragged only the percentage changes; the window is
+    -- rescaled on release (rescaling under the cursor made it jump to the max).
+    slider:SetScript('OnValueChanged',function(self,value)
+        self.pending=value
+        local v=math.max(UI.MIN_SCALE,math.min(UI.MAX_SCALE,math.floor((tonumber(value) or 1)*20+.5)/20))
+        if panel.scalePct then panel.scalePct:SetText(string.format('%d%%',math.floor(v*100+.5))) end
+        if not (self.dragging or try(self,'IsDraggingThumb')) then UI:ApplyScale(value,true) end
+    end)
+    slider:SetScript('OnMouseDown',function(self) self.dragging=true end)
+    slider:SetScript('OnMouseUp',function(self)
+        self.dragging=false
+        if self.pending then UI:ApplyScale(self.pending,true);self.pending=nil end
+    end)
     panel.scaleSlider=slider
     panel.scalePct=label(panel,'100%',1176,-28,50,12)
     local close=button(panel,'X',1240,-18,30,function() panel:Hide() end);close:SetHeight(28)

@@ -245,7 +245,7 @@ test('session window scales from its corner grip and remembers it', function()
     f.left, f.top = 100, 600
     cursorX, cursorY = 340, 450
     g.scripts.OnMouseDown(g, 'LeftButton')
-    cursorX = 340 + 120                                  -- drag right by half the width (240)
+    cursorX = 340 + 125                                  -- drag right by half the width (250)
     g.scripts.OnUpdate(g, .02)
     assert(math.abs(f:GetScale() - 1.5) < 1e-9, tostring(f:GetScale()))
     assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'BOTTOMLEFT' and math.abs(f.point[4] - 100 / 1.5) < 1e-9, 'top-left stays put')

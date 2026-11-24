@@ -1,6 +1,6 @@
-# Release packages
+# Release packages: only the ones in release/ are kept
 *.zip
-release/
+!release/*.zip
 
 # Data tool caches and local outputs
 tools/.route-cache/
