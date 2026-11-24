@@ -74,7 +74,7 @@ function HUD:Refresh()
     f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
-    f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
+    f.total:SetText('Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
     f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
     if r.leveling then
@@ -161,10 +161,18 @@ function HUD:Layout()
     end
     put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
-    put('title', 3); put('value', 7); put('state'); put('total'); put('split')
+    put('title', 3); put('value', 7); put('state'); put('total')
+    if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     put('note', 0)
     f:SetSize(250, math.floor(y + 46 + .5))
+end
+
+-- Total only (Options -> Session window): no Loot / Skins / Cloth breakdown.
+function HUD.TotalOnly() return settings().totalOnly == true end
+function HUD:SetTotalOnly(on)
+    settings().totalOnly = on and true or false
+    self:ApplyStyle(); self:Refresh()
 end
 
 -- XP/h line (Options -> Session window), shown by default.

@@ -1112,6 +1112,14 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(NgcFarmDB.hud.showXP == false and not ns.SessionHUD.frame.xp:IsShown() and ns.SessionHUD.frame.height < h)
     panel.hudXP:SetChecked(true); panel.hudXP.scripts.OnClick(panel.hudXP)
     assert(ns.SessionHUD.frame.xp:IsShown())
+    -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
+    assert(not panel.hudTotal:GetChecked())
+    local h2 = ns.SessionHUD.frame.height
+    panel.hudTotal:SetChecked(true); panel.hudTotal.scripts.OnClick(panel.hudTotal)
+    assert(NgcFarmDB.hud.totalOnly == true and not ns.SessionHUD.frame.split:IsShown() and ns.SessionHUD.frame.height < h2)
+    assert(not ns.SessionHUD.frame.total:GetText():find('coins', 1, true))
+    panel.hudTotal:SetChecked(false); panel.hudTotal.scripts.OnClick(panel.hudTotal)
+    assert(ns.SessionHUD.frame.split:IsShown())
     -- A wrapped line (two rows) pushes the next line down instead of overlapping it.
     local hf = ns.SessionHUD.frame
     ns.SessionHUD:Layout()

@@ -575,7 +575,12 @@ function UI:CreateOptions()
     panel.hudXP:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
     end)
-    label(o,'Show XP/h',698,-634,120,14)
+    label(o,'Show XP/h',698,-634,110,14)
+    panel.hudTotal=toggle(o,810,-632)
+    panel.hudTotal:SetScript('OnClick',function(self)
+        self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
+    end)
+    label(o,'Total only',858,-634,120,14)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
@@ -614,6 +619,7 @@ function UI:RefreshOptions()
         panel.hudFont:SetValueQuiet(font);panel.hudFontValue:SetText(font..' pt')
         panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
         panel.hudXP:SetChecked(H.ShowXP())
+        panel.hudTotal:SetChecked(H.TotalOnly())
     end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
