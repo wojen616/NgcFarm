@@ -670,7 +670,8 @@ function UI:FillMembers(row,y)
         b.title:SetHeight(height+2);place(b.info,8,height+10)
         if row.custom then
             b.value:SetText(member.kills..' kills')
-            b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60)))
+            b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60))
+                ..(member.seen and string.format('  •  seen %d',member.seen) or ''))
         else
         b.value:SetText(money(member.contribution)..' / loop')
         local level=b.spot.min and b.spot.max and string.format('Level %d–%d  •  ',b.spot.min,b.spot.max) or ''
@@ -692,7 +693,7 @@ function UI:CustomDetails(row)
     panel.routeTitle:Show()
     local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
-        ..string.format('\n%d NPC types   •   %d kills   •   %d spawn points',#row.members,row.routeKills,row.spawnCount or 0),0,y)+14
+        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen   •   %d spawn points',#row.members,row.routeKills,row.seenCount or 0,row.spawnCount or 0),0,y)+14
     panel.stats:Show();place(panel.stats,0,y)
     local cards=panel.cards
     cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour))
@@ -707,7 +708,7 @@ function UI:CustomDetails(row)
     y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
         math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
         ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
-        ..string.format('\n%d spawn points drawn on the map (kills of one mob within %d yd = one spawn).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE),0,y)+8
+        ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE),0,y)+8
     local warnings={}
     if row.missing>0 then warnings[#warnings+1]='Incomplete total: missing prices for '..row.missing..' items.' end
     if row.stale>0 then warnings[#warnings+1]='Outdated AH prices: '..row.stale..' items.' end

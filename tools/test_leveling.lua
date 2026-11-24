@@ -542,10 +542,27 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     clock = 2100; px = px - 40; Rec:OnLoot()       -- same spot but 100 s later: a respawn
     assert(#Rec.Current().kills == 5)
     issecretvalue = nil
+    -- Every hostile nameplate while recording is a sighting (each GUID once); players and friendlies are not.
+    plate('nameplate60', 525, 'Mangy Wolf', 7); plate('nameplate61', 113, 'Stonetusk Boar', 6)
+    assert(Rec:Sight('nameplate60') and not Rec:Sight('nameplate60') and Rec:Sight('nameplate61'))
+    units.nameplate62 = {name = 'Guard Thomas', level = 30, friendly = true}; guids.nameplate62 = 'Creature-0-1-2-3-261-0062'
+    units.nameplate63 = {name = 'Somebody', level = 30, player = true}; guids.nameplate63 = 'Player-1-0063'
+    assert(not Rec:Sight('nameplate62') and not Rec:Sight('nameplate63') and #Rec.Current().sightings == 2)
+    -- Combat log: your killing blows count without looting, each GUID once (looting later adds nothing).
+    guids.player = 'Player-1-SELF'
+    local cl = {}
+    function CombatLogGetCurrentEventInfo() return unpack(cl) end
+    cl = {0, 'PARTY_KILL', false, 'Player-1-SELF', 'Me', 0, 0, 'Creature-0-1-2-3-113-EEEE', 'Stonetusk Boar'}
+    Rec:OnCombatLog(); Rec:OnCombatLog()
+    cl = {0, 'PARTY_KILL', false, 'Player-1-OTHER', 'Someone', 0, 0, 'Creature-0-1-2-3-113-FFFF', 'Stonetusk Boar'}
+    Rec:OnCombatLog()                              -- not your kill
+    loot = {{'Creature-0-1-2-3-113-EEEE', 1}}; Rec:OnLoot()
+    assert(#Rec.Current().kills == 6 and Rec.Current().combatLog)
+    CombatLogGetCurrentEventInfo = nil
     -- Recorded time only while the session runs; paused: no path, no kills.
     Rec:Tick(600)
     S.Pause(); Rec:Tick(900); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
-    assert(#Rec.Current().kills == 5 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
+    assert(#Rec.Current().kills == 6 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
     S.Start(false)
     SlashCmdList.NGCFARM('add 2318 6'); xp(400)
     f.rec.scripts.OnClick()                        -- Stop: the farm is saved, the session keeps running
@@ -553,15 +570,16 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]
-    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 5 and #farm.path == 3 and farm.seconds == 600)
+    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 6 and #farm.path == 3 and farm.seconds == 600)
+    assert(#farm.sightings == 2 and farm.seen[1].count == 1)
     assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
-    assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 4 and farm.npcs[2].count == 1)
-    -- Spawn points: boars killed at the same spot merge (3 kills), the wolf and the boar 40 yd away do not.
+    assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 5 and farm.npcs[2].count == 1)
+    -- Spawn points: kills and sightings of one mob at the same spot merge; the boar 40 yd away is its own.
     assert(#farm.spawns == 3, 'spawn points: ' .. #farm.spawns)
-    for _, p in ipairs(farm.spawns) do if p.id == 113 and p.x == farm.kills[1].x then assert(p.kills == 3) end end
+    for _, p in ipairs(farm.spawns) do if p.id == 113 and p.x == farm.kills[1].x then assert(p.kills == 4 and p.seen == 1) end end
     local row = Rec.Evaluate(farm, {fee = .05})
-    assert(row.custom == farm and row.routeKills == 5 and row.recordedPerHour > 0 and row.details[1].item.id == 2318)
-    assert(math.abs(row.killsPerHour - 5 * 3600 / 600) < 1e-9 and #row.members == 2 and row.spawnCount == 3)
+    assert(row.custom == farm and row.routeKills == 6 and row.recordedPerHour > 0 and row.details[1].item.id == 2318)
+    assert(math.abs(row.killsPerHour - 6 * 3600 / 600) < 1e-9 and #row.members == 2 and row.spawnCount == 3 and row.seenCount == 2)
     assert(row.modelPerHour and row.modelPerHour > 0, 'database loot tables for boar and wolf')
     assert(row.grade.key == 'poor' and math.abs(row.perHour - (.25 * row.recordedPerHour + .75 * row.modelPerHour)) < 1e-6)
     local list, instance = ns.MapOverlay.Points(row)

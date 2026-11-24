@@ -80,9 +80,10 @@ function R:Start()
     if not S.IsRunning() then S.Start(not S.IsPaused()) end
     local s = session()
     if not s then return false end
-    current = {kills = {}, path = {}, seen = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
+    current = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
         itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s}
     self:Sample()
+    self:ScanPlates()
     changed()
     return true
 end
@@ -175,7 +176,7 @@ function R:OnLoot()
             end
         end
     end
-    if found then return end
+    if found or current.combatLog then return end
     local name = call(UnitName, 'target')
     if not (public(name) and type(name) == 'string') or call(UnitIsDead, 'target') ~= true then return end
     local guid = call(UnitGUID, 'target')
@@ -185,24 +186,103 @@ function R:OnLoot()
     self:RecordKill(key, id, name, readable)
 end
 
+-- Every hostile mob whose nameplate shows up while recording is a sighting: it
+-- marks a spawn near where you stood (nameplates reach about 40 yards), even if
+-- you never kill it. Each GUID once; without a GUID, the same mob within 30 yd.
+R.SIGHT_YARDS = 30
+function R:Sight(unit)
+    local rec = current
+    if not rec or not running() or #rec.sightings >= R.MAX_KILLS then return false end
+    if call(UnitIsPlayer, unit) == true then return false end
+    local attack = call(UnitCanAttack, 'player', unit)
+    if public(attack) and attack == false then return false end
+    local M = ns.MobMarkers
+    local id = M and M.UnitNPCID and M:UnitNPCID(unit)
+    local name = call(UnitName, unit)
+    if not public(name) or type(name) ~= 'string' then name = id and npcName(id) end
+    if not id and not name then return false end
+    local guid = call(UnitGUID, unit)
+    local readable = type(guid) == 'string' and public(guid)
+    if readable and rec.sighted[guid] then return false end
+    local x, y, instance = position()
+    if not x then return false end
+    rec.map = rec.map or instance
+    if instance ~= rec.map then return false end
+    if not readable then
+        for _, s in ipairs(rec.sightings) do
+            if s.name == name and (s.x - x) ^ 2 + (s.y - y) ^ 2 <= R.SIGHT_YARDS ^ 2 then return false end
+        end
+    else rec.sighted[guid] = true end
+    rec.sightings[#rec.sightings + 1] = {id = id or 0, name = name or '?', x = round(x), y = round(y)}
+    return true
+end
+
+function R:ScanPlates()
+    local api = C_NamePlate
+    if not current or not api or type(api.GetNamePlates) ~= 'function' then return end
+    for _, base in ipairs(call(api.GetNamePlates) or {}) do
+        if base.namePlateUnitToken then self:Sight(base.namePlateUnitToken) end
+    end
+end
+
+-- Kills from the combat log: your (or your party's) killing blows count even
+-- without looting. When the log works, the hidden-GUID loot fallback (which can
+-- merge two mobs killed close together) is not needed and is skipped.
+function R:OnCombatLog()
+    local rec = current
+    if not rec or not running() or type(CombatLogGetCurrentEventInfo) ~= 'function' then return end
+    local ok, _, sub, _, sourceGUID, _, _, _, destGUID, destName = pcall(CombatLogGetCurrentEventInfo)
+    if not ok or sub ~= 'PARTY_KILL' then return end
+    if not (public(sourceGUID) and public(destGUID)) or type(destGUID) ~= 'string' then return end
+    local me = call(UnitGUID, 'player')
+    local mine = sourceGUID == me
+    if not mine then
+        for i = 1, 4 do if sourceGUID == call(UnitGUID, 'party' .. i) then mine = true end end
+    end
+    if not mine then return end
+    local M = ns.MobMarkers
+    local id = M and M.NPCID and M:NPCID(destGUID)
+    if not id then return end
+    rec.combatLog = true
+    self:RecordKill(destGUID, id, public(destName) and destName or npcName(id), true)
+end
+
 -- Called when the session is archived (Stop, new session, reset, logout).
 function R:Finish(s)
     if current and current.session == s then return self:Stop() end
 end
 
--- Kills of the same NPC within SPAWN_MERGE yards are one spawn point.
-function R.SpawnPoints(kills)
+-- Sightings per NPC: {id, name, count}.
+function R.SeenNPCs(sightings)
+    local byKey, list = {}, {}
+    for _, s in ipairs(sightings or {}) do
+        local key = s.id ~= 0 and s.id or s.name
+        local n = byKey[key]
+        if not n then n = {id = s.id, name = s.name, count = 0}; byKey[key] = n; list[#list + 1] = n end
+        n.count = n.count + 1
+    end
+    table.sort(list, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
+    return list
+end
+
+-- Kills (and sightings) of the same NPC within SPAWN_MERGE yards are one spawn point.
+function R.SpawnPoints(kills, sightings)
     local points = {}
-    for _, k in ipairs(kills or {}) do
+    local all = {}
+    for _, k in ipairs(kills or {}) do all[#all + 1] = k end
+    for _, k in ipairs(sightings or {}) do all[#all + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, sighting = true} end
+    for _, k in ipairs(all) do
         if k.x then
             local hit
             for _, p in ipairs(points) do
                 if p.id == k.id and p.name == k.name and (p.x - k.x) ^ 2 + (p.y - k.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then hit = p; break end
             end
             if hit then
-                hit.kills = hit.kills + 1
-                hit.x, hit.y = round((hit.x * (hit.kills - 1) + k.x) / hit.kills), round((hit.y * (hit.kills - 1) + k.y) / hit.kills)
-            else points[#points + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, kills = 1} end
+                if k.sighting then hit.seen = (hit.seen or 0) + 1 else
+                    hit.kills = hit.kills + 1
+                    hit.x, hit.y = round((hit.x * (hit.kills - 1) + k.x) / hit.kills), round((hit.y * (hit.kills - 1) + k.y) / hit.kills)
+                end
+            else points[#points + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, kills = k.sighting and 0 or 1, seen = k.sighting and 1 or nil} end
         end
     end
     return points
@@ -215,7 +295,7 @@ function R:Save(rec, s)
         local gained = n - (rec.itemsStart[id] or 0)
         if gained > 0 then items[id] = gained; hasItems = true end
     end
-    if #rec.kills == 0 and not hasItems then return nil end
+    if #rec.kills == 0 and #rec.sightings == 0 and not hasItems then return nil end
     local farms = store()
     if not farms then return nil end
     local npcs = {}
@@ -235,7 +315,8 @@ function R:Save(rec, s)
     local farm = {id = id, name = (rec.zone or 'Custom farm') .. ' ' .. stamp, created = call(time) or 0, started = started,
         zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
         xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
-        kills = rec.kills, path = rec.path, npcs = npcList, items = items, spawns = R.SpawnPoints(rec.kills)}
+        kills = rec.kills, path = rec.path, npcs = npcList, items = items, sightings = rec.sightings,
+        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
     farms[#farms + 1] = farm
     while #farms > R.MAX_FARMS do table.remove(farms, 1) end
     return farm
@@ -284,10 +365,24 @@ function R.Evaluate(farm, options)
         if ea ~= eb then return ea > eb end
         return a.item.id < b.item.id
     end)
+    local seenBy = {}
+    for _, n in ipairs(farm.seen or {}) do seenBy[n.id ~= 0 and n.id or n.name] = n.count end
+    local listed = {}
     for _, n in ipairs(farm.npcs or {}) do
+        local key = n.id ~= 0 and n.id or n.name
+        listed[key] = true
         row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = n.count, kills = n.count,
-            spot = {id = n.id, name = n.name}}
+            seen = seenBy[key], spot = {id = n.id, name = n.name}}
     end
+    -- Mobs that were around but not killed.
+    for _, n in ipairs(farm.seen or {}) do
+        local key = n.id ~= 0 and n.id or n.name
+        if not listed[key] then
+            row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = 0, kills = 0, seen = n.count,
+                spot = {id = n.id, name = n.name}}
+        end
+    end
+    row.seenCount = #(farm.sightings or {})
     local distance = 0
     for i = 2, #(farm.path or {}) do
         local a, b = farm.path[i - 1], farm.path[i]
@@ -322,7 +417,13 @@ end
 
 local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
-events:SetScript('OnEvent', function() R:OnLoot() end)
+events:RegisterEvent('NAME_PLATE_UNIT_ADDED')
+pcall(events.RegisterEvent, events, 'COMBAT_LOG_EVENT_UNFILTERED')
+events:SetScript('OnEvent', function(_, event, unit)
+    if event == 'LOOT_OPENED' then R:OnLoot()
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then if current then R:Sight(unit) end
+    elseif event == 'COMBAT_LOG_EVENT_UNFILTERED' then if current then R:OnCombatLog() end end
+end)
 local elapsed = 0
 events:SetScript('OnUpdate', function(_, dt)
     R:Tick(dt)

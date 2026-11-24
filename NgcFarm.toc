@@ -2,7 +2,7 @@
 ## Title: NgcFarm
 ## IconTexture: Interface\AddOns\NgcFarm\icon
 ## Notes: Farming companion: best skinning/loot farms for your character, real gold/h and XP/h, history, farm areas on the map. Prices from Blackthornes TS, Auctionator or TradeSkillMaster.
-## Version: 2.4.1-dev
+## Version: 2.4.2-dev
 ## Category: Professions
 ## OptionalDeps: Blackthornes_TS, Auctionator, TradeSkillMaster, OpenMap
 ## SavedVariables: NgcFarmDB, SkinningGoldDB
