@@ -215,6 +215,37 @@ test('session window visibility survives logout and reload', function()
     assert(ns.SessionHUD.frame == nil, 'a closed window stays closed')
 end)
 
+test('session window collapses to a bar with the total and a hover card', function()
+    SlashCmdList.NGCFARM('hud')
+    local f = ns.SessionHUD.frame
+    f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    local fullHeight = f.height
+    f.collapse.scripts.OnClick()
+    assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
+    assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
+    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'brand'}) do
+        assert(not f[key]:IsShown(), key .. ' hidden in the bar')
+    end
+    assert(f.height <= 32 and f.height < fullHeight, tostring(f.height))
+    assert(f.close:IsShown() and f.main:IsShown() and f.collapse:IsShown(), 'title buttons stay')
+    GameTooltip.lines = nil
+    f.barHit.scripts.OnEnter(f.barHit)
+    local card = table.concat(GameTooltip.lines or {}, '\n')
+    for _, want in ipairs({'Status: Running', 'Gold/h: ', 'Total: ', 'Coins: ', 'Loot: ', 'Kills: '}) do
+        assert(card:find(want, 1, true), want .. ' in\n' .. card)
+    end
+    GameTooltip.lines = nil; f.scripts.OnUpdate(f, 1)
+    assert(GameTooltip.lines and #GameTooltip.lines > 0, 'the card stays live while hovered')
+    f.barHit.scripts.OnLeave(f.barHit)
+    -- Collapsed state survives a reload; expanding brings everything back.
+    ns.SessionHUD.frame = nil; SlashCmdList.NGCFARM('hud'); f = ns.SessionHUD.frame
+    assert(f.bar:IsShown() and not f.value:IsShown())
+    f.collapse.scripts.OnClick()
+    assert(NgcFarmDB.hud.collapsed == false and not f.bar:IsShown() and f.value:IsShown() and f.startStop:IsShown())
+    assert(f.height > 32)
+    SlashCmdList.NGCFARM('stop')
+end)
+
 test('HUD pause, resume, stop and XP line', function()
     SlashCmdList.NGCFARM('hud')
     local f = ns.SessionHUD.frame

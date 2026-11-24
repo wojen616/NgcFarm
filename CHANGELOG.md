@@ -1,5 +1,11 @@
 # NgcFarm changelog
 
+## 2.5.4 (2026-11-25)
+- Session window: chevron button in the title bar collapses it to a single bar with the
+  total gold (remembered across reloads). Hovering the total shows a live card with the
+  farm, status and time, gold/h, total, coins, loot / skins / cloth, kills (and per hour),
+  skinned, XP/h, price warnings and recording time. Dragging the bar still moves it.
+
 ## 2.5.3 (2026-11-25)
 - Header: the data line has its own row and a shorter text ("Data (wowforeverfriends.org,
   Classic baseline): updated 25.11 00:40 by NgcFarm Downloader"); the header text is wider

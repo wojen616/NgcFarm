@@ -90,16 +90,49 @@ function HUD:Refresh()
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
     end
     set(f.note, warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
+    local recording = ns.Recorder and ns.Recorder.IsRecording()
+    set(f.bar, (recording and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or ''))
     f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     local Rec = ns.Recorder
     if f.rec then
-        if Rec and Rec.Enabled() then
+        if Rec and Rec.Enabled() and not HUD.Collapsed() then
             f.rec:Show()
             f.rec:SetText(Rec.IsRecording() and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec'))
         else f.rec:Hide() end
     end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
+    if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
+end
+
+-- Hover card of the collapsed bar: the whole session at a glance.
+function HUD:ShowDetails(owner, r)
+    r = r or ns.Session.GetReport()
+    local tip = GameTooltip
+    tip:SetOwner(owner, 'ANCHOR_BOTTOMLEFT')
+    tip:SetText('NgcFarm session')
+    local function row(left, right, red, green, blue)
+        if type(tip.AddDoubleLine) == 'function' then tip:AddDoubleLine(left, right, .7, .7, .72, red or 1, green or 1, blue or 1)
+        else tip:AddLine(left .. ': ' .. right) end
+    end
+    local ok, _, spot = pcall(function() return ns.MobMarkers:NearbyRoute() end)
+    if ok and type(spot) == 'table' and spot.name then row('Farm', spot.name .. (spot.zone and (' (' .. spot.zone .. ')') or ''), .85, .63, .42) end
+    row('Status', (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  ' .. elapsed(r.elapsed))
+    row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
+    row('Total', money(r.total), 1, .86, .53)
+    row('Coins', money(r.coins))
+    row('Loot', money(r.lootValue))
+    if r.showSkins then row('Skins', money(r.skinValue)) end
+    if r.showCloth then row('Cloth', money(r.clothValue)) end
+    row('Kills', string.format('%d  (%.0f/h)', r.kills or 0, r.killsPerHour or 0), .8, .9, .8)
+    if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
+    if r.xp and r.xp > 0 then
+        local eta = r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 and ('  (level in ' .. elapsed(r.secondsToLevel) .. ')') or ''
+        row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
+    end
+    if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end
+    if ns.Recorder and ns.Recorder.IsRecording() then row('Recording', elapsed(ns.Recorder.Current().seconds), 1, .36, .36) end
+    tip:Show()
 end
 
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
@@ -149,7 +182,7 @@ function HUD:ApplyStyle()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
-        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2)}
+        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false)
     self:FitSplit()
@@ -176,9 +209,29 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
+local FULL_ONLY = {'brand', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
+    local collapsed = HUD.Collapsed()
+    for _, key in ipairs(FULL_ONLY) do
+        if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
+    end
+    if f.bar then
+        if collapsed then f.bar:Show(); f.barHit:Show() else f.bar:Hide(); f.barHit:Hide() end
+    end
+    if f.collapse and f.collapse.icon then
+        try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
+    end
+    if collapsed and f.bar then
+        -- One bar: total gold on the left, the title buttons on the right.
+        local h = math.max(30, math.floor(f.sizes.bar + 16 + .5))
+        try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('LEFT', f, 'TOPLEFT', 10, -h / 2)
+        local w = try(f.bar, 'GetStringWidth')
+        f.barHit:SetSize(math.max(40, math.min(HUD.BAR_TEXT, type(w) == 'number' and w or HUD.BAR_TEXT)), h - 6)
+        f:SetSize(250, h)
+        return
+    end
     local y = 8
     local function put(key, gap)
         local line, size = f[key], f.sizes[key]
@@ -194,6 +247,15 @@ function HUD:Layout()
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     put('note', 0)
     f:SetSize(250, math.floor(y + 46 + .5))
+end
+
+-- Collapsed: the window shrinks to one bar with the total; hover it for the details.
+HUD.BAR_TEXT = 160          -- room left of the title buttons
+function HUD.Collapsed() return settings().collapsed == true end
+function HUD:SetCollapsed(on)
+    settings().collapsed = on and true or false
+    GameTooltip:Hide()
+    self:Layout(); self:Refresh()
 end
 
 -- Total only (Options -> Session window): no Loot / Skins / Cloth breakdown.
@@ -281,7 +343,7 @@ function HUD:Create()
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
     -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
     f.rec = flatButton(f, REC_ICON .. ' Rec', 50)
-    f.rec:SetPoint('TOPRIGHT', -54, -6); f.rec:SetSize(50, 18)
+    f.rec:SetPoint('TOPRIGHT', -78, -6); f.rec:SetSize(50, 18)
     f.rec:SetScript('OnClick', function()
         local Rec = ns.Recorder
         if not Rec then return end
@@ -360,6 +422,35 @@ function HUD:Create()
         GameTooltip:Show()
     end)
     f:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    -- Collapse / expand (chevron pictogram) and the collapsed bar with its hover card.
+    f.collapse = flatButton(f, nil, 20)
+    f.collapse:SetPoint('TOPRIGHT', -54, -6); f.collapse:SetSize(20, 18)
+    if type(f.collapse.CreateTexture) == 'function' then
+        local pic = f.collapse:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
+        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\collapse.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
+        f.collapse.icon = pic
+    end
+    f.collapse:SetScript('OnClick', function() HUD:SetCollapsed(not HUD.Collapsed()) end)
+    f.collapse:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        GameTooltip:SetText(HUD.Collapsed() and 'Expand' or 'Collapse')
+        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Shrink to a bar with the total; hover the total for details.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    f.bar = label(f, '', -8, 12); f.bar:SetWidth(HUD.BAR_TEXT); try(f.bar, 'SetWordWrap', false)
+    f.bar:SetTextColor(.96, .96, .96); f.bar:Hide()
+    -- Mouse area over the total: hover card; dragging it still moves the window.
+    f.barHit = CreateFrame('Frame', nil, f)
+    f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0); f.barHit:SetSize(HUD.BAR_TEXT, 24)
+    f.barHit:EnableMouse(true); f.barHit:RegisterForDrag('LeftButton')
+    f.barHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:ShowDetails(self) end)
+    f.barHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
+    f.barHit:SetScript('OnDragStart', function() f:StartMoving() end)
+    f.barHit:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+    f.barHit:Hide()
+    try(f.bar, 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes.bar or 12)
+    self:Layout()
     -- Visibility is saved only by your own actions (HUD:SetVisible): the game hides
     -- every frame while logging out or reloading, and that must not count.
     f:SetScript('OnShow', function(self)
