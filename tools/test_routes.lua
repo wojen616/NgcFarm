@@ -915,7 +915,7 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     function date(_, t) return 'D' .. t end
     ns.UI:Toggle()
     local panel = ns.UI.panel
-    assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel)
+    assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel and panel.logo)
     assert(panel.sessionButton:GetText() == 'Session window' and panel.mapLabel:GetText() == 'Farm area on map', 'tools live in the header')
     assert(panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active page marked in the sidebar')
     assert(panel.modeButtons.single.bar.shown and not panel.modeButtons.ultimate.bar.shown)
@@ -973,6 +973,12 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     SlashCmdList.NGCFARM('hud reset')
     assert(NgcFarmDB.hud.font == nil and NgcFarmDB.hud.scale == nil and NgcFarmDB.hud.point == nil and NgcFarmDB.hud.visible == true)
     assert(ns.SessionHUD.frame:IsShown() and ns.SessionHUD.frame.point[1] == 'RIGHT')
+    -- Session window pictogram button opens and closes the main window.
+    local mainShown = panel:IsShown()
+    ns.SessionHUD.frame.main.scripts.OnClick()
+    assert(panel:IsShown() ~= mainShown)
+    ns.SessionHUD.frame.main.scripts.OnClick()
+    assert(panel:IsShown() == mainShown)
     ns.SessionHUD:SetVisible(false)
     -- Sidebar map shortcut toggles the farm area drawing.
     local before = ns.MapOverlay:IsEnabled()

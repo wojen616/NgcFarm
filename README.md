@@ -52,8 +52,9 @@ you are really making while you farm.
 ## Installation
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
-   This means `NgcFarm.toc`, every `.lua` file listed in it, and `ring.tga`,
-   `pill.tga` and `knob.tga`. A release zip already contains the `NgcFarm/` folder.
+   This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
+   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`). A release zip already contains
+   the `NgcFarm/` folder.
 2. Restart the game (a reload does not pick up new files).
 3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for
    the map overlay.
@@ -90,7 +91,7 @@ the modes and tools. Its size is set with **Window Scale** in the header (60–1
 ## Repository layout
 
 ```
-NgcFarm.toc, *.lua, *.tga   the addon (load order in NgcFarm.toc)
+NgcFarm.toc, *.lua, *.tga   the addon (load order in NgcFarm.toc; logo/icon/UI textures)
 tools/                       data generators, updater, release builder and tests
 curseforge/                  CurseForge listing text and logo
 release/                     ready-to-install packages (NgcFarm-<version>.zip)

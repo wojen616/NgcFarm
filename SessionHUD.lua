@@ -212,6 +212,19 @@ function HUD:Create()
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
+    -- Opens the main window (small window pictogram instead of text).
+    f.main = flatButton(f, nil, 20)
+    f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)
+    if type(f.main.CreateTexture) == 'function' then
+        local pic = f.main:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
+        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\menu.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
+        f.main.icon = pic
+    end
+    f.main:SetScript('OnClick', function() if ns.UI then ns.UI:Toggle() end end)
+    f.main:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm'); GameTooltip:AddLine('Open the main window', 1, 1, 1); GameTooltip:Show()
+    end)
+    f.main:SetScript('OnLeave', function() GameTooltip:Hide() end)
     local ok, err = pcall(self.ApplyStyle, self)
     if not ok and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r session window style error: ' .. tostring(err)) end
     f:SetScript('OnDragStart', function(self) self:StartMoving() end)

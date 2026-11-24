@@ -1018,8 +1018,10 @@ function UI:CreatePanel()
     skin(side,THEME.side,THEME.side)
     local edge=side:CreateTexture(nil,'ARTWORK');edge:SetPoint('TOPRIGHT');edge:SetSize(1,818);edge:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
     panel.side=side
-    panel.titleLabel=label(side,'NgcFarm',26,-24,190,28);panel.titleLabel:SetTextColor(gold[1],gold[2],gold[3])
-    local tagline=label(side,'FARMING COMPANION',28,-60,190,10);tagline:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    panel.logo=side:CreateTexture(nil,'ARTWORK');panel.logo:SetSize(46,46);panel.logo:SetPoint('TOPLEFT',18,-20)
+    try(panel.logo,'SetTexture',MEDIA..'logo.tga')
+    panel.titleLabel=label(side,'NgcFarm',72,-24,150,25);panel.titleLabel:SetTextColor(gold[1],gold[2],gold[3])
+    local tagline=label(side,'FARMING COMPANION',74,-54,150,9);tagline:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     local logoRule=side:CreateTexture(nil,'ARTWORK');logoRule:SetPoint('TOPLEFT',0,-90);logoRule:SetSize(229,1)
     logoRule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
     panel.tabs={}
@@ -1238,8 +1240,9 @@ function UI:CreateMinimap()
     if launcher or not Minimap then return end
     launcher=CreateFrame('Button','NgcFarmMinimapButton',Minimap)
     launcher:SetSize(32,32);launcher:SetFrameStrata('MEDIUM');launcher:SetFrameLevel(Minimap:GetFrameLevel()+8)
-    local icon=launcher:CreateTexture(nil,'BACKGROUND');icon:SetTexture('Interface\\Icons\\INV_Misc_Pelt_Wolf_01');icon:SetSize(21,21);icon:SetPoint('CENTER')
-    local ring=launcher:CreateTexture(nil,'OVERLAY');ring:SetTexture('Interface\\Minimap\\MiniMap-TrackingBorder');ring:SetSize(54,54);ring:SetPoint('TOPLEFT')
+    -- The addon icon (same as in the addon list); it has its own round border.
+    local icon=launcher:CreateTexture(nil,'ARTWORK');icon:SetTexture(MEDIA..'icon.tga');icon:SetSize(30,30);icon:SetPoint('CENTER')
+    launcher.icon=icon
     launcher:SetHighlightTexture('Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight')
     local function position(angle)
         launcher:ClearAllPoints()
