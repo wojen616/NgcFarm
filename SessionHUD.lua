@@ -9,6 +9,9 @@ local function settings()
 end
 
 local function money(value) return ns.Money(value or 0) end
+-- Inline icons (the game font has no ● / ■ glyphs).
+local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\rec.tga:0|t'
+local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\stop.tga:0|t'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -55,7 +58,7 @@ end
 
 local function label(parent, text, y, size)
     local f = parent:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-    f:SetPoint('TOPLEFT', 10, y); f:SetWidth(220); f:SetJustifyH('LEFT')
+    f:SetPoint('TOPLEFT', 10, y); f:SetWidth(230); f:SetJustifyH('LEFT')
     f:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', size)
     f:SetText(text)
     return f
@@ -70,7 +73,7 @@ function HUD:Refresh()
     f.value:SetText(money(r.perHour) .. (warning and ' *' or ''))
     f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
-        .. (ns.Recorder and ns.Recorder.IsRecording() and ('  |cffff5c5c● REC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
+        .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
     f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
     f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
@@ -86,10 +89,11 @@ function HUD:Refresh()
     if f.rec then
         if Rec and Rec.Enabled() then
             f.rec:Show()
-            f.rec:SetText(Rec.IsRecording() and '|cffff5c5c■|r Stop' or '|cffff5c5c●|r Rec')
+            f.rec:SetText(Rec.IsRecording() and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec'))
         else f.rec:Hide() end
     end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
+    self:Layout()
 end
 
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
@@ -136,20 +140,31 @@ function HUD:ApplyStyle()
     local base, alpha = HUD.FontSize(), HUD.Opacity()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
+        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2)}
+    for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
+    self:Layout()
+end
+
+-- Stack the lines by their real height (a long line wraps instead of overlapping
+-- the next one) and size the window to fit. Runs after every text update.
+function HUD:Layout()
+    local f = self.frame
+    if not f or not f.sizes then return end
     local y = 8
-    local function put(line, size, gap)
-        try(line, 'SetFont', font, size)
+    local function put(key, gap)
+        local line, size = f[key], f.sizes[key]
         try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y)
-        y = y + size + (gap or 4)
+        local h = try(line, 'GetStringHeight')
+        if type(h) ~= 'number' or h < size then h = size end
+        y = y + h + (gap or 4)
     end
-    put(f.brand, base + 1, 6)
+    put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
-    put(f.title, math.max(8, base - 2), 3)
-    put(f.value, math.floor(base * 1.8 + .5), 7)
-    put(f.state, base); put(f.total, base); put(f.split, math.max(8, base - 1))
-    if HUD.ShowXP() then f.xp:Show(); put(f.xp, base) else f.xp:Hide() end
-    put(f.note, math.max(8, base - 2), 0)
-    f:SetSize(250, y + 46)
+    put('title', 3); put('value', 7); put('state'); put('total'); put('split')
+    if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
+    put('note', 0)
+    f:SetSize(250, math.floor(y + 46 + .5))
 end
 
 -- XP/h line (Options -> Session window), shown by default.
@@ -229,7 +244,7 @@ function HUD:Create()
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
     -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
-    f.rec = flatButton(f, '|cffff5c5c●|r Rec', 50)
+    f.rec = flatButton(f, REC_ICON .. ' Rec', 50)
     f.rec:SetPoint('TOPRIGHT', -54, -6); f.rec:SetSize(50, 18)
     f.rec:SetScript('OnClick', function()
         local Rec = ns.Recorder

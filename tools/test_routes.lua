@@ -1112,6 +1112,14 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(NgcFarmDB.hud.showXP == false and not ns.SessionHUD.frame.xp:IsShown() and ns.SessionHUD.frame.height < h)
     panel.hudXP:SetChecked(true); panel.hudXP.scripts.OnClick(panel.hudXP)
     assert(ns.SessionHUD.frame.xp:IsShown())
+    -- A wrapped line (two rows) pushes the next line down instead of overlapping it.
+    local hf = ns.SessionHUD.frame
+    ns.SessionHUD:Layout()
+    local xpY, height = hf.xp.point[3], hf.height
+    hf.split.GetStringHeight = function() return 30 end
+    ns.SessionHUD:Layout()
+    assert(hf.xp.point[3] < xpY and hf.height > height, 'no overlap after wrapping')
+    hf.split.GetStringHeight = nil
     NgcFarmDB.farmType = nil
 end)
 

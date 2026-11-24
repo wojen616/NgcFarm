@@ -906,10 +906,11 @@ function UI:Refresh()
             b:Show();b.row=row
             b.title:SetText((row.grade and (ns.Recorder.GradeIcon(row.grade,14)..' ') or '')..(row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
             if b.delete then if row.custom then b.delete:Show();b.delete.farmID=row.custom.id else b.delete:Hide() end end
+            b.value:SetWidth(row.custom and 252 or 276)   -- keep clear of the X
             b.avg:SetText(UI.AverageText(row))
             if row.custom then
                 b.subtitle:SetText(row.spot.zone..'\n'..row.grade.name..' sample  •  '..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h')
-                b.value:SetText(string.format('%.0f kills/h  •  %d spawns  •  avg %s/kill',row.killsPerHour,row.spawnCount or 0,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or ''))
+                b.value:SetText(string.format('%.0f kills/h  •  %d spawn%s',row.killsPerHour,row.spawnCount or 0,(row.spawnCount or 0)==1 and '' or 's')..(row.missing>0 and ' *' or ''))
             elseif perLoop then
                 b.subtitle:SetText(row.spot.zone..string.format('\n%d NPC types  •  %d spawns',#(row.members or {}),row.routeKills or 0))
                 b.value:SetText(row.eligible and (string.format('%.1f min to clear  •  avg %s/kill',(row.cycleSeconds or 0)/60,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or '')) or ('|cffffa18a'..row.reason..'|r'))
