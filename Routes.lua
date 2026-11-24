@@ -247,6 +247,12 @@ local function npcValue(id, level, skill, options, cache)
     return result
 end
 
+-- Value of one kill of this NPC (loot + Skinning per the farm settings), or nil.
+function Routes.NpcValue(id, options)
+    local v = npcValue(id, 60, 300, options or {}, {})
+    return v and v.total or nil
+end
+
 local function summarize(row, selected, values, secondsPerKill)
     local counts, longest = {}, 0
     for _, node in ipairs(selected) do

@@ -24,7 +24,7 @@ end
 
 function S.Current() return session end
 
-function S.IsRecording() return session ~= nil and session.rec ~= nil end
+function S.IsRecording() return ns.Recorder ~= nil and ns.Recorder.IsRecording() end
 
 -- Count XP gained while running, including a level-up between two updates.
 function S.UpdateXP()
@@ -59,7 +59,7 @@ function S.Archive()
     S.UpdateXP()
     local r = S.GetReport()
     session.archived = true
-    if ns.Recorder then ns.Recorder:Finish(session, r) end
+    if ns.Recorder then ns.Recorder:Finish(session) end
     if ns.Tracker then ns.Tracker.AddSample(session, r) end
     if r.total <= 0 and (r.xp or 0) <= 0 and r.elapsed < 60 then return nil end
     return ns.History.Add({started = session.startedAt or (time and time()) or 0, seconds = math.floor(r.elapsed + .5),
@@ -78,7 +78,6 @@ function S.Start(reset)
         end
         session = {items = {}, skinItems = {}, clothItems = {}, copper = 0, kills = 0, skins = 0, busy = 0, started = GetTime(), xp = 0, startedAt = time and time() or 0,
             zone = zone(), spot = spotName(), mode = NgcFarmDB and NgcFarmDB.mode or 'single'}
-        if ns.Recorder then ns.Recorder:Begin(session) end
         S.Invalidate()
     elseif session.minutes then
         session.started = GetTime() - session.minutes * 60

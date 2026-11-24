@@ -50,14 +50,20 @@ you are really making while you farm.
   with the age of your AH data shown. For TSM, pick DBMarket, DBMinBuyout, DBRecent
   or DBRegionMarketAvg. TSM's data comes from the TSM desktop app (TSM_AppHelper).
 
-**Experimental**
-- Record your own farm (kills, locations, loot) and compare it with the built-in farms.
+**Experimental: record your own farm**
+- Turn it on in Options. A **Rec** button appears in the session window: it records the mobs
+  you kill (merged into spawn points), your loot, coins, XP and the time spent farming.
+- Stop saves a custom farm (Extended Farm → Custom; X on the row deletes it). Its estimate
+  blends the recorded gold/h with what the database loot tables predict for the same mobs
+  at your kill rate, weighted by the sample grade:
+  gold (150+ kills, 45+ min, 85% recorded), silver (75 / 20, 65%), bronze (30 / 10, 45%),
+  poor (25%). The grade is shown as an icon beside the farm name.
 
 ## Installation
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
    This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
-   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`). A release zip already contains
+   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`, `grade_*`). A release zip already contains
    the `NgcFarm/` folder.
 2. Restart the game (a reload does not pick up new files).
 3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for

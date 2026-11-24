@@ -505,7 +505,7 @@ test('every mob on the Single Mob and Extended Farm lists gets the X', function(
     issecretvalue = nil
 end)
 
-test('experimental recording saves kills once, mob locations, path and loot', function()
+test('experimental recording: Rec button, kills once, spawn points, loot and a graded estimate', function()
     local Rec, S = ns.Recorder, ns.Session
     local px, py = -9000, 100
     function UnitPosition() return px, py, 0, 0 end
@@ -513,50 +513,70 @@ test('experimental recording saves kills once, mob locations, path and loot', fu
     local loot = {}
     function GetNumLootItems() return #loot end
     function GetLootSourceInfo(slot) return unpack(loot[slot]) end
-    -- Off: nothing is recorded.
-    S.Start(true); assert(not S.IsRecording()); S.Finish()
-    assert(#Rec.List() == 0)
-    NgcFarmDB.recording = true
-    S.Start(true)
-    assert(S.IsRecording())
+    -- Off: no Rec button and nothing is recorded.
+    SlashCmdList.NGCFARM('hud')
+    local f = ns.SessionHUD.frame
+    assert(not f.rec:IsShown() and not Rec:Start() and not S.IsRecording())
+    NgcFarmDB.recording = true; ns.SessionHUD:Refresh()
+    assert(f.rec:IsShown() and f.rec:GetText():find('Rec', 1, true))
+    S.Start(true); SlashCmdList.NGCFARM('add 2589 3')          -- loot before Rec is not part of the farm
+    f.rec.scripts.OnClick()
+    assert(S.IsRecording() and f.rec:GetText():find('Stop', 1, true))
     px = px + 20; Rec:Sample(); px = px + 5; Rec:Sample(); px = px + 30; Rec:Sample()
-    assert(#S.Current().rec.path == 3, 'path keeps points 15+ yd apart: ' .. #S.Current().rec.path)
+    assert(#Rec.Current().path == 3, 'path keeps points 15+ yd apart: ' .. #Rec.Current().path)
     -- Two corpses in one loot window (AoE), then Skinning the first: no third kill.
     loot = {{'Creature-0-1-2-3-113-AAAA', 1}, {'Creature-0-1-2-3-525-BBBB', 1}}
     Rec:OnLoot()
     loot = {{'Creature-0-1-2-3-113-AAAA', 1}}
     Rec:OnLoot()
-    assert(#S.Current().rec.kills == 2, 'same corpse counted twice')
-    assert(S.Current().rec.kills[1].x == px and S.Current().rec.kills[2].name == 'Mangy Wolf')
+    assert(#Rec.Current().kills == 2, 'same corpse counted twice')
+    assert(Rec.Current().kills[1].x == px and Rec.Current().kills[2].name == 'Mangy Wolf')
     -- Hidden GUIDs: the dead target decides, with a 60 s / 8 yd timer against repeats.
     function issecretvalue(v) return v == 'secret' end
     loot = {{'secret', 1}}
     units.target = {name = 'Stonetusk Boar', level = 6, dead = true}; guids.target = 'secret'
     clock = 2000; Rec:OnLoot()
     clock = 2010; Rec:OnLoot()                     -- reopened (Skinning) 10 s later, same spot
-    assert(#S.Current().rec.kills == 3, 'hidden-GUID repeat within the timer must be skipped')
+    assert(#Rec.Current().kills == 3, 'hidden-GUID repeat within the timer must be skipped')
     px = px + 40; clock = 2020; Rec:OnLoot()       -- another boar 40 yd away
     clock = 2100; px = px - 40; Rec:OnLoot()       -- same spot but 100 s later: a respawn
-    assert(#S.Current().rec.kills == 5)
+    assert(#Rec.Current().kills == 5)
     issecretvalue = nil
-    -- Paused: no path, no kills.
-    S.Pause(); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
-    assert(#S.Current().rec.kills == 5 and #S.Current().rec.path == 3)
+    -- Recorded time only while the session runs; paused: no path, no kills.
+    Rec:Tick(600)
+    S.Pause(); Rec:Tick(900); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()
+    assert(#Rec.Current().kills == 5 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
     S.Start(false)
-    SlashCmdList.NGCFARM('add 2318 6'); xp(400); clock = clock + 1800
-    SlashCmdList.NGCFARM('stop')
+    SlashCmdList.NGCFARM('add 2318 6'); xp(400)
+    f.rec.scripts.OnClick()                        -- Stop: the farm is saved, the session keeps running
+    assert(not S.IsRecording() and S.IsRunning())
     local farms = Rec.List()
-    assert(#farms == 1 and not S.IsRecording())
-    local f = farms[1]
-    assert(f.zone == 'Elwynn Forest' and f.map == 0 and #f.kills == 5 and #f.path == 3 and f.items[2318] == 6 and f.xp == 300)
-    assert(f.npcs[1].name == 'Stonetusk Boar' and f.npcs[1].count == 4 and f.npcs[2].count == 1)
-    local row = Rec.Evaluate(f, {fee = .05})
-    assert(row.custom == f and row.routeKills == 5 and row.perHour > 0 and row.details[1].item.id == 2318)
-    assert(math.abs(row.killsPerHour - 5 * 3600 / f.seconds) < 1e-9 and #row.members == 2)
-    local list, instance, loop = ns.MapOverlay.Points(row)
-    assert(#list == 5 and instance == 0 and loop == false, 'kill locations drawn, no path')
-    assert(Rec.Remove(f.id) and #Rec.List() == 0)
-    NgcFarmDB.recording = false
+    assert(#farms == 1)
+    local farm = farms[1]
+    assert(farm.zone == 'Elwynn Forest' and farm.map == 0 and #farm.kills == 5 and #farm.path == 3 and farm.seconds == 600)
+    assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
+    assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 4 and farm.npcs[2].count == 1)
+    -- Spawn points: boars killed at the same spot merge (3 kills), the wolf and the boar 40 yd away do not.
+    assert(#farm.spawns == 3, 'spawn points: ' .. #farm.spawns)
+    for _, p in ipairs(farm.spawns) do if p.id == 113 and p.x == farm.kills[1].x then assert(p.kills == 3) end end
+    local row = Rec.Evaluate(farm, {fee = .05})
+    assert(row.custom == farm and row.routeKills == 5 and row.recordedPerHour > 0 and row.details[1].item.id == 2318)
+    assert(math.abs(row.killsPerHour - 5 * 3600 / 600) < 1e-9 and #row.members == 2 and row.spawnCount == 3)
+    assert(row.modelPerHour and row.modelPerHour > 0, 'database loot tables for boar and wolf')
+    assert(row.grade.key == 'poor' and math.abs(row.perHour - (.25 * row.recordedPerHour + .75 * row.modelPerHour)) < 1e-6)
+    local list, instance = ns.MapOverlay.Points(row)
+    assert(#list == 3 and instance == 0, 'spawn points drawn')
+    -- Grades by kills and time.
+    assert(Rec.Grade(200, 3600).key == 'gold' and Rec.Grade(200, 1500).key == 'silver' and Rec.Grade(40, 3600).key == 'bronze')
+    assert(Rec.Grade(29, 3600).key == 'poor' and Rec.Grade(80, 1200).key == 'silver' and Rec.Grade(150, 2699).key == 'silver')
+    assert(Rec.GradeIcon(Rec.Grade(0, 0)):find('grade_poor.tga', 1, true))
+    -- A new session while recording saves the recording first.
+    f.rec.scripts.OnClick(); loot = {{'Creature-0-1-2-3-113-DDDD', 1}}; Rec:OnLoot(); Rec:Tick(120)
+    S.Start(true)
+    assert(not S.IsRecording() and #Rec.List() == 2)
+    assert(Rec.Remove(Rec.List()[1].id) and Rec.Remove(Rec.List()[1].id) and #Rec.List() == 0)
+    NgcFarmDB.recording = false; ns.SessionHUD:Refresh()
+    assert(not f.rec:IsShown())
 end)
 
 local failed = 0

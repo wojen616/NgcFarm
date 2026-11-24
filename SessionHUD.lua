@@ -70,7 +70,7 @@ function HUD:Refresh()
     f.value:SetText(money(r.perHour) .. (warning and ' *' or ''))
     f.state:SetText((r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
-        .. (ns.Session.IsRecording and ns.Session.IsRecording() and '  |cffff5c5c● REC|r' or ''))
+        .. (ns.Recorder and ns.Recorder.IsRecording() and ('  |cffff5c5c● REC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
     f.total:SetText('Total: ' .. money(r.total) .. ((r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
     f.split:SetText('Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
@@ -82,6 +82,13 @@ function HUD:Refresh()
     end
     f.note:SetText(warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
     f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
+    local Rec = ns.Recorder
+    if f.rec then
+        if Rec and Rec.Enabled() then
+            f.rec:Show()
+            f.rec:SetText(Rec.IsRecording() and '|cffff5c5c■|r Stop' or '|cffff5c5c●|r Rec')
+        else f.rec:Hide() end
+    end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
 end
 
@@ -221,6 +228,21 @@ function HUD:Create()
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
+    -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
+    f.rec = flatButton(f, '|cffff5c5c●|r Rec', 50)
+    f.rec:SetPoint('TOPRIGHT', -54, -6); f.rec:SetSize(50, 18)
+    f.rec:SetScript('OnClick', function()
+        local Rec = ns.Recorder
+        if not Rec then return end
+        if Rec.IsRecording() then Rec:Stop() else Rec:Start() end
+        HUD:Refresh()
+    end)
+    f.rec:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Record a custom farm')
+        GameTooltip:AddLine('Records the mobs you kill (spawn points), your loot, coins and time. Stop saves it to Extended Farm -> Custom, graded gold / silver / bronze / poor by kills and time.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
     -- Opens the main window (small window pictogram instead of text).
     f.main = flatButton(f, nil, 20)
     f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)

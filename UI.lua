@@ -548,9 +548,11 @@ function UI:CreateOptions()
     panel.calibrationNote=note('',52,-490,940)
 
     heading('EXPERIMENTAL',-528)
-    check('recording','Record custom farms',-554,'While on, Start records your kills (each corpse once), mob locations and path; Stop saves the farm to Extended Farm → Custom.',
-        function(self) NgcFarmDB.recording=self:GetChecked() and true or false end)
-    note('Applies from the next Start. Recorded farms are saved in SavedVariables (up to 50).',52,-580)
+    check('recording','Record custom farms',-554,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
+        function(self) NgcFarmDB.recording=self:GetChecked() and true or false
+            if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 50 farms in SavedVariables.',52,-580)
 
     heading('SESSION WINDOW',-606)
     label(o,'Font size',22,-634,90,14)
@@ -688,19 +690,24 @@ end
 function UI:CustomDetails(row)
     local f=row.custom
     panel.routeTitle:Show()
-    local y=flow(panel.routeTitle,f.name..' • custom farm (recorded)',0,2)+10
+    local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
-        ..string.format('\n%d NPC types   •   %d kills',#row.members,row.routeKills),0,y)+14
+        ..string.format('\n%d NPC types   •   %d kills   •   %d spawn points',#row.members,row.routeKills,row.spawnCount or 0),0,y)+14
     panel.stats:Show();place(panel.stats,0,y)
     local cards=panel.cards
-    cards[1].title:SetText('VALUE / HOUR');cards[1].value:SetText(money(row.perHour));cards[1].caption:SetText('Recorded loot • current prices')
-    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(row.routeKills..' kills in '..duration(f.seconds)..' h')
-    cards[3].title:SetText('XP / HOUR');cards[3].value:SetText(thousands(row.xpPerHour));cards[3].caption:SetText(thousands(f.xp or 0)..' XP recorded')
+    cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour))
+    cards[1].caption:SetText('recorded '..money(row.recordedPerHour)..(row.modelPerHour and ('  •  model '..money(row.modelPerHour)) or ''))
+    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(thousands(row.xpPerHour)..' XP/h  •  coins '..money(row.coinsPerHour or 0)..'/h')
+    cards[3].title:SetText('SAMPLE');cards[3].value:SetText(ns.Recorder.GradeIcon(row.grade,16)..' '..row.grade.name)
+    cards[3].caption:SetText(row.routeKills..' kills  •  '..math.floor((f.seconds or 0)/60)..' min')
     y=y+91
-    local placed=0
-    for _,k in ipairs(f.kills or {}) do if k.x then placed=placed+1 end end
     panel.availability:Show()
-    y=flow(panel.availability,string.format('%d of %d kill locations known (area drawn on the map)',placed,row.routeKills),0,y)+8
+    local next
+    for i,g in ipairs(ns.Recorder.GRADES) do if g==row.grade and i>1 then next=ns.Recorder.GRADES[i-1] end end
+    y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
+        math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
+        ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
+        ..string.format('\n%d spawn points drawn on the map (kills of one mob within %d yd = one spawn).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE),0,y)+8
     local warnings={}
     if row.missing>0 then warnings[#warnings+1]='Incomplete total: missing prices for '..row.missing..' items.' end
     if row.stale>0 then warnings[#warnings+1]='Outdated AH prices: '..row.stale..' items.' end
@@ -710,7 +717,7 @@ function UI:CustomDetails(row)
     y=flow(panel.split,'Value / hour: Vendor '..money(row.vendor)..'  •  AH net '..money(row.auction),0,y)+16
     y=self:FillGroup(panel.groups.loot,row.details,'loot',row.loot,y,true,'hour')
     panel.spotNote:Show()
-    y=flow(panel.spotNote,'Experimental recording: your own kills, path and loot from one session. Items include Skinning materials; values use current prices.',0,y)+14
+    y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
     y=y+37
     if ns.MobMarkers then
@@ -897,11 +904,12 @@ function UI:Refresh()
         local row=rows[i]
         if row then
             b:Show();b.row=row
-            b.title:SetText((row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
+            b.title:SetText((row.grade and (ns.Recorder.GradeIcon(row.grade,14)..' ') or '')..(row.eligible and '|cffececec' or '|cff999999')..row.spot.name..'|r')
+            if b.delete then if row.custom then b.delete:Show();b.delete.farmID=row.custom.id else b.delete:Hide() end end
             b.avg:SetText(UI.AverageText(row))
             if row.custom then
-                b.subtitle:SetText(row.spot.zone..'\n'..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h recorded')
-                b.value:SetText(string.format('%.0f kills/h  •  avg %s/kill',row.killsPerHour,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or ''))
+                b.subtitle:SetText(row.spot.zone..'\n'..row.grade.name..' sample  •  '..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h')
+                b.value:SetText(string.format('%.0f kills/h  •  %d spawns  •  avg %s/kill',row.killsPerHour,row.spawnCount or 0,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or ''))
             elseif perLoop then
                 b.subtitle:SetText(row.spot.zone..string.format('\n%d NPC types  •  %d spawns',#(row.members or {}),row.routeKills or 0))
                 b.value:SetText(row.eligible and (string.format('%.1f min to clear  •  avg %s/kill',(row.cycleSeconds or 0)/60,money(UI.AverageValue(row) or 0))..(row.missing>0 and ' *' or '')) or ('|cffffa18a'..row.reason..'|r'))
@@ -921,7 +929,7 @@ function UI:Refresh()
         if b.row and b.row.spot.id==panel.selected then b.selected:Show() else b.selected:Hide() end
     end
     if custom and not selected then
-        self:Details(nil,'No recorded farms yet.\n\nTurn on Options → Experimental → "Record custom farms", then press Start in the Session window, farm, and press Stop to save the farm here.')
+        self:Details(nil,'No recorded farms yet.\n\nTurn on Options → Experimental → "Record custom farms", then press Rec in the Session window, farm, and press Stop to save the farm here.')
         return
     end
     self:Details(selected,perLoop and 'No available farm areas.\n\nCheck your level and Skinning skill, or enable "Show unavailable" to see why a farm cannot be calculated.' or nil)
@@ -957,6 +965,13 @@ function UI:ListRow(i)
     b.title=label(b,'',10,-8,170,14);b.subtitle=label(b,'',10,-31,276,13)
     try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
     b.avg=label(b,'',150,-9,136,12);b.avg:SetJustifyH('RIGHT');b.avg:SetTextColor(gold[1],gold[2],gold[3])
+    -- Custom farms: X removes the recording.
+    b.delete=button(b,'X',270,-64,20,function(self)
+        if self.farmID and ns.Recorder and ns.Recorder.Remove(self.farmID) then panel.selected=nil;UI:Refresh() end
+    end)
+    b.delete:SetHeight(20);b.delete:Hide()
+    b.delete:SetScript('OnEnter',function(self) tooltip(self,'Delete this custom farm',{'Removes the recording from the list.'}) end)
+    b.delete:SetScript('OnLeave',function() GameTooltip:Hide() end)
     b.value=label(b,'',10,-70,276,13)
     b:SetScript('OnClick',function(self)
         if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
