@@ -83,9 +83,10 @@ function R.SpawnWeight(count)
     return count/(count+15), true
 end
 
+-- Spawns of the mob in its farm zone (Questie database, the same source for
+-- every farm: hand-picked and generated).
 function R.SpawnAvailability(spot)
-    local zones=ns.SpawnCounts and ns.SpawnCounts[spot.id]
-    local count=type(zones)=='table' and zones[spot.zone] or spot.spawnCount
+    local count=spot.spawnCount
     local weight,known=R.SpawnWeight(count)
     return known and count or nil,weight,known
 end

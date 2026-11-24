@@ -780,8 +780,8 @@ function UI:Details(row,emptyMessage)
         availability=string.format('%d spawn points of %d NPC types  •  %.1f min to clear the area (incl. respawn waiting)',
             row.routeKills or 0,#(row.members or {}),(row.cycleSeconds or 0)/60)
     else
-        availability=row.spawnKnown and string.format(s.generated and 'Classic DB: %d spawns in this zone' or 'Wowhead: %d locations in this zone',row.spawnCount)
-            or 'Wowhead: location count unavailable • assumed weight 50%'
+        availability=row.spawnKnown and string.format('Classic DB (Questie): %d spawns in this zone',row.spawnCount)
+            or 'Classic DB: spawn count unavailable • assumed weight 50%'
     end
     panel.availability:Show()
     y=flow(panel.availability,availability,0,y)+8
@@ -833,7 +833,7 @@ function UI:Details(row,emptyMessage)
             'Poor quality (gray) items use the vendor sell price. Other items use the higher of the vendor price and the AH price after the auction house cut. A dash means a missing price or an unused AH price for a gray item.',
             '',
             '|cffd9a06bRanking and kill rate|r',
-            'Score = loot value per kill in copper × N/(N+15). N is the number of locations in this zone: 5 gives 25%, 15 gives 50%, and 45 gives 75%. Locations do not represent the number of creatures alive at once or a measured respawn rate.',
+            'Score = loot value per kill in copper × N/(N+15). N is the number of spawns in this zone (Questie): 5 gives 25%, 15 gives 50%, and 45 gives 75%. Locations do not represent the number of creatures alive at once or a measured respawn rate.',
             'The hourly estimate uses the entered kill rate. Spawn weight affects the ranking; loot prices stay the same. Competition, travel time, and DPS are not measured.',
             '',
             '|cffd9a06bData coverage|r',
@@ -841,7 +841,7 @@ function UI:Details(row,emptyMessage)
             '',
             '|cffd9a06bSources • NPC '..s.id..'|r',
             'Loot / location: https://bindonforever.com/npc/'..s.id,
-            'Spawn snapshot '..ns.SpawnCountsChecked..':\nhttps://www.wowhead.com/forever/npc='..s.id..'/'..slug,
+            'Spawns: Questie database (spawn count in this zone) and wowforeverfriends.org (positions)',
             'Skinning:\nhttps://www.wowforeverfriends.org/npcs/'..s.id..'/'..slug..'/',
         }
         panel.notes:Show()

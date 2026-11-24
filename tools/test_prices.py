@@ -22,7 +22,7 @@ class PricesTest(unittest.TestCase):
             LOOT_ITEM_SELF = 'You receive loot: %s.'
             LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
         ''')
-        for name in ('ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpawnCounts.lua', 'Recommendations.lua', 'Core.lua'):
+        for name in ('ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'Recommendations.lua', 'Core.lua'):
             source = (ROOT / name).read_text(encoding='utf-8')
             self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source)
         self.lua.execute("frame.event(frame, 'ADDON_LOADED', 'NgcFarm')")
@@ -180,11 +180,13 @@ class PricesTest(unittest.TestCase):
             local w,k=r.SpawnWeight(nil);assert(w==.5 and not k)
         ''')
 
-    def test_spawn_counts_are_zone_specific(self):
+    def test_spawn_counts_come_from_questie_for_every_spot(self):
         self.lua.execute('''
             local r=ns.Recommendations
-            assert(r.SpawnAvailability({id=3099,zone='Durotar'})==15)
-            assert(r.SpawnAvailability({id=547,zone='Westfall'})==16)
+            assert(ns.SpawnCounts==nil, 'the old Wowhead snapshot is gone')
+            local byId={}
+            for _,s in ipairs(ns.Spots) do byId[s.id]=s end
+            assert(r.SpawnAvailability(byId[3099])==116 and r.SpawnAvailability(byId[547])==30)
             local n,w,known=r.SpawnAvailability({id=547,zone='Unknown'})
             assert(n==nil and w==.5 and not known)
             for _,s in ipairs(ns.Spots) do local n,w,k=r.SpawnAvailability(s);assert(k and n>0) end
@@ -193,15 +195,14 @@ class PricesTest(unittest.TestCase):
     def test_fewer_spawns_lower_rank_without_changing_loot(self):
         self.lua.execute('''
             local r=ns.Recommendations
-            local function s(id,quantity) return {id=id,min=5,max=6,zone='Test',
+            local function s(id,quantity,spawns) return {id=id,min=5,max=6,zone='Test',spawnCount=spawns,
                 loot={{id=7072,quality=0,chance=1,quantity=quantity}},skin={},cloth=true} end
-            ns.Spots={s(1,2),s(2,1)}
-            ns.SpawnCounts={[1]={Test=5},[2]={Test=45}}
+            ns.Spots={s(1,2,5),s(2,1,45)}
             local p={level=20,skill=100}
             local rows=r.Rank(p,{killsPerHour=60,farmType='cloth'})
             assert(rows[1].spot.id==2) -- abundant mob beats the twice-valued rare one
             assert(rows[2].total==300 and rows[2].perHour==18000 and rows[2].score==75)
-            ns.SpawnCounts[1].Test=0
+            ns.Spots[1].spawnCount=0
             rows=r.Rank(p,{farmType='cloth'})
             assert(rows[2].score==0 and rows[2].total==300)
             assert(#r.Rank(p,{farmType='skin'})==0, 'cloth-only mobs are not Skinning farms')
