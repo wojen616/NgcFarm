@@ -82,10 +82,22 @@ function R:Start()
     if not s then return false end
     current = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
         itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s}
+    -- The session is now a custom farm: no chosen farm is attached to it.
+    s.spot, s.mode = nil, 'custom'
     self:Sample()
     self:ScanPlates()
     changed()
+    R.RefreshViews()
     return true
+end
+
+function R.RefreshViews()
+    if ns.MobMarkers then ns.MobMarkers:RefreshPlates() end
+    if ns.MapOverlay then
+        ns.MapOverlay:Refresh()
+        if ns.MapOverlay.mini then ns.MapOverlay.mini.last = nil end
+        ns.MapOverlay:UpdateMinimap(true)
+    end
 end
 
 function R:Stop()
@@ -95,7 +107,20 @@ function R:Stop()
     local farm = self:Save(current, s)
     current = nil
     changed()
+    R.RefreshViews()
     return farm
+end
+
+-- Map row of the recording in progress (rebuilt at most every 2 seconds).
+local live, liveAt
+function R.LiveRow()
+    if not current then return nil end
+    local now = call(GetTime) or 0
+    if live and live.rec == current and liveAt and now >= liveAt and now - liveAt < 2 then return live end
+    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = 'Recording', zone = current.zone or '?'},
+        custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)}}
+    liveAt = now
+    return live
 end
 
 -- Recorded time only while the session runs.

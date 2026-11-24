@@ -127,6 +127,8 @@ end
 
 function M:IsMarked(id)
     if not id then return false end
+    -- While recording a custom farm no chosen farm applies: nothing is marked.
+    if ns.Recorder and ns.Recorder.IsRecording() then return false end
     -- Farm mobs of the chosen farm type (Skinning / Cloth / both).
     local spot=self.spots[id]
     if spot and (not ns.Recommendations or ns.Recommendations.Matches(spot)) then return true end

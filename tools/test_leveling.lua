@@ -520,8 +520,14 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     NgcFarmDB.recording = true; ns.SessionHUD:Refresh()
     assert(f.rec:IsShown() and f.rec:GetText():find('Rec', 1, true))
     S.Start(true); SlashCmdList.NGCFARM('add 2589 3')          -- loot before Rec is not part of the farm
+    NgcFarmDB.mapSpot = 113; S.Current().spot = 'Stonetusk Boar'
+    assert(ns.MobMarkers:IsMarked(113))
     f.rec.scripts.OnClick()
     assert(S.IsRecording() and f.rec:GetText():find('Stop', 1, true))
+    -- While recording no chosen farm applies: no markers, the session is a custom farm,
+    -- the map shows the recording itself.
+    assert(not ns.MobMarkers:IsMarked(113) and S.Current().spot == nil and S.Current().mode == 'custom')
+    assert(ns.MapOverlay:CurrentRow().spot.id == 'rec')
     px = px + 20; Rec:Sample(); px = px + 5; Rec:Sample(); px = px + 30; Rec:Sample()
     assert(#Rec.Current().path == 3, 'path keeps points 15+ yd apart: ' .. #Rec.Current().path)
     -- Two corpses in one loot window (AoE), then Skinning the first: no third kill.
@@ -567,6 +573,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     SlashCmdList.NGCFARM('add 2318 6'); xp(400)
     f.rec.scripts.OnClick()                        -- Stop: the farm is saved, the session keeps running
     assert(not S.IsRecording() and S.IsRunning())
+    assert(ns.MobMarkers:IsMarked(113), 'markers are back after Stop')
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]

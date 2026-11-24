@@ -136,6 +136,13 @@ end
 -- After /reload the main window may not have been opened yet: rebuild the last
 -- selected spot from saved settings so the map still has something to draw.
 function O:CurrentRow()
+    -- While recording: the recording so far (kills and sightings), never the chosen farm.
+    local Rec = ns.Recorder
+    if Rec and Rec.IsRecording() then
+        local live = Rec.LiveRow and Rec.LiveRow()
+        if live then return live end
+        return nil
+    end
     if self.row then return self.row end
     local db = NgcFarmDB
     if type(db) ~= 'table' or not db.mapSpot or not ns.Recommendations then return nil end
