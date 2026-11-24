@@ -573,8 +573,9 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(#Rec.Current().kills == 6 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
     S.Start(false)
     SlashCmdList.NGCFARM('add 2318 6'); xp(400)
-    f.rec.scripts.OnClick()                        -- Stop: the farm is saved, the session keeps running
-    assert(not S.IsRecording() and S.IsRunning())
+    f.rec.scripts.OnClick()                        -- Stop: the farm is saved and the farming session ends too
+    assert(not S.IsRecording() and not S.IsRunning() and not S.IsPaused())
+    assert(ns.History.List()[1].mode == 'custom', 'History gets the recorded session')
     assert(ns.MobMarkers:IsMarked(113), 'markers are back after Stop')
     local farms = Rec.List()
     assert(#farms == 1)
@@ -597,10 +598,15 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(Rec.Grade(200, 3600).key == 'gold' and Rec.Grade(200, 1500).key == 'silver' and Rec.Grade(40, 3600).key == 'bronze')
     assert(Rec.Grade(29, 3600).key == 'poor' and Rec.Grade(80, 1200).key == 'silver' and Rec.Grade(150, 2699).key == 'silver')
     assert(Rec.GradeIcon(Rec.Grade(0, 0)):find('grade_poor.tga', 1, true))
-    -- A new session while recording saves the recording first.
+    -- A new session while recording saves the recording first; the session Stop also ends it.
     f.rec.scripts.OnClick(); loot = {{'Creature-0-1-2-3-113-DDDD', 1}}; Rec:OnLoot(); Rec:Tick(120)
     S.Start(true)
     assert(not S.IsRecording() and #Rec.List() == 2)
+    f.rec.scripts.OnClick(); assert(S.IsRecording())
+    loot = {{'Creature-0-1-2-3-113-GGGG', 1}}; Rec:OnLoot(); Rec:Tick(60)
+    f.stop.scripts.OnClick()
+    assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 3)
+    Rec.Remove(Rec.List()[1].id)
     assert(Rec.Remove(Rec.List()[1].id) and Rec.Remove(Rec.List()[1].id) and #Rec.List() == 0)
     NgcFarmDB.recording = false; ns.SessionHUD:Refresh()
     assert(not f.rec:IsShown())

@@ -100,7 +100,9 @@ function R.RefreshViews()
     end
 end
 
-function R:Stop()
+-- Stop saves the farm and ends the farming session as well (the recording is the
+-- farm; History gets it as a custom session). keepSession: only the recording stops.
+function R:Stop(keepSession)
     if not current then return nil end
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
@@ -108,6 +110,10 @@ function R:Stop()
     current = nil
     changed()
     R.RefreshViews()
+    local S = ns.Session
+    if not keepSession and S and s == S.Current() and (S.IsRunning() or S.IsPaused()) then
+        if SlashCmdList and SlashCmdList.NGCFARM then SlashCmdList.NGCFARM('stop') else S.Finish() end
+    end
     return farm
 end
 
@@ -126,7 +132,7 @@ end
 -- Recorded time only while the session runs.
 function R:Tick(dt)
     if current and running() and session() == current.session then current.seconds = current.seconds + dt end
-    if current and session() ~= current.session then self:Stop() end
+    if current and session() ~= current.session then self:Stop(true) end
 end
 
 function R:Sample()
@@ -279,7 +285,7 @@ function R.ResetPlate(unit) deadPlates[unit] = nil end
 
 -- Called when the session is archived (Stop, new session, reset, logout).
 function R:Finish(s)
-    if current and current.session == s then return self:Stop() end
+    if current and current.session == s then return self:Stop(true) end
 end
 
 -- Sightings per NPC: {id, name, count}.
