@@ -1,5 +1,14 @@
 # NgcFarm changelog
 
+## 2.6.0 (2026-11-25)
+- Stopping a recording (Stop on the Rec button, or the session Stop while recording) opens a
+  summary window in the NgcFarm style: the addon's grade (gold / silver / bronze / poor) with
+  the estimated gold/h and what the next grade needs, zone, time, kills, spawn points, coins,
+  item value, total and gold/h, XP, the mobs (kills, seen) and the loot with values.
+- The farm name is editable there (starts with the first mob killed); Save farm stores and
+  selects it, Discard drops it. Until you choose, the recording is kept and the window comes
+  back after a /reload. A recording with nothing in it says so and saves nothing.
+
 ## 2.5.7 (2026-11-25)
 - After Stop the farm just recorded becomes the chosen one (Extended Farm -> Custom, shown on
   the map). Only when nothing was saved (no kills, sightings or loot) does the previous choice return.

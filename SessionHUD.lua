@@ -347,7 +347,9 @@ function HUD:Create()
     f.stop = flatButton(f, 'Stop', 74)
     f.stop:SetPoint('BOTTOMLEFT', 88, 9)
     f.stop:SetScript('OnClick', function()
-        if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
+        -- Stopping the session while recording ends the recording too: ask to save it.
+        if ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop(false, true)
+        elseif ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
         HUD:Refresh()
     end)
     f.reset = flatButton(f, 'Reset', 74)
@@ -362,7 +364,7 @@ function HUD:Create()
     f.rec:SetScript('OnClick', function()
         local Rec = ns.Recorder
         if not Rec then return end
-        if Rec.IsRecording() then Rec:Stop() else Rec:Start() end
+        if Rec.IsRecording() then Rec:Stop(false, true) else Rec:Start() end   -- Stop asks to save
         HUD:Refresh()
     end)
     f.rec:SetScript('OnEnter', function(self)
@@ -483,6 +485,177 @@ function HUD:Create()
     return f
 end
 
+-- ---------------------------------------------------------------- recording summary
+-- After your own Stop: what was recorded (mobs, kills, gold, loot, the addon's grade
+-- and estimate) with an editable farm name, and Save / Discard. Until you choose, the
+-- draft is kept in NgcFarmDB.recordDraft (it survives a /reload).
+local GOLD = {.85, .63, .42}
+HUD.SUMMARY_WIDTH, HUD.SUMMARY_LIST = 380, 8
+
+local function listText(lines, more)
+    if #lines == 0 then return '|cff8f8f94—|r' end
+    return table.concat(lines, '\n') .. (more > 0 and ('\n|cff8f8f94+' .. more .. ' more|r') or '')
+end
+
+-- Texts of the summary window for a built (not yet stored) farm.
+function HUD.SummaryTexts(farm)
+    local R = ns.Recorder
+    local probe = {}
+    for k, v in pairs(farm) do probe[k] = v end
+    probe.id = probe.id or 0                                   -- Evaluate wants an id
+    local db = NgcFarmDB or {}
+    local row = R.Evaluate(probe, {fee = db.fee or .05, vendorOnly = db.vendorOnly})
+    local hours = math.max(farm.seconds or 0, 60) / 3600
+    local items = (row.loot or 0) * hours
+    local total = items + (farm.coins or 0)
+    local grade = row.grade
+    local nextGrade
+    for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
+    local t = {}
+    t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r   ' .. '|cff8f8f94estimate|r  |cffffdb87'
+        .. money(row.perHour) .. '/h|r' .. (row.missing > 0 and ' *' or '')
+    t.gradeNote = (nextGrade and string.format('%s needs %d kills and %d min.  ', nextGrade.name, nextGrade.kills, nextGrade.minutes) or '')
+        .. (row.modelPerHour and string.format('Recorded %s/h, database loot %s/h.', money(row.recordedPerHour), money(row.modelPerHour))
+            or 'Recorded loot only (no database loot for these mobs).')
+    t.stats = string.format('%s  •  %s h  •  %d kills (%.0f/h)  •  %d spawn point%s', farm.zone or '?', elapsed(farm.seconds),
+        #(farm.kills or {}), row.killsPerHour or 0, row.spawnCount or 0, (row.spawnCount or 0) == 1 and '' or 's')
+    t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
+        .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
+        .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
+    local mobs, more = {}, 0
+    for _, m in ipairs(row.members or {}) do
+        if #mobs >= HUD.SUMMARY_LIST then more = more + 1
+        elseif (m.kills or 0) > 0 then mobs[#mobs + 1] = string.format('%s  |cffd9a06b×%d|r', m.name or '?', m.kills)
+        else mobs[#mobs + 1] = '|cff8f8f94' .. (m.name or '?') .. '  (seen)|r' end
+    end
+    t.mobs = listText(mobs, more)
+    local loot, moreLoot = {}, 0
+    for _, d in ipairs(row.details or {}) do
+        if #loot >= HUD.SUMMARY_LIST then moreLoot = moreLoot + 1 else
+            local count = farm.items and farm.items[d.item.id] or 0
+            local color = ITEM_QUALITY_COLORS and d.item.quality and ITEM_QUALITY_COLORS[d.item.quality]
+            local name = (color and color.hex or '|cffececec') .. d.item.name .. '|r'
+            loot[#loot + 1] = string.format('%s  ×%d   %s', name, count, d.price and money(d.price * count) or '|cff8f8f94no price|r')
+        end
+    end
+    t.loot = listText(loot, moreLoot)
+    t.note = row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.'
+    return t, row
+end
+
+function HUD:SummaryFrame()
+    if self.summary then return self.summary end
+    local d = CreateFrame('Frame', 'NgcFarmRecordSummary', UIParent, 'BackdropTemplate')
+    d:SetSize(HUD.SUMMARY_WIDTH, 420); d:SetPoint('CENTER', UIParent, 'CENTER', 0, 60)
+    d:SetFrameStrata('DIALOG'); try(d, 'SetFrameLevel', 50); try(d, 'SetToplevel', true); d:SetClampedToScreen(true)
+    skin(d, {.055, .055, .06, .97}, {.22, .22, .24, 1})
+    d:SetMovable(true); d:EnableMouse(true); d:RegisterForDrag('LeftButton')
+    d:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    d:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+    if type(d.CreateTexture) == 'function' then
+        local bar = d:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(HUD.SUMMARY_WIDTH - 2, 2)
+        bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+        d.rule = d:CreateTexture(nil, 'ARTWORK'); d.rule:SetColorTexture(.2, .2, .22, 1); d.rule:SetSize(HUD.SUMMARY_WIDTH, 1)
+    end
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local function text(size, r, g, b)
+        local fs = d:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        fs:SetWidth(HUD.SUMMARY_WIDTH - 28); fs:SetJustifyH('LEFT'); try(fs, 'SetJustifyV', 'TOP')
+        fs:SetFont(font, size); fs:SetTextColor(r or .92, g or .92, b or .92)
+        return fs
+    end
+    d.brand = text(13, GOLD[1], GOLD[2], GOLD[3]); d.brand:SetText('NgcFarm  |cff8f8f94•|r  |cffecececRecording finished|r')
+    d.grade = text(13)
+    d.gradeNote = text(10, .58, .58, .6)
+    d.nameLabel = text(10, .58, .58, .6); d.nameLabel:SetText('FARM NAME')
+    local e = CreateFrame('EditBox', nil, d, 'BackdropTemplate')
+    skin(e, {.08, .08, .09, 1}, {.27, .27, .29, 1})
+    try(e, 'SetFontObject', 'ChatFontNormal'); try(e, 'SetTextInsets', 7, 7, 0, 0)
+    e:SetSize(HUD.SUMMARY_WIDTH - 28, 24); try(e, 'SetAutoFocus', false); try(e, 'SetMaxLetters', 48)
+    e:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
+    e:SetScript('OnEnterPressed', function(self) self:ClearFocus(); HUD:SummaryChoice(true) end)
+    d.name = e
+    d.statsLabel = text(10, .58, .58, .6); d.statsLabel:SetText('RECORDING')
+    d.stats = text(11)
+    d.money = text(11)
+    d.mobsLabel = text(10, .58, .58, .6); d.mobsLabel:SetText('MOBS')
+    d.mobs = text(11)
+    d.lootLabel = text(10, .58, .58, .6); d.lootLabel:SetText('LOOT')
+    d.loot = text(11)
+    d.note = text(9, .58, .58, .6)
+    d.question = text(11); d.question:SetText('Save this recording as a custom farm?')
+    d.save = flatButton(d, 'Save farm', 120, true)
+    d.save:SetPoint('BOTTOMRIGHT', -14, 12)
+    d.save:SetScript('OnClick', function() HUD:SummaryChoice(true) end)
+    d.discard = flatButton(d, 'Discard', 100)
+    d.discard:SetPoint('RIGHT', d.save, 'LEFT', -8, 0)
+    d.discard:SetScript('OnClick', function() HUD:SummaryChoice(false) end)
+    d:Hide()
+    self.summary = d
+    return d
+end
+
+-- Stack the summary by real text heights (wrapped lines never overlap).
+function HUD:SummaryLayout()
+    local d = self.summary
+    local y = 12
+    local function put(widget, gap, size)
+        try(widget, 'ClearAllPoints'); widget:SetPoint('TOPLEFT', 14, -y)
+        local h = try(widget, 'GetStringHeight')
+        if type(h) ~= 'number' or h <= 0 then
+            local text = try(widget, 'GetText')
+            local lines = 1
+            if type(text) == 'string' then for _ in text:gmatch('\n') do lines = lines + 1 end end
+            h = lines * (size or 13)
+        end
+        y = y + h + (gap or 6)
+    end
+    put(d.brand, 8)
+    if d.rule then try(d.rule, 'ClearAllPoints'); d.rule:SetPoint('TOPLEFT', 0, -y); y = y + 10 end
+    put(d.grade, 4, 18); put(d.gradeNote, 12, 11)
+    put(d.nameLabel, 4, 11)
+    try(d.name, 'ClearAllPoints'); d.name:SetPoint('TOPLEFT', 14, -y); y = y + 24 + 12
+    put(d.statsLabel, 4, 11); put(d.stats, 4); put(d.money, 12)
+    put(d.mobsLabel, 4, 11); put(d.mobs, 12)
+    put(d.lootLabel, 4, 11); put(d.loot, 10)
+    put(d.note, 10, 10); put(d.question, 0)
+    d:SetSize(HUD.SUMMARY_WIDTH, math.floor(y + 48 + .5))
+end
+
+function HUD:ShowRecordSummary(farm)
+    if type(farm) ~= 'table' then return end
+    local db = NgcFarmDB
+    -- A draft still waiting (should not happen) is kept rather than lost.
+    if type(db) == 'table' and type(db.recordDraft) == 'table' and db.recordDraft ~= farm and ns.Recorder then
+        ns.Recorder.SaveDraft(db.recordDraft)
+    end
+    if type(db) == 'table' then db.recordDraft = farm end
+    local d = self:SummaryFrame()
+    d.farm = farm
+    local ok, t = pcall(HUD.SummaryTexts, farm)
+    if not ok then t = {grade = '?', gradeNote = tostring(t), stats = '', money = '', mobs = '', loot = '', note = ''} end
+    d.grade:SetText(t.grade); d.gradeNote:SetText(t.gradeNote); d.stats:SetText(t.stats); d.money:SetText(t.money)
+    d.mobs:SetText(t.mobs); d.loot:SetText(t.loot); d.note:SetText(t.note)
+    d.name:SetText(farm.name or '')
+    self:SummaryLayout()
+    d:Show(); try(d, 'Raise')
+end
+
+-- Save (with the edited name) or discard the recording shown in the summary.
+function HUD:SummaryChoice(save)
+    local d = self.summary
+    local farm = d and d.farm
+    if not farm then return end
+    d.farm = nil
+    if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = nil end
+    d:Hide()
+    local out = DEFAULT_CHAT_FRAME
+    if save then
+        local saved = ns.Recorder.SaveDraft(farm, d.name:GetText())
+        if out and saved then out:AddMessage('|cffd9a06bNgcFarm|r: saved custom farm "' .. saved.name .. '".') end
+    elseif out then out:AddMessage('|cffd9a06bNgcFarm|r: recording discarded.') end
+end
+
 -- Show or hide the window and remember it for the next login / reload.
 function HUD:SetVisible(on)
     local f = self:Create()
@@ -511,6 +684,10 @@ events:SetScript('OnEvent', function()
     -- The very first start of the addon shows the session window once; after that
     -- it opens as you left it.
     if settings().visible == nil then settings().visible = true end
+    -- A recording not yet saved or discarded before a /reload: ask again.
+    if type(NgcFarmDB.recordDraft) == 'table' and not (HUD.summary and HUD.summary:IsShown()) then
+        HUD:ShowRecordSummary(NgcFarmDB.recordDraft)
+    end
     if settings().visible == true then
         local f = HUD:Create()
         if not f:IsShown() then f:Show() end

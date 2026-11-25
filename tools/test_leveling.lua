@@ -257,6 +257,23 @@ test('session window collapses to a bar with the total and a hover card', functi
     SlashCmdList.NGCFARM('stop')
 end)
 
+test('an unsaved recording summary comes back after a reload', function()
+    NgcFarmDB.customFarms, NgcFarmDB.customNextID = {}, 3
+    NgcFarmDB.recordDraft = {name = 'Kobold Vermin', zone = 'Elwynn Forest', map = 0, seconds = 300, xp = 0, coins = 120,
+        kills = {{id = 6, name = 'Kobold Vermin', x = 1, y = 2}}, npcs = {{id = 6, name = 'Kobold Vermin', count = 1}},
+        items = {}, spawns = {}, seen = {}, sightingCount = 0, walked = 0}
+    for _, fr in ipairs(frames) do
+        if fr.events.PLAYER_LOGIN and fr.events.PLAYER_ENTERING_WORLD then fr.scripts.OnEvent(fr, 'PLAYER_LOGIN') end
+    end
+    local d = ns.SessionHUD.summary
+    assert(d and d:IsShown() and d.name:GetText() == 'Kobold Vermin')
+    assert(d.loot:GetText():find('—', 1, true), 'no loot: a dash')
+    d.name:SetText('')                                    -- an empty name keeps the default
+    d.save.scripts.OnClick()
+    local farm = ns.Recorder.List()[1]
+    assert(farm and farm.id == 3 and farm.name == 'Kobold Vermin' and NgcFarmDB.recordDraft == nil)
+end)
+
 test('HUD pause, resume, stop and XP line', function()
     SlashCmdList.NGCFARM('hud')
     local f = ns.SessionHUD.frame
@@ -548,10 +565,22 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(#Rec.Current().kills == 6 and #Rec.Current().path == 3 and Rec.Current().seconds == 600)
     S.Start(false)
     SlashCmdList.NGCFARM('add 2318 6'); xp(400)
-    f.rec.scripts.OnClick()                        -- Stop: the farm is saved and the farming session ends too
+    f.rec.scripts.OnClick()                        -- Stop: the farming session ends; a summary asks to save
     assert(not S.IsRecording() and not S.IsRunning() and not S.IsPaused())
     assert(ns.History.List()[1].mode == 'custom', 'History gets the recorded session')
     assert(ns.MobMarkers:IsMarked(113), 'markers are back after Stop')
+    local d = ns.SessionHUD.summary
+    assert(d and d:IsShown() and #Rec.List() == 0 and type(NgcFarmDB.recordDraft) == 'table', 'not stored until Save')
+    assert(d.name:GetText() == 'Stonetusk Boar', 'name box starts with the first mob: ' .. tostring(d.name:GetText()))
+    assert(d.grade:GetText():find('grade_poor.tga', 1, true) and d.grade:GetText():find('Poor sample', 1, true), d.grade:GetText())
+    assert(d.gradeNote:GetText():find('Bronze needs 30 kills and 10 min', 1, true), d.gradeNote:GetText())
+    assert(d.stats:GetText():find('Elwynn Forest', 1, true) and d.stats:GetText():find('6 kills', 1, true), d.stats:GetText())
+    assert(d.mobs:GetText():find('Stonetusk Boar', 1, true) and d.mobs:GetText():find('×5', 1, true), d.mobs:GetText())
+    assert(d.loot:GetText():find('×6', 1, true) and d.money:GetText():find('Total', 1, true), d.loot:GetText())
+    assert(d.height and d.height > 200, 'laid out')
+    d.name:SetText('  Boars by the farm  ')
+    d.save.scripts.OnClick()
+    assert(not d:IsShown() and NgcFarmDB.recordDraft == nil)
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]
@@ -559,7 +588,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(farm.sightingCount == 2 and farm.seen[1].count == 1 and farm.path == nil and farm.kills[1].t == nil, 'compact save')
     assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
     assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 5 and farm.npcs[2].count == 1)
-    assert(farm.name == farm.kills[1].name and farm.name ~= '', 'named after the first mob killed: ' .. tostring(farm.name))
+    assert(farm.name == 'Boars by the farm', 'edited name, trimmed: ' .. tostring(farm.name))
     assert(Rec.FarmName({kills = {{name = farm.name}}}, farms, 'x') == farm.name .. ' 2', 'a second recording of that mob')
     assert(Rec.FarmName({kills = {}, zone = 'Elwynn Forest'}, farms, '25.11 01:00') == 'Elwynn Forest 25.11 01:00', 'no kills: zone and time')
     -- Spawn points: kills and sightings of one mob at the same spot merge; the boar 40 yd away is its own.
@@ -582,9 +611,10 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(not S.IsRecording() and #Rec.List() == 2)
     f.rec.scripts.OnClick(); assert(S.IsRecording())
     loot = {{'Creature-0-1-2-3-113-GGGG', 1}}; Rec:OnLoot(); Rec:Tick(60)
-    f.stop.scripts.OnClick()
-    assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 3)
-    Rec.Remove(Rec.List()[1].id)
+    f.stop.scripts.OnClick()                       -- session Stop while recording: the summary asks too
+    assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 2 and ns.SessionHUD.summary:IsShown())
+    ns.SessionHUD.summary.discard.scripts.OnClick()
+    assert(#Rec.List() == 2 and NgcFarmDB.recordDraft == nil and messages[#messages]:find('discarded', 1, true), 'Discard stores nothing')
     assert(Rec.Remove(Rec.List()[1].id) and Rec.Remove(Rec.List()[1].id) and #Rec.List() == 0)
     NgcFarmDB.recording = false; ns.SessionHUD:Refresh()
     assert(not f.rec:IsShown())

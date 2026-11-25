@@ -104,12 +104,30 @@ end
 
 -- Stop saves the farm and ends the farming session as well (the recording is the
 -- farm; History gets it as a custom session). keepSession: only the recording stops.
-function R:Stop(keepSession)
+-- ask (your own Stop): the farm is not stored yet; a summary window asks to save it
+-- (with an editable name) or discard it. Returns the farm (stored or draft).
+function R:Stop(keepSession, ask)
     if not current then return nil end
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
-    local farm = self:Save(current, s)
+    local summary = ask and ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    local farm
+    if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
     current = nil
+    if summary and farm then
+        if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+        changed()
+        R.RefreshViews()
+        local S = ns.Session
+        if not keepSession and S and s == S.Current() and (S.IsRunning() or S.IsPaused()) then
+            if SlashCmdList and SlashCmdList.NGCFARM then SlashCmdList.NGCFARM('stop') else S.Finish() end
+        end
+        ns.SessionHUD:ShowRecordSummary(farm)
+        return farm
+    end
+    if summary and DEFAULT_CHAT_FRAME then
+        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: nothing was recorded (no kills, mobs nearby or loot) - no farm saved.')
+    end
     if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
     -- The saved farm becomes the chosen one (nothing saved: the previous choice returns).
     if farm and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, farm) end
@@ -359,7 +377,8 @@ function R.FarmName(rec, farms, stamp)
     return name
 end
 
-function R:Save(rec, s)
+-- The farm a recording makes (not stored yet; R.Commit stores it). nil: nothing recorded.
+function R.Build(rec, s)
     local hasItems = false
     local items = {}
     for id, n in pairs(s and s.items or {}) do
@@ -379,20 +398,45 @@ function R:Save(rec, s)
     local npcList = {}
     for _, n in pairs(npcs) do npcList[#npcList + 1] = n end
     table.sort(npcList, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
-    local id = (tonumber(NgcFarmDB.customNextID) or 1)
-    NgcFarmDB.customNextID = id + 1
     local started = rec.startedAt or call(time) or 0
     local stamp = type(date) == 'function' and date('%d.%m %H:%M', started) or tostring(started)
-    local farm = {id = id, name = R.FarmName(rec, farms, stamp), created = call(time) or 0, started = started,
+    local farm = {name = R.FarmName(rec, farms, stamp), created = call(time) or 0, started = started,
         zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
         xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
         -- path and the raw sightings are summarised (walked yards, sighting count).
         kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
         spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
+    return farm
+end
+
+-- Store a built farm under a new id (name: trimmed, at most 48 characters, never empty).
+function R.Commit(farm, name)
+    local farms = store()
+    if type(farm) ~= 'table' or not farms then return nil end
+    if type(name) == 'string' then
+        name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
+        if name ~= '' then farm.name = name end
+    end
+    local id = (tonumber(NgcFarmDB.customNextID) or 1)
+    NgcFarmDB.customNextID = id + 1
+    farm.id = id
     farms[#farms + 1] = farm
     while #farms > R.MAX_FARMS do table.remove(farms, 1) end
     return farm
+end
+
+function R:Save(rec, s)
+    return R.Commit(R.Build(rec, s))
+end
+
+-- Saving a farm from the summary window: store it, select it, redraw.
+function R.SaveDraft(farm, name)
+    local saved = R.Commit(farm, name)
+    if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
+    changed()
+    R.RefreshViews()
+    return saved
 end
 
 -- Grade of a recording from its kills and recorded minutes.
