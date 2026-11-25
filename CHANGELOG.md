@@ -1,5 +1,18 @@
 # NgcFarm changelog
 
+## 2.11.1 (2026-11-25)
+- Folder structure: the addon's files moved out of the main folder into subfolders: `Core/`
+  (logic), `Data/` (ImportedPrices.lua and the generated SpotsExtra.lua, RouteData.lua), `UI/`
+  (windows, map drawing, nameplate markers) and `Media/` (all .tga textures). NgcFarm.toc lists the
+  new paths in the same load order; every texture path (addon icon in the AddOn list, logo,
+  switches, grade badges, session buttons, map ring, nameplate mark) points into `Media/`.
+  Nothing else changed: same features, same saved data.
+- Updating from 2.11.0 or older: delete the old `NgcFarm` folder before unpacking (the old files
+  next to NgcFarm.toc are no longer loaded, only left behind). Restart the game.
+- tools: the generators write into `Data/`; build_release.py packs the subfolders; tests read
+  the files from their folders. Needs NgcFarm Downloader 1.4.2 (older versions report SpotsExtra.lua
+  and RouteData.lua as missing and change nothing).
+
 ## 2.11.0 — milestone (2026-11-25)
 - Modules: separate addons can add a page to NgcFarm. Sidebar -> Modules lists them; a module
   registers through the global NgcFarmAPI (RegisterModule, DB, Open, UI with the NgcFarm look,

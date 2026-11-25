@@ -10,8 +10,8 @@ end
 
 local function money(value) return ns.Money(value or 0) end
 -- Inline icons (the game font has no ● / ■ glyphs).
-local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\rec.tga:0|t'
-local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\stop.tga:0|t'
+local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\rec.tga:0|t'
+local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\stop.tga:0|t'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -277,7 +277,7 @@ function HUD:Layout()
         if collapsed then f.bar:Show(); f.barHit:Show() else f.bar:Hide(); f.barHit:Hide() end
     end
     if f.collapse and f.collapse.icon then
-        try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
+        try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
@@ -426,7 +426,7 @@ function HUD:Create()
     f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)
     if type(f.main.CreateTexture) == 'function' then
         local pic = f.main:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
-        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\menu.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
+        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\menu.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
         f.main.icon = pic
     end
     f.main:SetScript('OnClick', function() if ns.UI then ns.UI:Toggle() end end)
@@ -492,7 +492,7 @@ function HUD:Create()
     f.collapse:SetPoint('TOPRIGHT', -54, -6); f.collapse:SetSize(20, 18)
     if type(f.collapse.CreateTexture) == 'function' then
         local pic = f.collapse:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
-        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\collapse.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
+        try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\collapse.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
         f.collapse.icon = pic
     end
     f.collapse:SetScript('OnClick', function() HUD:SetCollapsed(not HUD.Collapsed()) end)

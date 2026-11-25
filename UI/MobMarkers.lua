@@ -4,7 +4,7 @@ ns.MobMarkers = M
 for _,spot in ipairs(ns.Spots) do M.npcIDs[spot.id]=true;M.spots[spot.id]=spot end
 
 -- Farm mobs get a small gold X beside their name (nameplate and tooltip).
-M.MARK = '|TInterface\\AddOns\\NgcFarm\\mark.tga:0|t'
+M.MARK = '|TInterface\\AddOns\\NgcFarm\\Media\\mark.tga:0|t'
 local TAG = ' ' .. M.MARK
 local overlays = setmetatable({}, {__mode='k'})
 local watchedNames = setmetatable({}, {__mode='k'})

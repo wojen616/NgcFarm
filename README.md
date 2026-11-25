@@ -83,16 +83,16 @@ you are really making while you farm.
   a history of what went to the banker.
 
 **NgcFarm Downloader** (separate Windows tool, repo `ngcfarm_downloader`)
-- Keeps `SpotsExtra.lua` and `RouteData.lua` current (spawns, loot, farms), once a day or on
+- Keeps `Data/SpotsExtra.lua` and `Data/RouteData.lua` current (spawns, loot, farms), once a day or on
   demand, with backups and a summary of what changed; the main window shows when it last ran.
 
 ## Installation
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
-   This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
-   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`, `grade_*`, `rec`, `stop`, `collapse`,
-   `expand`). A release zip already contains the `NgcFarm/` folder. Older files that are no longer
-   listed in the TOC (e.g. `Spots.lua`, `SpawnCounts.lua`) can be deleted.
+   This means `NgcFarm.toc` and the `Core/`, `Data/`, `UI/` and `Media/` folders. A release zip
+   already contains the `NgcFarm/` folder. Since 2.11.1 the files live in those subfolders: when
+   updating from 2.11.0 or older, delete the old `NgcFarm` folder first (or delete the old `*.lua`
+   and `*.tga` files next to `NgcFarm.toc`); they are no longer loaded, only left behind.
 2. Restart the game (a reload does not pick up new files).
 3. Optional: Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, OpenMap for the map
    overlay, TomTom for waypoints, NgcFarm Downloader for current data.
@@ -130,24 +130,28 @@ window size is set with **Window Scale** in the header (saved).
 ## Repository layout
 
 ```
-NgcFarm.toc, *.lua, *.tga   the addon (load order in NgcFarm.toc; logo/icon/UI textures)
-tools/                       data generators, updater, release builder and tests
-curseforge/                  CurseForge listing text and logo
-release/                     ready-to-install packages (NgcFarm-<version>.zip)
+NgcFarm.toc     the addon's TOC (load order of every Lua file below)
+Core/           logic: prices, rankings, routes, session, tracking, history, recorder, modules API
+Data/           data files: ImportedPrices.lua and the generated SpotsExtra.lua, RouteData.lua
+UI/             windows and drawing: main window, session window, map overlay, nameplate markers
+Media/          textures (.tga): logo, icon, switches, grade badges, buttons, map ring
+tools/          data generators, updater, release builder and tests (not shipped)
+curseforge/     CurseForge listing text and logo
+release/        ready-to-install packages (NgcFarm-<version>.zip)
 ```
 
 Main modules:
 
 | File | |
 |---|---|
-| `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
-| `SpotsExtra.lua`, `RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
-| `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
-| `Watch.lua` | auto-pause / auto-start, bag space, players nearby |
-| `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
-| `Modules.lua` | module registry and the global `NgcFarmAPI` |
-| `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
+| `Core/Prices.lua`, `Data/ImportedPrices.lua` | AH and vendor prices |
+| `Data/SpotsExtra.lua`, `Data/RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
+| `Core/Recommendations.lua`, `Core/Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
+| `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
+| `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
+| `Core/History.lua`, `Core/Recorder.lua` | saved sessions and recorded custom farms |
+| `Core/Modules.lua` | module registry and the global `NgcFarmAPI` |
+| `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
 
 ## Development
 
@@ -156,12 +160,12 @@ The data tools need Python 3. Network access is needed for `www.wowforeverfriend
 ```sh
 python tools/update_data.py --addons "<game>/Interface/AddOns"   # refresh spawns, loot tables and generated farms
 python tools/update_data.py --dry-run                             # compare only
-python tools/generate_spots.py --addons "<game>/Interface/AddOns" # SpotsExtra.lua (every farm)
-python tools/generate_route_data.py                               # RouteData.lua
+python tools/generate_spots.py --addons "<game>/Interface/AddOns" # Data/SpotsExtra.lua (every farm)
+python tools/generate_route_data.py                               # Data/RouteData.lua
 ```
 
 Release package: `python tools/build_release.py` writes `release/NgcFarm-<version>.zip`
-(version and file list from `NgcFarm.toc`).
+(version and file list from `NgcFarm.toc`, textures from `Media/`).
 
 Downloaded source data is cached in `tools/.route-cache/` (not in git).
 

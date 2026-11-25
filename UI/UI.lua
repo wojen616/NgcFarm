@@ -8,7 +8,7 @@ local gold={.85,.63,.42}                                   -- accent (headings, 
 local THEME={bg={.055,.055,.06,.97},side={.075,.075,.08,1},card={.11,.11,.12,1},line={.2,.2,.22,1},
     control={.13,.13,.14,1},controlEdge={.27,.27,.29,1},text={.92,.92,.92},dim={.58,.58,.6},accent=gold}
 local WHITE='Interface\\Buttons\\WHITE8X8'
-local MEDIA='Interface\\AddOns\\'..(addon or 'NgcFarm')..'\\'
+local MEDIA='Interface\\AddOns\\'..(addon or 'NgcFarm')..'\\Media\\'
 UI.THEME=THEME
 -- Optional widget methods (missing on some clients and in tests).
 local function try(obj,method,...)

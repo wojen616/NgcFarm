@@ -13,7 +13,7 @@ ns.MapOverlay = O
 local ANCHOR, OTHER = {1, .78, .25, .22}, {.45, .75, 1, .18}
 local ANCHOR_EDGE, OTHER_EDGE = {1, .82, .3, .9}, {.5, .8, 1, .85}
 local CIRCLE = 'Interface\\CHARACTERFRAME\\TempPortraitAlphaMask'
-local RING = 'Interface\\AddOns\\NgcFarm\\ring.tga'
+local RING = 'Interface\\AddOns\\NgcFarm\\Media\\ring.tga'
 O.AREA_YARDS, O.MIN_YARDS, O.MAX_YARDS = 25, 5, 100        -- default radius around each spawn point
 
 -- Circle radius in yards (Options -> Map drawing), saved in NgcFarmDB.areaYards.

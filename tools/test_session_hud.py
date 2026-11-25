@@ -58,7 +58,7 @@ class SessionHUDTest(unittest.TestCase):
             function M:ClearAllPoints() self.point = nil end
             UIParent = CreateFrame(); GameTooltip = CreateFrame()
         ''')
-        self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", (test_prices.ROOT / 'SessionHUD.lua').read_text(encoding='utf-8'))
+        self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", test_prices.source('SessionHUD.lua'))
         self.lua.execute('hudEvents = frames[#frames]')
 
     def test_session_start_stop_resume_and_reset(self):
