@@ -839,6 +839,20 @@ test('custom farms export and import as a text code; TomTom waypoint', function(
         npcs = {{id = 5422, name = 'Scorpid Hunter', count = 2}}, items = {[8154] = 3, [4306] = 1.5},
         spawns = {{id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370, kills = 2}}, seen = {}, sightingCount = 0, walked = 120,
         mobLoot = {[5422] = {items = {[8154] = 3}, coins = 1234}}})
+    -- No limit, nothing deleted: past WARN_FARMS only a chat reminder; the size is shown in Options.
+    local messages = {}
+    local chat = DEFAULT_CHAT_FRAME
+    DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
+    local saved, nextID = NgcFarmDB.customFarms, NgcFarmDB.customNextID
+    NgcFarmDB.customFarms = {}
+    for i = 1, R.WARN_FARMS + 2 do NgcFarmDB.customFarms[i] = {id = 1000 + i, name = 'F' .. i, kills = {{id = 1, x = i, y = i}}} end
+    R.Commit({name = 'One more', kills = {}})
+    assert(#NgcFarmDB.customFarms == R.WARN_FARMS + 3 and NgcFarmDB.customFarms[1].name == 'F1', 'oldest kept')
+    assert(#messages == 1 and messages[1]:find(tostring(R.WARN_FARMS + 3) .. ' custom farms saved', 1, true), tostring(messages[1]))
+    local count, bytes = R.StoreStats()
+    assert(count == R.WARN_FARMS + 3 and bytes > 0 and R.SizeText(bytes):find('KB', 1, true))
+    assert(R.SizeText(3 * 1024 * 1024) == '3.0 MB' and R.SizeText(10) == '1 KB')
+    NgcFarmDB.customFarms, NgcFarmDB.customNextID, DEFAULT_CHAT_FRAME = saved, nextID, chat
     local code = R.Export(farm)
     assert(code:sub(1, 6) == 'NGCF1:' and not code:find('[^%w%+/=:]'), 'paste-safe text')
     local copy = R.Import('  ' .. code .. '  ')
@@ -887,6 +901,9 @@ test('options pages and respawn timers on the map', function()
     assert(panel.respawnTimers:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
         and panel.recording:GetParent() == pages.data and panel.vendor:GetParent() == pages.prices, 'widgets on their pages')
     assert(not panel.respawnTimers:GetChecked(), 'respawn timers off by default')
+    ns.UI:RefreshOptions()
+    local saved = panel.recordingNote:GetText()
+    assert(saved:find('Saved: %d+ custom farm') and saved:find('Nothing is deleted automatically', 1, true), saved)
     -- Timers: off -> nothing; on -> the nearest database spawn counts down.
     local O = ns.MapOverlay
     local flat = ns.RouteData.spawns[113]
@@ -908,6 +925,49 @@ test('options pages and respawn timers on the map', function()
     assert(#O.ActiveTimers() == 0 and O:DrawTimers() == 0 and not O.timerLabels[1]:IsShown(), 'gone after the respawn')
     panel.respawnTimers:SetChecked(false); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
     UnitPosition = nil
+end)
+
+test('modules: registered addons get a sidebar button and their own page', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('Modules.lua'), '@Modules.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    local API = NgcFarmAPI
+    assert(API and API.VERSION == 2 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.moduleEmpty:IsShown(), 'no modules yet')
+    local built, shown = 0, 0
+    API.RegisterModule({id = 'mailer', name = 'Mailer', description = 'Mail to your banker',
+        Build = function(page, api) built = built + 1; page.title = api.UI.label(page, 'Mailer page', 22, -20, 300, 14) end,
+        OnShow = function() shown = shown + 1 end})
+    local ok = pcall(API.RegisterModule, {id = 'bad id!'})
+    assert(not ok, 'ids are checked')
+    local b = panel.moduleButtons[1]
+    assert(b:IsShown() and b:GetText():find('Mailer', 1, true) and not panel.moduleEmpty:IsShown())
+    b.scripts.OnClick(b)
+    assert(panel.tab == 'module:mailer' and panel.header:GetText() == 'Mailer' and built == 1 and shown == 1)
+    assert(panel.modulePages.mailer:IsShown() and panel.modulePages.mailer.title:GetText() == 'Mailer page')
+    assert(b.bar.shown, 'active in the sidebar')
+    panel.tabs.history.scripts.OnClick()
+    assert(not panel.modulePages.mailer:IsShown() and panel.tab == 'history' and not b.bar.shown)
+    panel.tabs.farming.scripts.OnClick()
+    assert(API.Open('mailer') and panel.tab == 'module:mailer' and built == 1 and shown == 2, 'built once, shown again')
+    local db = API.DB('mailer'); db.banker = 'Bankalt'
+    assert(NgcFarmDB.modules.mailer.banker == 'Bankalt' and API.DB('mailer') == db)
+    assert(not API.Open('nothing'))
+    -- A module that fails to build shows the error on its page instead of breaking the window.
+    API.RegisterModule({id = 'broken', name = 'Broken', Build = function() error('boom') end})
+    assert(API.Open('broken') and panel.modulePages.broken.error:GetText():find('boom', 1, true))
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.tab == 'farming' and not panel.modulePages.broken:IsShown())
+    -- Item values for modules: NgcFarm's own quote (with the fee from Options).
+    local quote, fees = ns.Prices.Quote, {}
+    ns.Prices.Quote = function(item, count, _, fee) fees[#fees + 1] = fee; if item == 2589 then return {total = 30 * count} end; return {route = 'quality-unknown'} end
+    NgcFarmDB.fee = .1
+    assert(API.ItemValue(2589, 20) == 600 and fees[1] == .1)
+    assert(API.ItemValue(1234, 1) == nil, 'no price: nil, not 0')
+    ns.Prices.Quote = quote
 end)
 
 test('drop/spawn data line reads the last source check in local time', function()
