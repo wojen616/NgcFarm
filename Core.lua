@@ -141,14 +141,17 @@ function S.GetReport()
     -- (farm type, No Skinning); otherwise they count as ordinary loot (same AH value).
     local db = NgcFarmDB or {}
     local R = ns.Recommendations
-    result.showSkins = not R or R.CountsSkinning(nil, {noSkinning = db.noSkinning == true, farmType = db.farmType})
-    result.showCloth = R and R.FarmType() ~= 'skin' or false
+    -- Custom farms count Skinning and cloth both; otherwise the Skinning / Tailoring switches decide.
+    local custom = session.mode == 'custom'
+    result.showSkins = custom or not R or R.CountsSkinning(nil, {})
+    result.showCloth = custom or (R and select(2, R.Wants())) or false
     result.skinValue = result.showSkins and math.min(cachedSkin and cachedSkin.total or 0, cached.total) or 0
     result.clothValue = result.showCloth and math.min(cachedCloth and cachedCloth.total or 0, cached.total - result.skinValue) or 0
     result.lootValue = cached.total - result.skinValue - result.clothValue
     result.coins = session.copper or 0
     result.total = cached.total + result.coins
-    result.kills, result.skins = session.kills or 0, session.skins or 0
+    result.kills = ns.Tracker and ns.Tracker.SessionKills and ns.Tracker.SessionKills(session) or session.kills or 0
+    result.skins = session.skins or 0
     result.killsPerHour = result.kills * 3600 / math.max(elapsed, 1)
     result.busy = ns.Tracker and session.minutes == nil and ns.Tracker.Busy() or session.busy or 0
     result.perHour = result.total * 3600 / math.max(elapsed, 1)

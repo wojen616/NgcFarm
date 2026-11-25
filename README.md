@@ -112,7 +112,7 @@ Main modules:
 | File | |
 |---|---|
 | `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
-| `Spots.lua`, `SpotsExtra.lua`, `SpawnCounts.lua`, `RouteData.lua` | farm data (generated, see tools) |
+| `Spots.lua`, `SpotsExtra.lua`, `RouteData.lua` | farm data (generated, see tools; spawn counts from Questie) |
 | `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
 | `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
 | `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |

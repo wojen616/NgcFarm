@@ -267,6 +267,19 @@ local function npcValue(id, level, skill, options, cache)
     return result
 end
 
+-- Expected drops of one kill from the database tables: {[itemID] = quantity}, or nil.
+function Routes.NpcDrops(id)
+    local info = type(id) == 'number' and npcInfo(id)
+    if not info then return nil end
+    local out = {}
+    for _, list in ipairs({info.loot or {}, info.skin or {}}) do
+        for _, item in ipairs(list) do
+            out[item.id] = (out[item.id] or 0) + (item.chance or 0) * (item.quantity or 1)
+        end
+    end
+    return out
+end
+
 -- Value of one kill of this NPC (loot + Skinning per the farm settings), or nil.
 function Routes.NpcValue(id, options)
     local v = npcValue(id, 60, 300, options or {}, {})

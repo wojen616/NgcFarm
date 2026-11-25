@@ -48,6 +48,18 @@ function R.Get(id)
     for _, f in ipairs(store() or {}) do if f.id == id then return f end end
 end
 
+-- New name for a stored farm (trimmed, at most 48 characters; empty: unchanged).
+function R.Rename(id, name)
+    if type(name) ~= 'string' then return nil end
+    name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
+    for _, f in ipairs(store() or {}) do
+        if f.id == id then
+            if name ~= '' and name ~= f.name then f.name = name; changed() end
+            return f
+        end
+    end
+end
+
 function R.Remove(id)
     local farms = store()
     for i, f in ipairs(farms or {}) do
@@ -94,6 +106,7 @@ end
 
 function R.RefreshViews()
     if ns.MobMarkers then ns.MobMarkers:RefreshPlates() end
+    if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end   -- deselect / reselect the chosen farm
     if ns.MapOverlay then
         ns.MapOverlay:Refresh()
         if ns.MapOverlay.mini then ns.MapOverlay.mini.last = nil end
@@ -103,13 +116,33 @@ end
 
 -- Stop saves the farm and ends the farming session as well (the recording is the
 -- farm; History gets it as a custom session). keepSession: only the recording stops.
-function R:Stop(keepSession)
+-- ask (your own Stop): the farm is not stored yet; a summary window asks to save it
+-- (with an editable name) or discard it. Returns the farm (stored or draft).
+function R:Stop(keepSession, ask)
     if not current then return nil end
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
-    local farm = self:Save(current, s)
+    local summary = ask and ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    local farm
+    if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
     current = nil
+    if summary and farm then
+        if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+        changed()
+        R.RefreshViews()
+        local S = ns.Session
+        if not keepSession and S and s == S.Current() and (S.IsRunning() or S.IsPaused()) then
+            if SlashCmdList and SlashCmdList.NGCFARM then SlashCmdList.NGCFARM('stop') else S.Finish() end
+        end
+        ns.SessionHUD:ShowRecordSummary(farm)
+        return farm
+    end
+    if summary and DEFAULT_CHAT_FRAME then
+        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: nothing was recorded (no kills, mobs nearby or loot) - no farm saved.')
+    end
     if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+    -- The saved farm becomes the chosen one (nothing saved: the previous choice returns).
+    if farm and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, farm) end
     changed()
     R.RefreshViews()
     local S = ns.Session
@@ -125,7 +158,8 @@ function R.LiveRow()
     if not current then return nil end
     local now = call(GetTime) or 0
     if live and live.rec == current and liveAt and now >= liveAt and now - liveAt < 2 then return live end
-    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = 'Recording', zone = current.zone or '?'},
+    local first = current.kills[1] and current.kills[1].name
+    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
         custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)}}
     liveAt = now
     return live
@@ -341,7 +375,22 @@ function R.SpawnPoints(kills, sightings)
     return points
 end
 
-function R:Save(rec, s)
+-- A custom farm is named after the first mob killed while recording ("Scorpid Hunter",
+-- then "Scorpid Hunter 2" ...); without kills: zone and start time.
+function R.FarmName(rec, farms, stamp)
+    local first = rec.kills[1] and rec.kills[1].name
+    if type(first) ~= 'string' or first == '' or first == '?' then
+        return (rec.zone or 'Custom farm') .. ' ' .. tostring(stamp)
+    end
+    local taken = {}
+    for _, f in ipairs(farms or {}) do taken[f.name] = true end
+    local name, n = first, 1
+    while taken[name] do n = n + 1; name = first .. ' ' .. n end
+    return name
+end
+
+-- The farm a recording makes (not stored yet; R.Commit stores it). nil: nothing recorded.
+function R.Build(rec, s)
     local hasItems = false
     local items = {}
     for id, n in pairs(s and s.items or {}) do
@@ -361,20 +410,99 @@ function R:Save(rec, s)
     local npcList = {}
     for _, n in pairs(npcs) do npcList[#npcList + 1] = n end
     table.sort(npcList, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
-    local id = (tonumber(NgcFarmDB.customNextID) or 1)
-    NgcFarmDB.customNextID = id + 1
     local started = rec.startedAt or call(time) or 0
     local stamp = type(date) == 'function' and date('%d.%m %H:%M', started) or tostring(started)
-    local farm = {id = id, name = (rec.zone or 'Custom farm') .. ' ' .. stamp, created = call(time) or 0, started = started,
+    local farm = {name = R.FarmName(rec, farms, stamp), created = call(time) or 0, started = started,
         zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
         xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
         -- path and the raw sightings are summarised (walked yards, sighting count).
         kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
         spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
+    return farm
+end
+
+-- Store a built farm under a new id (name: trimmed, at most 48 characters, never empty).
+function R.Commit(farm, name)
+    local farms = store()
+    if type(farm) ~= 'table' or not farms then return nil end
+    if type(name) == 'string' then
+        name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
+        if name ~= '' then farm.name = name end
+    end
+    local id = (tonumber(NgcFarmDB.customNextID) or 1)
+    NgcFarmDB.customNextID = id + 1
+    farm.id = id
     farms[#farms + 1] = farm
     while #farms > R.MAX_FARMS do table.remove(farms, 1) end
     return farm
+end
+
+function R:Save(rec, s)
+    return R.Commit(R.Build(rec, s))
+end
+
+-- Saving a farm from the summary window: store it, select it, redraw.
+function R.SaveDraft(farm, name)
+    local saved = R.Commit(farm, name)
+    if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
+    changed()
+    R.RefreshViews()
+    return saved
+end
+
+-- Take one mob out of a recorded farm (from the summary before saving or from the
+-- Custom tab later): its kills, spawn points and sightings go, and its share of the
+-- loot, coins and XP. Loot is shared by the database drop tables (an item goes to the
+-- mobs that can drop it, in proportion to kills x expected drops); items no table
+-- knows, coins and XP by kills. key: NPC id, or the name for unknown mobs.
+local function npcKey(n) return n.id and n.id ~= 0 and n.id or n.name end
+function R.RemoveNPC(farm, key)
+    if type(farm) ~= 'table' or key == nil then return false end
+    local kills = farm.kills or {}
+    local total, removed = #kills, 0
+    for _, k in ipairs(kills) do if npcKey(k) == key then removed = removed + 1 end end
+    local listed = false
+    for _, n in ipairs(farm.npcs or {}) do if npcKey(n) == key then listed = true end end
+    for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
+    if removed == 0 and not listed then return false end
+    if removed > 0 and total > 0 then
+        local counts = {}
+        for _, k in ipairs(kills) do local kk = npcKey(k); counts[kk] = (counts[kk] or 0) + 1 end
+        local drops = {}
+        for kk in pairs(counts) do drops[kk] = ns.Routes and ns.Routes.NpcDrops and ns.Routes.NpcDrops(kk) or nil end
+        for itemID, count in pairs(farm.items or {}) do
+            local all, mine = 0, 0
+            for kk, n in pairs(counts) do
+                local w = n * (drops[kk] and drops[kk][itemID] or 0)
+                all = all + w
+                if kk == key then mine = w end
+            end
+            local share = all > 0 and mine / all or removed / total
+            local left = math.floor(count * (1 - share) * 100 + .5) / 100
+            farm.items[itemID] = left >= .05 and left or nil
+        end
+        local keep = 1 - removed / total
+        farm.coins = math.floor((farm.coins or 0) * keep + .5)
+        farm.xp = math.floor((farm.xp or 0) * keep + .5)
+    end
+    local function without(list)
+        local out = {}
+        for _, n in ipairs(list or {}) do if npcKey(n) ~= key then out[#out + 1] = n end end
+        return out
+    end
+    for _, n in ipairs(farm.seen or {}) do
+        if npcKey(n) == key then farm.sightingCount = math.max(0, (farm.sightingCount or 0) - (n.count or 0)) end
+    end
+    local name
+    for _, list in ipairs({kills, farm.npcs or {}, farm.seen or {}}) do
+        for _, n in ipairs(list) do if not name and npcKey(n) == key then name = n.name end end
+    end
+    farm.kills, farm.npcs, farm.seen, farm.spawns = without(farm.kills), without(farm.npcs), without(farm.seen), without(farm.spawns)
+    farm.removedNPCs = farm.removedNPCs or {}
+    farm.removedNPCs[#farm.removedNPCs + 1] = name or tostring(key)
+    if farm.id then changed() end                              -- a stored farm: lists and map redraw
+    return true
 end
 
 -- Grade of a recording from its kills and recorded minutes.

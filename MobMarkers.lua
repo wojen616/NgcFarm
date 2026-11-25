@@ -71,10 +71,10 @@ function M:NearbyRoute(force)
         local db=type(NgcFarmDB)=='table' and NgcFarmDB or {}
         local profile=ns.Recommendations.Profile()
         local options={fee=db.fee,killsPerHour=ns.Tracker and ns.Tracker.KillsPerHour('ultimate') or db.killsPerHour or 60,
-            mode='ultimate',vendorOnly=db.vendorOnly==true,noSkinning=db.noSkinning==true,observed=db.useObserved==true,farmType=db.farmType}
+            mode='ultimate',vendorOnly=db.vendorOnly==true,noSkinning=ns.Recommendations.NoSkinning(),observed=db.useObserved==true,farmType=ns.Recommendations.FarmType()}
         -- The same farm with the same settings: reuse the members (a farm costs milliseconds to build).
         local key=table.concat({best.id,tostring(profile.level),tostring(profile.skill),tostring(options.fee),tostring(options.killsPerHour),
-            tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.observed),tostring(db.priceSource),tostring(db.farmType)},':')
+            tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.observed),tostring(db.priceSource),tostring(options.farmType)},':')
         if key==nearby.key and nearby.cached and now-nearby.built<600 then
             nearby.ids,nearby.spot=nearby.cached,best
             return nearby.ids,nearby.spot
@@ -104,10 +104,10 @@ function M:ListedRouteNPCs()
     local okProfile,profile=pcall(ns.Recommendations.Profile)
     if not okProfile or type(profile)~='table' then return listed.ids end
     local options={fee=db.fee,killsPerHour=ns.Tracker and ns.Tracker.KillsPerHour('ultimate') or db.killsPerHour or 60,mode='ultimate',vendorOnly=db.vendorOnly==true,
-        noSkinning=db.noSkinning==true,showLocked=db.showLocked==true,observed=db.useObserved==true,farmType=db.farmType}
+        noSkinning=ns.Recommendations.NoSkinning(),showLocked=db.showLocked==true,observed=db.useObserved==true,farmType=ns.Recommendations.FarmType()}
     local key=table.concat({tostring(profile.level),tostring(profile.skill),tostring(profile.faction),tostring(options.fee),
         tostring(options.killsPerHour),tostring(options.vendorOnly),tostring(options.noSkinning),tostring(options.showLocked),
-        tostring(db.priceSource),tostring(options.observed),tostring(db.farmType)},':')
+        tostring(db.priceSource),tostring(options.observed),tostring(options.farmType)},':')
     if key==listed.key and now>=listed.built and now-listed.built<600 then return listed.ids end
     if listed.pending==key then return listed.ids end
     -- Built in the background (spread over frames); the old list stays until then.
@@ -129,6 +129,12 @@ function M:IsMarked(id)
     if not id then return false end
     -- While recording a custom farm no chosen farm applies: nothing is marked.
     if ns.Recorder and ns.Recorder.IsRecording() then return false end
+    -- A chosen custom farm marks only its own recorded mobs (no database or nearby farms).
+    local db0=NgcFarmDB
+    if type(db0)=='table' and type(db0.mapSpot)=='string' and db0.mapSpot:match('^c%d+$') then
+        for _,routeID in ipairs(type(db0.routeNPCs)=='table' and db0.routeNPCs or {}) do if routeID==id then return true end end
+        return false
+    end
     -- Farm mobs of the chosen farm type (Skinning / Cloth / both).
     local spot=self.spots[id]
     if spot and (not ns.Recommendations or ns.Recommendations.Matches(spot)) then return true end
