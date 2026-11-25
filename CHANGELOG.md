@@ -1,6 +1,9 @@
 # NgcFarm changelog
 
 ## 2.11.0 (in development)
+- Modules: separate addons can add a page to NgcFarm. Sidebar -> Modules lists them; a module
+  registers through the global NgcFarmAPI (RegisterModule, DB, Open, UI with the NgcFarm look).
+  First module: NgcFarm Mailer (own repository).
 
 ## 2.10.1 — milestone (2026-11-25)
 - The "Farm area on map" switch is gone from the header (it is in Options -> Map); the Session

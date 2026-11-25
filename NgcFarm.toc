@@ -22,4 +22,5 @@ Watch.lua
 MobMarkers.lua
 SessionHUD.lua
 MapOverlay.lua
+Modules.lua
 UI.lua

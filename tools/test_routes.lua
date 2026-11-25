@@ -910,6 +910,42 @@ test('options pages and respawn timers on the map', function()
     UnitPosition = nil
 end)
 
+test('modules: registered addons get a sidebar button and their own page', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('Modules.lua'), '@Modules.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    local API = NgcFarmAPI
+    assert(API and API.VERSION == 1 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.moduleEmpty:IsShown(), 'no modules yet')
+    local built, shown = 0, 0
+    API.RegisterModule({id = 'mailer', name = 'Mailer', description = 'Mail to your banker',
+        Build = function(page, api) built = built + 1; page.title = api.UI.label(page, 'Mailer page', 22, -20, 300, 14) end,
+        OnShow = function() shown = shown + 1 end})
+    local ok = pcall(API.RegisterModule, {id = 'bad id!'})
+    assert(not ok, 'ids are checked')
+    local b = panel.moduleButtons[1]
+    assert(b:IsShown() and b:GetText():find('Mailer', 1, true) and not panel.moduleEmpty:IsShown())
+    b.scripts.OnClick(b)
+    assert(panel.tab == 'module:mailer' and panel.header:GetText() == 'Mailer' and built == 1 and shown == 1)
+    assert(panel.modulePages.mailer:IsShown() and panel.modulePages.mailer.title:GetText() == 'Mailer page')
+    assert(b.bar.shown, 'active in the sidebar')
+    panel.tabs.history.scripts.OnClick()
+    assert(not panel.modulePages.mailer:IsShown() and panel.tab == 'history' and not b.bar.shown)
+    panel.tabs.farming.scripts.OnClick()
+    assert(API.Open('mailer') and panel.tab == 'module:mailer' and built == 1 and shown == 2, 'built once, shown again')
+    local db = API.DB('mailer'); db.banker = 'Bankalt'
+    assert(NgcFarmDB.modules.mailer.banker == 'Bankalt' and API.DB('mailer') == db)
+    assert(not API.Open('nothing'))
+    -- A module that fails to build shows the error on its page instead of breaking the window.
+    API.RegisterModule({id = 'broken', name = 'Broken', Build = function() error('boom') end})
+    assert(API.Open('broken') and panel.modulePages.broken.error:GetText():find('boom', 1, true))
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.tab == 'farming' and not panel.modulePages.broken:IsShown())
+end)
+
 test('drop/spawn data line reads the last source check in local time', function()
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     date = os.date

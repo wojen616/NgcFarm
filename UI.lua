@@ -609,9 +609,56 @@ function UI:FarmTypeChanged()
     panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
 end
 
+-- Sidebar buttons for the registered modules (rebuilt when one registers later).
+function UI:ModulesChanged()
+    if not panel or not panel.moduleButtons or not ns.Modules then return end
+    local list = ns.Modules.List()
+    for i, m in ipairs(list) do
+        local b = panel.moduleButtons[i]
+        if not b then
+            b = UI.NavButton(panel.side, '', -356 - (i - 1) * 34, function(self) if self.moduleID then UI:SelectTab('module:' .. self.moduleID) end end)
+            b:SetScript('OnEnter', function(self)
+                local mod = self.moduleID and ns.Modules.Get(self.moduleID)
+                if mod then tooltip(self, mod.name, {mod.description or 'NgcFarm module'}) end
+            end)
+            b:SetScript('OnLeave', function() GameTooltip:Hide() end)
+            panel.moduleButtons[i] = b
+        end
+        b.moduleID = m.id
+        b:SetText((m.icon and ('|T' .. m.icon .. ':16:16:0:0|t  ') or '') .. m.name)
+        b:Show()
+    end
+    for i = #list + 1, #panel.moduleButtons do panel.moduleButtons[i]:Hide(); panel.moduleButtons[i].moduleID = nil end
+    if #list == 0 then panel.moduleEmpty:Show() else panel.moduleEmpty:Hide() end
+    self:PaintSidebar()
+end
+
+-- A module's page: an opaque layer over the farming page, built by the module once.
+function UI:ShowModulePage(m)
+    local page = panel.modulePages[m.id]
+    if not page then
+        page = CreateFrame('Frame', nil, panel.body); page:SetPoint('TOPLEFT', 8, -76); page:SetSize(1024, 662)
+        page:SetFrameLevel(panel:GetFrameLevel() + 50); page:EnableMouse(true)
+        local cover = page:CreateTexture(nil, 'BACKGROUND'); cover:SetAllPoints(); cover:SetColorTexture(THEME.bg[1], THEME.bg[2], THEME.bg[3], 1)
+        panel.modulePages[m.id] = page
+        if m.Build then
+            local ok, err = pcall(m.Build, page, _G.NgcFarmAPI)
+            if not ok then
+                local l = label(page, '|cffff8a7aThis module failed to load:|r ' .. tostring(err), 22, -20, 980, 13)
+                if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r module ' .. m.id .. ': ' .. tostring(err)) end
+                page.error = l
+            end
+        end
+    end
+    page:Show()
+    if m.OnShow then pcall(m.OnShow, page) end
+    return page
+end
+
 function UI:PaintSidebar()
     if not panel or not panel.tabs then return end
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
+    for _, b in ipairs(panel.moduleButtons or {}) do UI.SetActive(b, b.moduleID ~= nil and panel.tab == 'module:' .. b.moduleID) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
     if panel.sessionButton then
@@ -622,9 +669,25 @@ end
 
 function UI:SelectTab(name)
     if not panel then return end
-    panel.tab = (name == 'history' or name == 'options') and name or 'farming'
+    local moduleID = type(name) == 'string' and name:match('^module:(.+)$')
+    local module = moduleID and ns.Modules and ns.Modules.Get(moduleID)
+    panel.tab = module and name or (name == 'history' or name == 'options') and name or 'farming'
     if panel.tab == 'history' then panel.history:Show() else panel.history:Hide() end
     if panel.tab == 'options' then panel.options:Show() else panel.options:Hide() end
+    for id, page in pairs(panel.modulePages or {}) do
+        if not (module and id == module.id) and page:IsShown() then
+            page:Hide()
+            local m = ns.Modules.Get(id)
+            if m and m.OnHide then pcall(m.OnHide, page) end
+        end
+    end
+    if module then
+        self:ShowModulePage(module)
+        for key, b in pairs(panel.tabs) do b:SetText('|cffd0d0d0' .. ({farming = 'Farming', history = 'History', options = 'Options'})[key] .. '|r') end
+        if panel.header then panel.header:SetText(module.name) end
+        self:PaintSidebar()
+        return
+    end
     local names = {farming = 'Farming', history = 'History', options = 'Options'}
     for key, b in pairs(panel.tabs) do
         b:SetText((key == panel.tab and '|cffd9a06b' or '|cffd0d0d0') .. names[key] .. '|r')
@@ -1120,6 +1183,7 @@ function UI:Refresh(background)
     UI.dirty=false
     if panel.tab=='history' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshHistory();return end
     if panel.tab=='options' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshOptions();return end
+    if panel.tab:find('^module:') then return end                 -- a module page is open
     local mode=currentMode()
     local perLoop=mode~='single'
     panel.kphLabel:SetText(perLoop and 'Kills/h (base)' or 'Kills/h (est.)')
@@ -1318,6 +1382,7 @@ local function setActive(b,on)
     if on then b.bg:Show();b.bar:Show() else b.bg:Hide();b.bar:Hide() end
 end
 UI.SetActive=setActive
+UI.NavButton=navButton
 
 UI.MIN_SCALE,UI.MAX_SCALE=.6,1.5
 -- Window scale (header slider), on top of the fit-to-screen scale. Saved.
@@ -1392,6 +1457,11 @@ function UI:CreatePanel()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.modeButtons[mode]=b
     end
+    -- Modules: separate addons that add a page here (Modules.lua, NgcFarmAPI).
+    section('Modules',-336)
+    panel.moduleButtons={}
+    panel.moduleEmpty=label(side,'No modules installed',28,-362,190,12);panel.moduleEmpty:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    panel.modulePages={}
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '2.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
 
@@ -1647,6 +1717,7 @@ function UI:CreatePanel()
     panel.scaleSlider:SetValueQuiet(scale)
     self:ApplyScale(scale)
     self:PaintSidebar()
+    self:ModulesChanged()
     if ns.History then ns.History.OnChange(function() UI:RefreshHistory() end) end
     if ns.Recorder then ns.Recorder.OnChange(function() UI.dirty=true end) end
 
@@ -1716,3 +1787,14 @@ events:SetScript('OnUpdate',function(_,dt)
     sinceRefresh=0
     UI:Refresh(true)
 end)
+
+-- The NgcFarm look for module addons (NgcFarmAPI.UI): same colours, fonts and controls.
+if type(_G.NgcFarmAPI) == 'table' then
+    _G.NgcFarmAPI.UI = {THEME = THEME, GOLD = gold, label = label, button = button, toggle = toggle, skin = skin,
+        tooltip = function(...) return tooltip(...) end, Money = ns.Money,
+        edit = function(parent, x, y, width)                       -- a text box (the internal one is numeric)
+            local e = edit(parent, x, y, width); try(e, 'SetNumeric', false); try(e, 'SetMaxLetters', 0); try(e, 'SetJustifyH', 'LEFT')
+            e:SetScript('OnEnterPressed', function(self) self:ClearFocus() end)
+            return e
+        end}
+end

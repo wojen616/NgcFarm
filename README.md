@@ -69,6 +69,13 @@ you are really making while you farm.
   farm marks only its own mobs. Estimates blend the recording with the database loot tables at
   your kill rate, weighted by the grade.
 
+**Modules** (sidebar → Modules)
+- Separate addons that add a page to NgcFarm, e.g. **NgcFarm Mailer**. A module lists
+  `## Dependencies: NgcFarm` and registers itself with `NgcFarmAPI.RegisterModule{id, name,
+  description, Build(page, api), OnShow(page)}`; `NgcFarmAPI.DB(id)` is its saved table,
+  `NgcFarmAPI.Open(id)` opens its page, `NgcFarmAPI.UI` gives the NgcFarm look (THEME, label,
+  button, toggle, edit, skin, tooltip, Money).
+
 **NgcFarm Downloader** (separate Windows tool, repo `ngcfarm_downloader`)
 - Keeps `SpotsExtra.lua` and `RouteData.lua` current (spawns, loot, farms), once a day or on
   demand, with backups and a summary of what changed; the main window shows when it last ran.
@@ -133,6 +140,7 @@ Main modules:
 | `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
 | `Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
+| `Modules.lua` | module registry and the global `NgcFarmAPI` |
 | `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
 
 ## Development
