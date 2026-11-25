@@ -136,6 +136,8 @@ end
 -- After /reload the main window may not have been opened yet: rebuild the last
 -- selected spot from saved settings so the map still has something to draw.
 function O:CurrentRow()
+    -- Right-click preview from the farm list: shown until the world map closes.
+    if self.previewRow then return self.previewRow end
     -- While recording: the recording so far (kills and sightings), never the chosen farm.
     local Rec = ns.Recorder
     if Rec and Rec.IsRecording() then
@@ -296,7 +298,7 @@ end
 
 function O:Refresh()
     self:HideAll()
-    if not self:IsEnabled() then return end
+    if not self:IsEnabled() and not self.previewRow then return end
     if not self.installed then self:Install() end
     local row = self:CurrentRow()
     if not row then return end
@@ -388,8 +390,46 @@ function O:Install()
     if type(hooksecurefunc) == 'function' and type(map.OnMapChanged) == 'function' then hooksecurefunc(map, 'OnMapChanged', refresh) end
     if type(map.HookScript) == 'function' then
         map:HookScript('OnShow', refresh)
-        map:HookScript('OnHide', function() O:HideAll() end)
+        map:HookScript('OnHide', function() O.previewRow = nil; O:HideAll() end)
     end
+end
+
+-- UI map id of a zone by its name (zones of Kalimdor and the Eastern Kingdoms).
+local zoneIDs
+function O.ZoneMapID(name)
+    if type(name) ~= 'string' or not (C_Map and type(C_Map.GetMapChildrenInfo) == 'function') then return nil end
+    if not zoneIDs then
+        zoneIDs = {}
+        for _, continent in ipairs({1414, 1415}) do
+            local ok, list = pcall(C_Map.GetMapChildrenInfo, continent, nil, true)
+            for _, info in ipairs(ok and type(list) == 'table' and list or {}) do
+                if type(info) == 'table' and info.name and info.mapID and (not zoneIDs[info.name] or info.mapType == 3) then
+                    zoneIDs[info.name] = info.mapID
+                end
+            end
+        end
+    end
+    return zoneIDs[name]
+end
+
+-- Right-click on a farm in the list: open the world map at its zone and draw its
+-- area (spawn circles / outline) without changing the chosen farm or the map setting.
+function O:Preview(row)
+    if type(row) ~= 'table' then return false end
+    self.previewRow = row
+    if not self.installed then self:Install() end
+    local map = _G.WorldMapFrame
+    local mapID = O.ZoneMapID(row.spot and row.spot.zone)
+    if map then
+        if not map:IsShown() then
+            if type(ToggleWorldMap) == 'function' then pcall(ToggleWorldMap)
+            elseif type(ShowUIPanel) == 'function' then pcall(ShowUIPanel, map)
+            else map:Show() end
+        end
+        if mapID and type(map.SetMapID) == 'function' then pcall(map.SetMapID, map, mapID) end
+    end
+    self:Refresh()
+    return true
 end
 
 --------------------------------------------------------------------------------

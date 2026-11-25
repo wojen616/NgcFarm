@@ -77,7 +77,7 @@ local function fresh()
     UIParent = CreateFrame(); Minimap = CreateFrame(); Minimap:SetSize(140, 140); GameTooltip = CreateFrame()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     function UnitLevel() return 60 end
-    C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function() return {skillLevel = 300, maxSkillLevel = 300} end}
+    C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function(id) if id == 393 or id == 2947 then return {skillLevel = 300, maxSkillLevel = 300} end; return {skillLevel = 0, maxSkillLevel = 0} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua',
         'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua'}) do
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
@@ -600,19 +600,21 @@ test('history tab lists sessions with totals and deletes a record', function()
     assert(h.rows[1]:IsShown() and h.summary:GetText():find('Sessions: 1', 1, true))
     panel.tabs.farming.scripts.OnClick()
     assert(panel.tab == 'farming' and not h:IsShown() and panel.rows[1]:IsShown())
-    -- No Skinning checkbox: persists, labels the results and hides the Skinning table.
+    -- Skinning switch above the list (grey = off): every farm valued as loot only, no Skinning table.
     panel.modeButtons.single.scripts.OnClick()
-    panel.noSkin:SetChecked(true); panel.noSkin.scripts.OnClick(panel.noSkin)
-    assert(NgcFarmDB.noSkinning == true and panel.status:GetText():find('(loot only)', 1, true))
+    local skinButton = panel.matButtons.skin
+    assert(skinButton:IsShown() and skinButton.on and not panel.matButtons.cloth.on, 'auto: Skinning learned, no Tailoring')
+    skinButton.scripts.OnClick(skinButton, 'LeftButton')
+    assert(NgcFarmDB.useSkinning == false and not skinButton.on and panel.status:GetText():find('All farms, loot only', 1, true))
     assert(not panel.groups.skin:IsShown() and panel.groups.loot:IsShown())
     assert(panel.detail:GetText():find('Loot only (no Skinning)', 1, true) and panel.rows[1].subtitle:GetText():find('Loot only', 1, true))
     panel.manual = true; panel.skill:SetText(''); ns.UI:Refresh()
     assert(panel.rows[1]:IsShown() and not panel.status:GetText():find('Skinning skill unavailable', 1, true))
-    panel.noSkin:SetChecked(false); panel.noSkin.scripts.OnClick(panel.noSkin)
-    assert(NgcFarmDB.noSkinning == false and panel.status:GetText():find('Skinning skill unavailable', 1, true))
-    panel.skill:SetText('300'); panel.noSkin:SetChecked(true); panel.modeButtons.ultimate.scripts.OnClick()
+    skinButton.scripts.OnClick(skinButton, 'RightButton')              -- back to automatic
+    assert(NgcFarmDB.useSkinning == nil and skinButton.on and panel.status:GetText():find('Skinning skill unavailable', 1, true))
+    panel.skill:SetText('300'); NgcFarmDB.useSkinning = false; panel.modeButtons.ultimate.scripts.OnClick()
     assert(panel.detail:GetText():find('Loot only (no Skinning)', 1, true) and not panel.groups.skin:IsShown())
-    panel.noSkin:SetChecked(false); panel.noSkin.scripts.OnClick(panel.noSkin)
+    NgcFarmDB.useSkinning = nil; ns.UI:Refresh()
 end)
 
 test('Auctionator price source: prices, ages, availability and status', function()
@@ -652,7 +654,8 @@ test('options tab holds every setting and switches the price source', function()
     local panel = ns.UI.panel
     panel.tabs.options.scripts.OnClick()
     assert(panel.tab == 'options' and panel.options:IsShown() and not panel.history:IsShown())
-    for _, key in ipairs({'vendor', 'noSkin', 'locked', 'map', 'minimap', 'fee'}) do assert(panel[key], key .. ' missing') end
+    for _, key in ipairs({'vendor', 'locked', 'map', 'minimap', 'fee'}) do assert(panel[key], key .. ' missing') end
+    assert(panel.noSkin == nil, 'No Skinning option removed (detected / switch above the list)')
     assert(panel.sourceButtons.blackthornes:GetText():find('» Blackthornes TS', 1, true))
     assert(panel.sourceNote:GetText():find('Auctionator: |cffff8a7anot loaded', 1, true))
     assert(panel.fee:GetText() == '5' and panel.areaYards:GetText() == '25')
@@ -697,6 +700,7 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(panel.listTabs.routes:IsShown() and panel.listTabs.custom:GetText():find('Custom (0)', 1, true))
     panel.listTabs.custom.scripts.OnClick()
     assert(NgcFarmDB.listTab == 'custom' and not panel.rows[1]:IsShown())
+    assert(not panel.matButtons.skin:IsShown() and not panel.matButtons.cloth:IsShown(), 'custom farms count both: no switches')
     assert(panel.detail:GetText():find('No recorded farms yet', 1, true))
     NgcFarmDB.customFarms[1] = {id = 7, name = 'Tanaris D1', zone = 'Tanaris', started = 1, map = 1, seconds = 1800, xp = 9000,
         kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}, {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}},
@@ -732,6 +736,7 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown(), 'X removes the farm')
     panel.listTabs.routes.scripts.OnClick()
     assert(NgcFarmDB.listTab == 'routes' and panel.rows[1]:IsShown() and not panel.rows[1].row.custom and not panel.rows[1].delete:IsShown())
+    assert(panel.matButtons.skin:IsShown() and panel.matButtons.cloth:IsShown())
     panel.tabs.options.scripts.OnClick()
     panel.recording:SetChecked(true); panel.recording.scripts.OnClick(panel.recording)
     assert(NgcFarmDB.recording == true)
@@ -771,6 +776,34 @@ test('recording deselects the chosen farm and brings it back after Stop', functi
     NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, 'routes'
     NgcFarmDB.recording = nil
     if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
+end)
+
+test('right-click on a farm previews its area on the world map without choosing it', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    mockWorldMap(); mapCenter = ns.RouteData.routes[113]
+    function WorldMapFrame:SetMapID(id) self.mapID = id end
+    NgcFarmDB.mode, NgcFarmDB.mapOverlay = 'single', false
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.listHint:GetText():find('right-click: map', 1, true))
+    local chosen = panel.selected
+    local b = panel.rows[2]
+    assert(b:IsShown() and b.row.spot.id ~= chosen)
+    local zone = b.row.spot.zone
+    C_Map.GetMapChildrenInfo = function(c)
+        if c == 1415 then return {{mapID = 1429, name = 'Elwynn Forest', mapType = 3}, {mapID = 1411, name = zone, mapType = 3}} end
+        return {}
+    end
+    WorldMapFrame:Hide(); WorldMapFrame.mapID = 1429
+    b.scripts.OnClick(b, 'RightButton')
+    assert(panel.selected == chosen, 'the chosen farm stays')
+    assert(WorldMapFrame:IsShown() and WorldMapFrame.mapID == 1411, 'map opened at the zone: ' .. tostring(WorldMapFrame.mapID))
+    assert(ns.MapOverlay.previewRow == b.row and ns.MapOverlay:CurrentRow() == b.row, 'drawn although the map setting is off')
+    WorldMapFrame:Hide(); WorldMapFrame.hooks.OnHide(WorldMapFrame)
+    assert(ns.MapOverlay.previewRow == nil and ns.MapOverlay:CurrentRow() ~= b.row, 'preview ends with the map')
 end)
 
 test('drop/spawn data line reads the last source check in local time', function()
@@ -1032,10 +1065,10 @@ test('2.0: NgcFarm takes over Skinning Gold saved data, sidebar, header and wind
     assert(row1.value:GetText():find('avg ' .. ns.Money(r.routeValue / r.routeKills) .. '/kill', 1, true), row1.value:GetText())
     -- Options use toggle switches that keep the knob in sync.
     panel.tabs.options.scripts.OnClick()
-    panel.noSkin:SetChecked(true)
-    assert(panel.noSkin.knob.point[3] == 'RIGHT')
-    panel.noSkin:SetChecked(false)
-    assert(panel.noSkin.knob.point[3] == 'LEFT')
+    panel.locked:SetChecked(true)
+    assert(panel.locked.knob.point[3] == 'RIGHT')
+    panel.locked:SetChecked(false)
+    assert(panel.locked.knob.point[3] == 'LEFT')
     -- Session window: font size and opacity from Options.
     assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
     ns.SessionHUD:Create(); ns.UI:RefreshOptions()
@@ -1155,16 +1188,21 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     SlashCmdList.NGCFARM('add 2318 4'); SlashCmdList.NGCFARM('add 4306 6')
     local s = ns.Session.Current()
     s.skinItems = {[2318] = 4}; s.clothItems = {[4306] = 6}; ns.Session.Invalidate()
-    NgcFarmDB.farmType = 'skin'; NgcFarmDB.noSkinning = false
+    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = true, false
     local r = ns.Session.GetReport()
     assert(r.showSkins and not r.showCloth and r.skinValue > 0 and r.clothValue == 0 and close(r.lootValue + r.skinValue, r.items))
-    NgcFarmDB.farmType = 'cloth'; ns.Session.Invalidate()
+    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = false, true; ns.Session.Invalidate()
     r = ns.Session.GetReport()
     assert(not r.showSkins and r.showCloth and r.skinValue == 0 and r.clothValue > 0 and close(r.lootValue + r.clothValue, r.items))
-    NgcFarmDB.farmType = 'both'; NgcFarmDB.noSkinning = true; ns.Session.Invalidate()
+    s.mode = 'custom'; ns.Session.Invalidate()
     r = ns.Session.GetReport()
-    assert(not r.showSkins and r.showCloth, 'No Skinning: leather is ordinary loot')
-    NgcFarmDB.farmType, NgcFarmDB.noSkinning = nil, false
+    assert(r.showSkins and r.showCloth, 'custom farms count Skinning and cloth both')
+    s.mode = nil
+    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = false, false; ns.Session.Invalidate()
+    r = ns.Session.GetReport()
+    assert(not r.showSkins and not r.showCloth, 'both off: leather and cloth are ordinary loot')
+    assert(R.FarmType() == 'both' and R.Matches({skin = {}, cloth = false}), 'both off: every farm, loot only')
+    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = nil, nil
     ns.Session.Finish()
     -- Window: farm type buttons in the sidebar.
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
@@ -1174,12 +1212,21 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     NgcFarmDB.mode = 'single'
     ns.UI:Toggle()
     local panel = ns.UI.panel
-    assert(panel.typeButtons.skin.bar.shown and not panel.typeButtons.cloth.bar.shown)
-    panel.typeButtons.cloth.scripts.OnClick()
-    assert(NgcFarmDB.farmType == 'cloth' and panel.typeButtons.cloth.bar.shown and panel.status:GetText():find('• Cloth', 1, true))
-    assert(panel.rows[1].row.spot.cloth)
-    panel.typeButtons.skin.scripts.OnClick()
-    assert(NgcFarmDB.farmType == 'skin')
+    assert(panel.typeButtons == nil, 'no Farm type section in the sidebar')
+    local mb = panel.matButtons
+    assert(mb.skin.on and not mb.cloth.on and panel.status:GetText():find('• Skinning |', 1, true), panel.status:GetText())
+    mb.cloth.scripts.OnClick(mb.cloth, 'LeftButton')
+    assert(NgcFarmDB.useCloth == true and mb.cloth.on and panel.status:GetText():find('• Skinning + Cloth', 1, true))
+    mb.skin.scripts.OnClick(mb.skin, 'LeftButton')
+    assert(NgcFarmDB.useSkinning == false and panel.status:GetText():find('• Cloth |', 1, true) and panel.rows[1].row.spot.cloth)
+    mb.skin.scripts.OnClick(mb.skin, 'RightButton'); mb.cloth.scripts.OnClick(mb.cloth, 'RightButton')
+    assert(NgcFarmDB.useSkinning == nil and NgcFarmDB.useCloth == nil and R.FarmType() == 'skin')
+    -- Tailoring learned: cloth farms come on by themselves.
+    local trade = C_TradeSkillUI.GetProfessionInfoBySkillLineID
+    C_TradeSkillUI.GetProfessionInfoBySkillLineID = function(id) if id == 197 then return {skillLevel = 150, maxSkillLevel = 225} end return trade(id) end
+    R.ResetProfessions()
+    assert(R.FarmType() == 'both' and R.Professions().tailoring == 150)
+    C_TradeSkillUI.GetProfessionInfoBySkillLineID = trade; R.ResetProfessions()
     -- Session window XP/h line can be hidden.
     ns.SessionHUD:Create(); panel.tabs.options.scripts.OnClick()
     assert(panel.hudXP:GetChecked())

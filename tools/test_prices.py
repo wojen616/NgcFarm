@@ -254,7 +254,7 @@ class PricesTest(unittest.TestCase):
             function M:CreateTexture() return CreateFrame() end
             UIParent=CreateFrame();Minimap=CreateFrame();Minimap:SetSize(140,140);GameTooltip=CreateFrame()
             function UnitLevel() return 38 end
-            C_TradeSkillUI={GetProfessionInfoBySkillLineID=function() return {skillLevel=185,maxSkillLevel=225} end}
+            C_TradeSkillUI={GetProfessionInfoBySkillLineID=function(id) if id==393 or id==2947 then return {skillLevel=185,maxSkillLevel=225} end return {skillLevel=0,maxSkillLevel=0} end}
         ''')
         self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", (ROOT / 'UI.lua').read_text(encoding='utf-8'))
         self.lua.execute('''

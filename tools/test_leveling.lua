@@ -491,7 +491,7 @@ end)
 test('every mob on the Single Mob and Extended Farm lists gets the X', function()
     local M = ns.MobMarkers
     player.level, player.max = 59, 200000
-    C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function() return {skillLevel = 300, maxSkillLevel = 300} end}
+    C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function(id) if id == 393 or id == 2947 then return {skillLevel = 300, maxSkillLevel = 300} end; return {skillLevel = 0, maxSkillLevel = 0} end}
     function UnitPosition() return 0, 0, 0, 5 end           -- far from every farm: no help from position
     NgcFarmDB.killsPerHour = 1000; NgcFarmDB.routeNPCs = nil; NgcFarmDB.showLocked = false
     ns.Session.Start(true)

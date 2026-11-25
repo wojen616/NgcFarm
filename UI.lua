@@ -425,13 +425,37 @@ function UI:RefreshHistory()
     if #list == 0 then h.empty:Show() else h.empty:Hide() end
 end
 
+-- Skinning / Tailoring switches above the list (hidden on the Custom tab: custom farms count both).
+function UI:PaintMaterials(custom)
+    local skinOn,clothOn=ns.Recommendations.Wants()
+    for key,b in pairs(panel.matButtons or {}) do
+        if custom then b:Hide() else
+            b:Show()
+            local on=key=='skin' and skinOn or key=='cloth' and clothOn
+            b.on=on
+            if b.icon then
+                try(b.icon,'SetDesaturated',not on)
+                try(b.icon,'SetVertexColor',on and 1 or .45,on and 1 or .45,on and 1 or .45,on and 1 or .8)
+            end
+            UI.Skin(b,on and {.16,.11,.08,1} or THEME.control,on and {gold[1],gold[2],gold[3],1} or THEME.controlEdge)
+        end
+    end
+end
+
+-- After a Skinning / Tailoring switch: new list, markers, session window.
+function UI:FarmTypeChanged()
+    panel.selected=nil
+    if ns.MobMarkers then ns.MobMarkers:InvalidateList();ns.MobMarkers:NearbyRoute(true);ns.MobMarkers:RefreshPlates() end
+    if ns.Session and ns.Session.Invalidate then ns.Session.Invalidate() end
+    if ns.SessionHUD then ns.SessionHUD:Refresh() end
+    panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
+end
+
 function UI:PaintSidebar()
     if not panel or not panel.tabs then return end
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
-    local farmType = ns.Recommendations.FarmType()
-    for key, b in pairs(panel.typeButtons or {}) do UI.SetActive(b, key == farmType) end
     if panel.mapButton then panel.mapButton:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled() and true or false) end
     if panel.sessionButton then
         local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
@@ -516,8 +540,7 @@ function UI:CreateOptions()
     check('vendor','Vendor prices only',-128,'Value everything at vendor sell prices (ignores the AH).')
 
     heading('RESULTS',-172)
-    check('noSkin','No Skinning (loot only)',-198,'Corpse loot only: no Skinning materials and no Skinning skill required.')
-    check('locked','Show unavailable',-228,'Also list spots and routes you cannot use yet, with the reason.')
+    check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
 
     heading('MAP DRAWING',-272)
     check('map','World map / OpenMap',-298,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
@@ -590,7 +613,6 @@ function UI:CreateOptions()
     label(o,'Total only',858,-634,120,14)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
-    panel.noSkin:SetChecked(NgcFarmDB.noSkinning==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
     panel.map:SetChecked(NgcFarmDB.mapOverlay==true)
     panel.minimap:SetChecked(NgcFarmDB.minimapRoute==true)
@@ -885,9 +907,10 @@ function UI:Refresh(background)
     panel.listTitle:SetText(perLoop and 'FARM AREAS' or 'FARMING SPOTS')
     if perLoop then panel.listTitle:Hide();panel.listTabs.routes:Show();panel.listTabs.custom:Show()
     else panel.listTitle:Show();panel.listTabs.routes:Hide();panel.listTabs.custom:Hide() end
+    self:PaintMaterials(custom)
     panel.listTabs.routes:SetText((custom and '|cffd0d0d0' or '|cffd9a06b')..'Farm areas|r')
     panel.listTabs.custom:SetText((custom and '|cffd9a06b' or '|cffd0d0d0')..'Custom ('..#(ns.Recorder and ns.Recorder.List() or {})..')|r')
-    panel.listHint:SetText(custom and 'Recorded farms, current prices' or perLoop and 'Expected gold/hour for the whole area' or 'Loot value × availability')
+    panel.listHint:SetText((custom and 'Recorded farms, current prices' or perLoop and 'Expected gold/hour per area' or 'Loot value × availability')..'  •  right-click: map')
     for _,entry in ipairs(modes) do
         panel.modeButtons[entry[1]]:SetText((mode==entry[1] and '|cffd9a06b' or '|cffd0d0d0')..entry[2]..'|r')
     end
@@ -913,8 +936,8 @@ function UI:Refresh(background)
     if not measured then NgcFarmDB.killsPerHour=kph end
     local options={fee=NgcFarmDB.fee,killsPerHour=kph,mode=mode,observed=NgcFarmDB.useObserved==true,farmType=ns.Recommendations.FarmType(),
         vendorOnly=panel.vendor:GetChecked() and true or false,showLocked=panel.locked:GetChecked() and true or false,
-        noSkinning=panel.noSkin:GetChecked() and true or false}
-    NgcFarmDB.noSkinning,NgcFarmDB.vendorOnly,NgcFarmDB.showLocked=options.noSkinning,options.vendorOnly,options.showLocked
+        noSkinning=ns.Recommendations.NoSkinning()}
+    NgcFarmDB.vendorOnly,NgcFarmDB.showLocked=options.vendorOnly,options.showLocked
     if ns.MobMarkers and ns.MobMarkers.InvalidateList then ns.MobMarkers:InvalidateList() end
     local rows
     if custom then
@@ -933,8 +956,8 @@ function UI:Refresh(background)
     local locked=0
     for _,r in ipairs(rows) do if not r.eligible then locked=locked+1 end end
     panel.status:SetText(string.format('%s | %s | %s • %s%s | %d %s%s | AH cut %.0f%%',
-        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,ns.Recommendations.FARM_TYPE_NAMES[options.farmType],
-        options.noSkinning and ' (loot only)' or '',#rows-locked,custom and 'custom farms' or perLoop and 'routes' or 'spots',
+        panel.manual and 'Manual profile' or 'Your character',profile.faction or '?',modeName,ns.Recommendations.FarmLabel(),
+        '',#rows-locked,custom and 'custom farms' or perLoop and 'routes' or 'spots',
         options.showLocked and string.format(' + %d unavailable',locked) or '',NgcFarmDB.fee*100))
     if profile.skill==nil and not options.noSkinning and options.farmType~='cloth' then panel.status:SetText('Skinning skill unavailable. Enter it manually (0 = profession not learned).') end
     local selected
@@ -1042,7 +1065,10 @@ function UI:ListRow(i)
     b.delete:SetScript('OnEnter',function(self) tooltip(self,'Delete this custom farm',{'Removes the recording from the list.'}) end)
     b.delete:SetScript('OnLeave',function() GameTooltip:Hide() end)
     b.value=label(b,'',10,-70,276,13)
-    b:SetScript('OnClick',function(self)
+    try(b,'RegisterForClicks','LeftButtonUp','RightButtonUp')
+    b:SetScript('OnClick',function(self,mouse)
+        -- Right-click: preview the farm's area on the world map (the choice stays as it is).
+        if mouse=='RightButton' then if self.row and ns.MapOverlay then ns.MapOverlay:Preview(self.row) end return end
         if ns.Recorder and ns.Recorder.IsRecording() then return end   -- no farm can be chosen while recording
         if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
     end)
@@ -1145,25 +1171,6 @@ function UI:CreatePanel()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.modeButtons[mode]=b
     end
-    -- Farm type: which farms are listed and marked.
-    section('Farm type',-336)
-    panel.typeButtons={}
-    for i,t in ipairs(ns.Recommendations.FARM_TYPES) do
-        local b=navButton(side,ns.Recommendations.FARM_TYPE_NAMES[t],-356-(i-1)*34,function()
-            NgcFarmDB.farmType=t;panel.selected=nil
-            if panel.tab~='farming' then UI:SelectTab('farming') end
-            if ns.MobMarkers then ns.MobMarkers:InvalidateList();ns.MobMarkers:NearbyRoute(true);ns.MobMarkers:RefreshPlates() end
-            if ns.SessionHUD then ns.SessionHUD:Refresh() end
-            panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
-        end)
-        b:SetScript('OnEnter',function(self)
-            tooltip(self,ns.Recommendations.FARM_TYPE_NAMES[t],{t=='skin' and 'Skinnable mobs: loot plus Skinning materials (needs Skinning).'
-                or t=='cloth' and 'Humanoids that drop cloth: corpse loot only, no Skinning needed.'
-                or 'Both kinds of farms; Skinning materials count where the mob can be skinned.'})
-        end)
-        b:SetScript('OnLeave',function() GameTooltip:Hide() end)
-        panel.typeButtons[t]=b
-    end
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '2.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
 
@@ -1228,17 +1235,55 @@ function UI:CreatePanel()
     button(body,'My Character',536,-85,128,function() panel.manual=false;UI:Refresh() end)
     button(body,'Calculate',678,-85,108,function() UI:Refresh() end)
     panel.status=label(body,'',24,-157,980,13)
-    panel.listTitle=label(body,'FARMING SPOTS',24,-186,296,14);panel.listTitle:SetTextColor(unpack(gold))
+    panel.listTitle=label(body,'FARMING SPOTS',24,-186,220,14);panel.listTitle:SetTextColor(unpack(gold))
     panel.listTabs={}
-    panel.listTabs.routes=button(body,'Farm areas',22,-180,146,function()
+    panel.listTabs.routes=button(body,'Farm areas',22,-180,112,function()
         NgcFarmDB.listTab='routes';panel.selected=nil;panel.listScroll:SetVerticalScroll(0);UI:Refresh()
     end)
-    panel.listTabs.custom=button(body,'Custom (0)',172,-180,146,function()
+    panel.listTabs.custom=button(body,'Custom (0)',138,-180,112,function()
         NgcFarmDB.listTab='custom';panel.selected=nil;panel.listScroll:SetVerticalScroll(0);UI:Refresh()
     end)
     panel.listTabs.custom:SetScript('OnEnter',function(self) tooltip(self,'Custom farms',{'Farms you recorded yourself (Options → Experimental).'}) end)
     panel.listTabs.custom:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.listHint=label(body,'Loot value × availability',24,-208,296,12);panel.listHint:SetTextColor(.58,.58,.6)
+    -- Skinning / Tailoring switches: coloured = counted, grey = off. Left-click toggles,
+    -- right-click goes back to automatic (detected from your professions).
+    panel.matButtons={}
+    for i,entry in ipairs({{'skin','useSkinning','Interface\\Icons\\INV_Misc_Pelt_Wolf_01','Skinning',
+            'Skinnable farms with Skinning materials.','Off: Skinning farms are hidden and every farm is valued as corpse loot only.'},
+        {'cloth','useCloth','Interface\\Icons\\Trade_Tailoring','Tailoring (cloth)',
+            'Humanoid farms that drop cloth (corpse loot).','Off: cloth farms are hidden.'}}) do
+        local key,field=entry[1],entry[2]
+        local b=CreateFrame('Button',nil,body,'BackdropTemplate')
+        b:SetSize(26,25);b:SetPoint('TOPLEFT',258+(i-1)*31,-180)
+        skin(b,THEME.control,THEME.controlEdge)
+        if type(b.CreateTexture)=='function' then
+            b.icon=b:CreateTexture(nil,'ARTWORK');b.icon:SetPoint('TOPLEFT',3,-3);b.icon:SetPoint('BOTTOMRIGHT',-3,3)
+            try(b.icon,'SetTexture',entry[3]);try(b.icon,'SetTexCoord',.08,.92,.08,.92)
+        end
+        try(b,'RegisterForClicks','LeftButtonUp','RightButtonUp')
+        b:SetScript('OnClick',function(self,mouse)
+            if mouse=='RightButton' then NgcFarmDB[field]=nil
+            else
+                local skinOn,clothOn=ns.Recommendations.Wants()
+                NgcFarmDB[field]=not (key=='skin' and skinOn or key=='cloth' and clothOn)
+            end
+            UI:FarmTypeChanged()
+            if try(self,'IsMouseOver') then local fn=try(self,'GetScript','OnEnter');if fn then fn(self) end end
+        end)
+        b:SetScript('OnEnter',function(self)
+            local skinOn,clothOn=ns.Recommendations.Wants()
+            local on=key=='skin' and skinOn or key=='cloth' and clothOn
+            local p=ns.Recommendations.Professions()
+            local learned=key=='skin' and p.skinning or p.tailoring
+            tooltip(self,entry[4]..(on and ' |cff8bd5ab(on)|r' or ' |cff8f8f94(off)|r'),{entry[5],entry[6],
+                (NgcFarmDB[field]==nil and 'Automatic: ' or 'Set by you (right-click: automatic). Detected: ')
+                    ..(learned and learned>0 and ('learned, '..learned) or learned==0 and 'not learned' or (key=='skin' and 'unknown (on)' or 'not learned')),
+                'Custom farms always count both.'})
+        end)
+        b:SetScript('OnLeave',function() GameTooltip:Hide() end)
+        panel.matButtons[key]=b
+    end
 
     panel.rows={}
     local listScroll=CreateFrame('ScrollFrame',nil,body,'UIPanelScrollFrameTemplate')

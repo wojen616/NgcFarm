@@ -1,5 +1,16 @@
 # NgcFarm changelog
 
+## 2.8.0 (2026-11-25)
+- Skinning and Tailoring are detected from your character: Skinning farms when Skinning is
+  learned (or the client does not tell), cloth farms when Tailoring is learned.
+- Options "No Skinning (loot only)" and the sidebar "Farm type" section are gone. Instead two
+  icons beside Farm areas / Custom switch Skinning and Tailoring (coloured = on, grey = off;
+  left-click toggles, right-click back to automatic). Skinning off hides Skinning farms and values
+  everything as corpse loot; both off lists every farm as loot only. Custom farms always count
+  both (no switches on the Custom tab; their sessions show Skins and Cloth).
+- Right-click a farm in the list: the world map opens at its zone with the farm's spawn area
+  drawn (circles / outline) - a preview that keeps the chosen farm and the map setting.
+
 ## 2.7.0 (2026-11-25)
 - Custom farms: remove a mob (X) in the recording summary before saving, or later in the
   Custom tab. Its kills, spawn points and sightings go, and its share of the loot (by the
