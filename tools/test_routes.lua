@@ -723,6 +723,29 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     panel.tabs.farming.scripts.OnClick()
 end)
 
+test('recording deselects the chosen farm and brings it back after Stop', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.recording = 'ultimate', 'routes', true
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    local b = panel.rows[2]
+    b.scripts.OnClick(b)
+    local chosen = b.row.spot.id
+    assert(panel.selected == chosen and b.selected:IsShown())
+    assert(ns.Recorder:Start(), 'recording starts')
+    assert(panel.selected == nil and not b.selected:IsShown(), 'no farm selected while recording')
+    assert(panel.detail:GetText():find('Recording a custom farm', 1, true), panel.detail:GetText())
+    panel.rows[3].scripts.OnClick(panel.rows[3])
+    assert(panel.selected == nil, 'a farm cannot be chosen while recording')
+    ns.Recorder:Stop()
+    assert(not ns.Recorder.IsRecording() and panel.selected == chosen and panel.rows[2].selected:IsShown(), 'choice restored')
+    NgcFarmDB.recording = nil
+    if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
+end)
+
 test('drop/spawn data line reads the last source check in local time', function()
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     date = os.date

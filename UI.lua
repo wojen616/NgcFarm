@@ -949,6 +949,15 @@ function UI:Refresh(background)
     panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),shown*94))
     if #rows>shown then panel.listHint:SetText(string.format('Top %d of %d  •  ',shown,#rows)..panel.listHint:GetText()) end
     panel.listScroll:SetVerticalScroll(math.min(panel.listScroll:GetVerticalScroll(),math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())))
+    -- Recording a custom farm: no farm is selected or used (the choice comes back after Stop).
+    if ns.Recorder and ns.Recorder.IsRecording() then
+        if panel.selected then panel.selectedBeforeRec=panel.selected end
+        panel.selected=nil
+        for _,b in ipairs(panel.rows) do b.selected:Hide() end
+        self:Details(nil,'Recording a custom farm.\n\nNo farm is selected while recording: the session, the map and the nameplate marks follow only the mobs you kill now. Press Stop in the Session window to save the recording and choose a farm again.')
+        return
+    end
+    if panel.selectedBeforeRec then panel.selected,panel.selectedBeforeRec=panel.selectedBeforeRec,nil end
     if not selected and panel.selected then
         for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
     end
@@ -1004,6 +1013,7 @@ function UI:ListRow(i)
     b.delete:SetScript('OnLeave',function() GameTooltip:Hide() end)
     b.value=label(b,'',10,-70,276,13)
     b:SetScript('OnClick',function(self)
+        if ns.Recorder and ns.Recorder.IsRecording() then return end   -- no farm can be chosen while recording
         if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
     end)
     panel.rows[i]=b

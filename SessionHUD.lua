@@ -122,8 +122,12 @@ function HUD:ShowDetails(owner, r)
         if type(tip.AddDoubleLine) == 'function' then tip:AddDoubleLine(left, right, .7, .7, .72, red or 1, green or 1, blue or 1)
         else tip:AddLine(left .. ': ' .. right) end
     end
-    local ok, _, spot = pcall(function() return ns.MobMarkers:NearbyRoute() end)
-    if ok and type(spot) == 'table' and spot.name then row('Farm', spot.name .. (spot.zone and (' (' .. spot.zone .. ')') or ''), .85, .63, .42) end
+    if ns.Recorder and ns.Recorder.IsRecording() then
+        row('Farm', 'Custom (recording)', 1, .36, .36)              -- no chosen farm while recording
+    else
+        local ok, _, spot = pcall(function() return ns.MobMarkers:NearbyRoute() end)
+        if ok and type(spot) == 'table' and spot.name then row('Farm', spot.name .. (spot.zone and (' (' .. spot.zone .. ')') or ''), .85, .63, .42) end
+    end
     row('Status', (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  ' .. elapsed(r.elapsed))
     row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
     row('Total', money(r.total), 1, .86, .53)

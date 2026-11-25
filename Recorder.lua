@@ -94,6 +94,7 @@ end
 
 function R.RefreshViews()
     if ns.MobMarkers then ns.MobMarkers:RefreshPlates() end
+    if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end   -- deselect / reselect the chosen farm
     if ns.MapOverlay then
         ns.MapOverlay:Refresh()
         if ns.MapOverlay.mini then ns.MapOverlay.mini.last = nil end
@@ -125,7 +126,8 @@ function R.LiveRow()
     if not current then return nil end
     local now = call(GetTime) or 0
     if live and live.rec == current and liveAt and now >= liveAt and now - liveAt < 2 then return live end
-    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = 'Recording', zone = current.zone or '?'},
+    local first = current.kills[1] and current.kills[1].name
+    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
         custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)}}
     liveAt = now
     return live
@@ -341,6 +343,20 @@ function R.SpawnPoints(kills, sightings)
     return points
 end
 
+-- A custom farm is named after the first mob killed while recording ("Scorpid Hunter",
+-- then "Scorpid Hunter 2" ...); without kills: zone and start time.
+function R.FarmName(rec, farms, stamp)
+    local first = rec.kills[1] and rec.kills[1].name
+    if type(first) ~= 'string' or first == '' or first == '?' then
+        return (rec.zone or 'Custom farm') .. ' ' .. tostring(stamp)
+    end
+    local taken = {}
+    for _, f in ipairs(farms or {}) do taken[f.name] = true end
+    local name, n = first, 1
+    while taken[name] do n = n + 1; name = first .. ' ' .. n end
+    return name
+end
+
 function R:Save(rec, s)
     local hasItems = false
     local items = {}
@@ -365,7 +381,7 @@ function R:Save(rec, s)
     NgcFarmDB.customNextID = id + 1
     local started = rec.startedAt or call(time) or 0
     local stamp = type(date) == 'function' and date('%d.%m %H:%M', started) or tostring(started)
-    local farm = {id = id, name = (rec.zone or 'Custom farm') .. ' ' .. stamp, created = call(time) or 0, started = started,
+    local farm = {id = id, name = R.FarmName(rec, farms, stamp), created = call(time) or 0, started = started,
         zone = rec.zone, map = rec.map, seconds = math.max(1, math.floor(rec.seconds + .5)),
         xp = math.max(0, (s and s.xp or 0) - rec.xpStart), coins = math.max(0, (s and s.copper or 0) - rec.copperStart),
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the

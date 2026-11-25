@@ -559,6 +559,9 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(farm.sightingCount == 2 and farm.seen[1].count == 1 and farm.path == nil and farm.kills[1].t == nil, 'compact save')
     assert(farm.items[2318] == 6 and farm.items[2589] == nil and farm.xp == 300, 'only what was gained while recording')
     assert(farm.npcs[1].name == 'Stonetusk Boar' and farm.npcs[1].count == 5 and farm.npcs[2].count == 1)
+    assert(farm.name == farm.kills[1].name and farm.name ~= '', 'named after the first mob killed: ' .. tostring(farm.name))
+    assert(Rec.FarmName({kills = {{name = farm.name}}}, farms, 'x') == farm.name .. ' 2', 'a second recording of that mob')
+    assert(Rec.FarmName({kills = {}, zone = 'Elwynn Forest'}, farms, '25.11 01:00') == 'Elwynn Forest 25.11 01:00', 'no kills: zone and time')
     -- Spawn points: kills and sightings of one mob at the same spot merge; the boar 40 yd away is its own.
     assert(#farm.spawns == 3, 'spawn points: ' .. #farm.spawns)
     for _, p in ipairs(farm.spawns) do if p.id == 113 and p.x == farm.kills[1].x then assert(p.kills == 4 and p.seen == 1) end end

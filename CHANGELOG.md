@@ -1,5 +1,12 @@
 # NgcFarm changelog
 
+## 2.5.6 (2026-11-25)
+- Recording deselects the chosen farm: no highlighted farm, the details say a custom farm
+  is being recorded and farms cannot be picked until Stop, which brings the previous
+  choice back. The session hover card shows "Custom (recording)" instead of a nearby farm.
+- A recorded farm is named after the first mob killed ("Scorpid Hunter", then
+  "Scorpid Hunter 2"); without kills it is still zone + start time. Existing farms keep their names.
+
 ## 2.5.5 (2026-11-25)
 - Collapsed session bar also shows the kill count and keeps the Rec / Stop button
   (as a pictogram) when recording is enabled; the bar is a little wider (290).
