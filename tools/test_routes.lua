@@ -1375,12 +1375,15 @@ test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowdin
     local free = {[0] = 10, 6, 0, 0, 4}
     C_Container = {GetContainerNumFreeSlots = function(bag) return free[bag], bag == 4 and 512 or 0 end}  -- bag 4: herb bag
     assert(W.FreeSlots() == 16, 'profession bags do not count')
+    assert(W.Bags() == nil, 'bag space check is off by default')
+    NgcFarmDB.bagCheck = true
     clock = 1000; S.Start(true); W.Activity(clock)
     W.SampleBags(1000); free[0] = 6; W.SampleBags(1300)            -- 4 slots in 5 min
     local b = W.Bags()
     assert(b.free == 12 and math.abs(b.perMinute - .8) < 1e-9 and math.abs(b.minutes - 15) < 1e-9 and not b.warn)
     free[0] = 2; free[1] = 0; W.SampleBags(1600)                    -- 2 left, 8 slots in 10 min
     b = W.Bags(); assert(b.warn and b.free == 2, 'warn near full')
+    NgcFarmDB.bagCheck = nil
     -- Idle: 3 min without kills, loot or combat pauses and does not count the idle time.
     clock = 1600; W.Activity(1600)
     assert(not W.CheckIdle(1700))

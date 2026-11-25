@@ -344,6 +344,8 @@ test('session window shows bags, crowding and auto-pause', function()
     SlashCmdList.NGCFARM('hud')
     local f = ns.SessionHUD.frame
     f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not f.watch:IsShown(), 'bag space check is off by default')
+    NgcFarmDB.bagCheck = true; f.scripts.OnUpdate(f, 1)
     assert(f.watch:IsShown() and f.watch:GetText():find('Bags: 2 free', 1, true), tostring(f.watch:GetText()))
     assert(f.watch:GetText():find('ff8a7a', 1, true), 'two free slots: warning colour')
     for i = 1, 6 do W.TappedByOthers() end
@@ -358,7 +360,7 @@ test('session window shows bags, crowding and auto-pause', function()
     f.scripts.OnUpdate(f, 1)
     assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight or loot', 1, true))
     SlashCmdList.NGCFARM('stop')
-    C_Container = nil
+    C_Container = nil; NgcFarmDB.bagCheck = nil
 end)
 
 test('HUD pause, resume, stop and XP line', function()

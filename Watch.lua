@@ -32,7 +32,10 @@ function W.FreeSlots()
 end
 
 local samples = {}
+-- Options -> "Bag space" (off by default): no sampling and nothing shown while off.
+function W.BagsOn() return db().bagCheck == true end
 function W.SampleBags(t)
+    if not W.BagsOn() then return end
     local free = W.FreeSlots()
     if not free then return end
     t = t or now()
@@ -43,6 +46,7 @@ function W.ResetBags() samples = {} end
 
 -- {free, perMinute (slots filled per minute), minutes (until full), warn}
 function W.Bags()
+    if not W.BagsOn() then return nil end
     local free = W.FreeSlots()
     if not free then return nil end
     local first, last = samples[1], samples[#samples]
