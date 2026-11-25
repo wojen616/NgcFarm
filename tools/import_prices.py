@@ -142,7 +142,7 @@ def render(data):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('input', type=Path)
-    parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'ImportedPrices.lua')
+    parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1] / 'Data' / 'ImportedPrices.lua')
     args = parser.parse_args()
     raw = args.input.read_bytes()
     data = extract(parse_saved(raw.decode('utf-8-sig')))

@@ -7,6 +7,13 @@ from import_prices import parse_saved, extract
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def source(name):
+    """An addon Lua file by name, from Core/, Data/ or UI/."""
+    path = next((ROOT / d / name for d in ('Core', 'Data', 'UI') if (ROOT / d / name).exists()), ROOT / name)
+    return path.read_text(encoding='utf-8')
+
+
 class PricesTest(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
@@ -23,8 +30,7 @@ class PricesTest(unittest.TestCase):
             LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
         ''')
         for name in ('ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua', 'Core.lua'):
-            source = (ROOT / name).read_text(encoding='utf-8')
-            self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source)
+            self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source(name))
         self.lua.execute("frame.event(frame, 'ADDON_LOADED', 'NgcFarm')")
 
     def test_real_import(self):
@@ -257,7 +263,7 @@ class PricesTest(unittest.TestCase):
             function UnitLevel() return 38 end
             C_TradeSkillUI={GetProfessionInfoBySkillLineID=function(id) if id==393 or id==2947 then return {skillLevel=185,maxSkillLevel=225} end return {skillLevel=0,maxSkillLevel=0} end}
         ''')
-        self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", (ROOT / 'UI.lua').read_text(encoding='utf-8'))
+        self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source('UI.lua'))
         self.lua.execute('''
             ns.UI:CreateMinimap()
             assert(NgcFarmMinimapButton and NgcFarmMinimapButton.point)

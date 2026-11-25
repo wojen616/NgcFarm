@@ -760,7 +760,7 @@ function R.Grade(kills, seconds)
     return R.GRADES[#R.GRADES]
 end
 function R.GradeIcon(grade, size)
-    return '|TInterface\\AddOns\\NgcFarm\\grade_' .. grade.key .. '.tga:' .. (size or 14) .. ':' .. (size or 14) .. '|t'
+    return '|TInterface\\AddOns\\NgcFarm\\Media\\grade_' .. grade.key .. '.tga:' .. (size or 14) .. ':' .. (size or 14) .. '|t'
 end
 
 -- A list/detail row for the UI, valued with current prices (loot per hour).

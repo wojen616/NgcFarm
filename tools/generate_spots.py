@@ -32,7 +32,7 @@ import update_data as up  # noqa: E402
 
 ROOT = TOOLS.parent
 OUT_JSON = TOOLS / 'spots_generated.json'
-OUT_LUA = ROOT / 'SpotsExtra.lua'
+OUT_LUA = ROOT / 'Data' / 'SpotsExtra.lua'
 DEFAULT_ADDONS = Path('D:/World of Warcraft/_forever_/Interface/AddOns')
 MIN_SPAWNS, MIN_SHARE, MIN_CLUSTER = 12, 0.8, 15
 # Cloth for tailoring/AH: Linen, Wool, Silk, Mageweave, Runecloth, Felcloth.

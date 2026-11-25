@@ -1,26 +1,26 @@
 ## Interface: 16001
 ## Title: NgcFarm
-## IconTexture: Interface\AddOns\NgcFarm\icon
+## IconTexture: Interface\AddOns\NgcFarm\Media\icon
 ## Notes: Farming companion: best skinning/loot farms for your character, real gold/h and XP/h, history, farm areas on the map. Prices from Blackthornes TS, Auctionator or TradeSkillMaster.
-## Version: 2.11.0
+## Version: 2.11.1
 ## Category: Professions
 ## OptionalDeps: Blackthornes_TS, Auctionator, TradeSkillMaster, OpenMap
 ## SavedVariables: NgcFarmDB, SkinningGoldDB
 
-ImportedPrices.lua
-Prices.lua
-SpotsExtra.lua
-Recommendations.lua
-RouteData.lua
-Routes.lua
-Leveling.lua
-History.lua
-Recorder.lua
-Tracker.lua
-Core.lua
-Watch.lua
-MobMarkers.lua
-SessionHUD.lua
-MapOverlay.lua
-Modules.lua
-UI.lua
+Data\ImportedPrices.lua
+Core\Prices.lua
+Data\SpotsExtra.lua
+Core\Recommendations.lua
+Data\RouteData.lua
+Core\Routes.lua
+Core\Leveling.lua
+Core\History.lua
+Core\Recorder.lua
+Core\Tracker.lua
+Core\Core.lua
+Core\Watch.lua
+UI\MobMarkers.lua
+UI\SessionHUD.lua
+UI\MapOverlay.lua
+Core\Modules.lua
+UI\UI.lua

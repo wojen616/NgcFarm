@@ -82,8 +82,8 @@ class MobMarkersTest(unittest.TestCase):
                 assert(kind==2);tooltipHooks=tooltipHooks+1;tooltipCallback=fn
             end}
         ''')
-        for file in ('SpotsExtra.lua', 'MobMarkers.lua'):
-            self.lua.execute("assert(loadstring(...))('NgcFarm',ns)", (ROOT / file).read_text(encoding='utf-8'))
+        for folder, file in (('Data', 'SpotsExtra.lua'), ('UI', 'MobMarkers.lua')):
+            self.lua.execute("assert(loadstring(...))('NgcFarm',ns)", (ROOT / folder / file).read_text(encoding='utf-8'))
         self.lua.execute("for _,f in ipairs(frames) do if f.events.PLAYER_LOGIN then markerEvents=f end end")
 
     def test_all_database_creatures_match_by_id_not_name_or_selection(self):

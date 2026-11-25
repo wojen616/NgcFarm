@@ -3,9 +3,12 @@
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
 local loadchunk = loadstring or load
 
-local function read(name)
-    local f = assert(io.open(ROOT .. '/' .. name, 'rb'))
-    local text = f:read('*a'); f:close(); return text
+local function read(name)   -- an addon file by name, from Core/, Data/ or UI/
+    for _, dir in ipairs({'Core/', 'Data/', 'UI/'}) do
+        local f = io.open(ROOT .. '/' .. dir .. name, 'rb')
+        if f then local text = f:read('*a'); f:close(); return text end
+    end
+    error('addon file not found: ' .. name)
 end
 
 local function fresh()
