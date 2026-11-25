@@ -64,6 +64,6 @@ ns.Spots = {
     {id=7458,name='Ice Thistle Yeti',zone='Winterspring', spawnCount=40,min=55,max=56,x=52.4,y=32.4,
         note='Skinnable humanoid. Includes selected drops; coin and rare equipment are excluded.',
         loot={item(8146,'Wicked Claw',1,.049),item(8952,'Roasted Quail',1,.046),
-            item(8766,'Morning Glory Dew',1,.024),item(13446,'Major Healing Potion',1,.019),item(13443,'Superior Mana Potion',1,.0098)},
+            item(8766,'Morning Glory Dew',1,.024),item(13446,'Major Healing Potion',1,.019)},
         skin={leather(8170,.5),leather(4304,.43),leather(8171,.04),leather(8169,.03)}},
 }

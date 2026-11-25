@@ -540,6 +540,8 @@ function UI:CreateOptions()
     check('vendor','Vendor prices only',-128,'Value everything at vendor sell prices (ignores the AH).')
 
     heading('RESULTS',-172)
+    check('fallback','Price fallback',-228,'An item your price source has no price for takes the next source that has one: TSM, then Auctionator, then Blackthornes TS; vendor price last.',
+        function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end)
     check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
 
     heading('MAP DRAWING',-272)
@@ -573,7 +575,7 @@ function UI:CreateOptions()
     heading('YOUR DATA',-402)
     check('measuredKPH','Use my kill rate',-428,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-458,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC).',
+    check('observedDrops','Use my drop rates',-458,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
         function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
     panel.calibrationNote=note('',52,-490,940)
 
@@ -614,6 +616,7 @@ function UI:CreateOptions()
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
+    panel.fallback:SetChecked(NgcFarmDB.priceFallback~=false)
     panel.map:SetChecked(NgcFarmDB.mapOverlay==true)
     panel.minimap:SetChecked(NgcFarmDB.minimapRoute==true)
     panel.recording:SetChecked(NgcFarmDB.recording==true)

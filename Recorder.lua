@@ -123,6 +123,7 @@ function R:Stop(keepSession, ask)
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
     local summary = ask and ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    R.LearnRespawns(current.kills)        -- respawn timers are learned whether or not the farm is saved
     local farm
     if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
     current = nil
@@ -218,6 +219,34 @@ function R:RecordKill(key, id, name, byGUID)
     return true
 end
 
+-- Loot per mob (readable GUIDs only): what each corpse offered, each item of a corpse
+-- counted once (re-opening it adds nothing), so removing a mob later takes exactly its loot.
+function R:LootFrom(guid, npc, itemID, quantity, isCoins)
+    local rec = current
+    if not rec or not npc or not (itemID or isCoins) then return end
+    rec.mobLoot = rec.mobLoot or {}
+    rec.lootNpc = rec.lootNpc or {}
+    rec.lootNpc[guid] = npc
+    local key = guid .. ':' .. (isCoins and 'coins' or itemID)
+    rec.mobLoot[key] = math.max(rec.mobLoot[key] or 0, quantity or 1)
+end
+
+-- {[npc] = {items = {[itemID] = n}, coins = copper}} from a recording's per-corpse loot.
+function R.MobLoot(rec)
+    local out = {}
+    for key, n in pairs(rec.mobLoot or {}) do
+        local guid, what = key:match('^(.*):([^:]+)$')
+        local npc = guid and rec.lootNpc and rec.lootNpc[guid]
+        if npc then
+            local e = out[npc] or {items = {}, coins = 0}
+            out[npc] = e
+            if what == 'coins' then e.coins = e.coins + n
+            else local id = tonumber(what); if id then e.items[id] = (e.items[id] or 0) + n end end
+        end
+    end
+    return next(out) and out or nil
+end
+
 -- Corpses in the open loot window, by GUID; target as the fallback when GUIDs are hidden.
 function R:OnLoot()
     if not (current and running()) then return end
@@ -226,12 +255,21 @@ function R:OnLoot()
     local count = call(GetNumLootItems) or 0
     for slot = 1, (public(count) and tonumber(count) or 0) do
         local sources = {call(GetLootSourceInfo, slot)}
+        local link = call(GetLootSlotLink, slot)
+        local itemID = public(link) and tonumber(tostring(link or ''):match('item:(%d+)')) or nil
+        local coins = nil
+        if not itemID and call(GetLootSlotType, slot) == 2 and ns.Tracker and ns.Tracker.ParseCoins then
+            local text = select(2, call(GetLootSlotInfo, slot))
+            coins = public(text) and type(text) == 'string' and ns.Tracker.ParseCoins(text) or nil
+        end
         for i = 1, #sources, 2 do
             local guid = sources[i]
             if type(guid) == 'string' and public(guid) then
                 found = true
                 local id = M and M:NPCID(guid)
                 if id then
+                    local quantity = sources[i + 1]
+                    self:LootFrom(guid, id, itemID, coins or (public(quantity) and tonumber(quantity)) or 1, coins ~= nil)
                     local name = npcName(id)
                     if not name then
                         local targetGUID = call(UnitGUID, 'target')
@@ -307,6 +345,7 @@ function R:CheckDeath(unit)
     local denied = call(UnitIsTapDenied, unit)
     if public(denied) and denied == true then return false end
     if call(UnitIsPlayer, unit) == true then return false end
+    if ns.Tracker and ns.Tracker.WasEngaged and not ns.Tracker.WasEngaged(unit) then return false end   -- only mobs you fought
     local M = ns.MobMarkers
     local id = M and M.UnitNPCID and M:UnitNPCID(unit)
     if not id then return false end
@@ -389,6 +428,35 @@ function R.FarmName(rec, farms, stamp)
     return name
 end
 
+-- Respawns from a recording: consecutive kills of one NPC at the same spot (within
+-- SPAWN_MERGE yards) give the time it took to come back. Returns the intervals learned.
+function R.LearnRespawns(kills)
+    local T = ns.Tracker
+    if not (T and T.LearnRespawn) then return 0 end
+    local byNpc = {}
+    for _, k in ipairs(kills or {}) do
+        if k.id and k.id ~= 0 and k.x and k.t then
+            local list = byNpc[k.id] or {}; byNpc[k.id] = list; list[#list + 1] = k
+        end
+    end
+    local learned = 0
+    for npc, list in pairs(byNpc) do
+        table.sort(list, function(a, b) return a.t < b.t end)
+        for i = 2, #list do
+            local b = list[i]
+            for j = i - 1, 1, -1 do                                    -- the last earlier kill at this spot
+                local a = list[j]
+                if (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then
+                    if T.LearnRespawn(npc, b.t - a.t) then learned = learned + 1 end
+                    break
+                end
+            end
+        end
+    end
+    if learned > 0 and ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
+    return learned
+end
+
 -- The farm a recording makes (not stored yet; R.Commit stores it). nil: nothing recorded.
 function R.Build(rec, s)
     local hasItems = false
@@ -418,7 +486,7 @@ function R.Build(rec, s)
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
         -- path and the raw sightings are summarised (walked yards, sighting count).
         kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
-        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
+        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings), mobLoot = R.MobLoot(rec)}
     return farm
 end
 
@@ -466,7 +534,17 @@ function R.RemoveNPC(farm, key)
     for _, n in ipairs(farm.npcs or {}) do if npcKey(n) == key then listed = true end end
     for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
     if removed == 0 and not listed then return false end
-    if removed > 0 and total > 0 then
+    local exact = type(farm.mobLoot) == 'table' and farm.mobLoot[key]
+    if exact then
+        -- Loot recorded per corpse: take exactly what this mob dropped.
+        for itemID, n in pairs(exact.items or {}) do
+            local left = (farm.items and farm.items[itemID] or 0) - n
+            if farm.items then farm.items[itemID] = left >= .05 and left or nil end
+        end
+        farm.coins = math.max(0, (farm.coins or 0) - (exact.coins or 0))
+        if total > 0 then farm.xp = math.floor((farm.xp or 0) * (1 - removed / total) + .5) end
+        farm.mobLoot[key] = nil
+    elseif removed > 0 and total > 0 then
         local counts = {}
         for _, k in ipairs(kills) do local kk = npcKey(k); counts[kk] = (counts[kk] or 0) + 1 end
         local drops = {}

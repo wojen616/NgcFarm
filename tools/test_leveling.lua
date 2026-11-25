@@ -318,6 +318,22 @@ test('removing a mob shares the loot by the database drop tables', function()
     assert(not R.RemoveNPC(farm, 525), 'already gone')
     local row = R.Evaluate((function() farm.id = 1; farm.name = 'x'; return farm end)(), {fee = .05})
     assert(row.routeKills == 3 and #row.members == 1, 'the estimate is recalculated without it')
+    -- Loot recorded per corpse: removing a mob takes exactly what it dropped.
+    local rec = {lootNpc = {}, mobLoot = {}}
+    local function from(guid, npc, item, n, coins)
+        rec.lootNpc[guid] = npc; local k = guid .. ':' .. (coins and 'coins' or item); rec.mobLoot[k] = math.max(rec.mobLoot[k] or 0, n)
+    end
+    from('G1', 113, 2318, 2); from('G1', 113, 2318, 2)          -- reopened: once
+    from('G2', 113, 2318, 1); from('G2', 113, nil, 30, true); from('G3', 525, 2318, 3); from('G3', 525, 5469, 1)
+    local mob = R.MobLoot(rec)
+    assert(mob[113].items[2318] == 3 and mob[113].coins == 30 and mob[525].items[2318] == 3 and mob[525].items[5469] == 1)
+    local exact = {kills = {{id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'}, {id = 525, name = 'Mangy Wolf'}},
+        npcs = {{id = 113, name = 'Stonetusk Boar', count = 2}, {id = 525, name = 'Mangy Wolf', count = 1}},
+        items = {[2318] = 6, [5469] = 1}, coins = 50, xp = 300, seconds = 600, mobLoot = mob}
+    assert(R.RemoveNPC(exact, 525))
+    assert(exact.items[2318] == 3 and exact.items[5469] == nil and exact.coins == 50 and exact.xp == 200, 'exact loot removed')
+    assert(exact.mobLoot[525] == nil and exact.mobLoot[113])
+    assert(R.RemoveNPC(exact, 113) and exact.items[2318] == nil and exact.coins == 20)
 end)
 
 test('HUD pause, resume, stop and XP line', function()
@@ -598,6 +614,8 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     function UnitIsDead(u) return units[u] and units[u].dead or false end
     function UnitIsTapDenied(u) return units[u] and units[u].denied or false end
     assert(not Rec:CheckDeath('nameplate64'))
+    function UnitThreatSituation(_, u) return (u == 'nameplate64' or u == 'nameplate65') and 1 or nil end
+    ns.Tracker.Engage('nameplate64'); ns.Tracker.Engage('nameplate65')     -- you fought them
     units.nameplate64.dead = true
     assert(Rec:CheckDeath('nameplate64') and not Rec:CheckDeath('nameplate64'))
     plate('nameplate65', 113, 'Stonetusk Boar', 6); guids.nameplate65 = 'Creature-0-1-2-3-113-FFFF'

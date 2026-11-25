@@ -622,8 +622,12 @@ test('Auctionator price source: prices, ages, availability and status', function
     assert(P.Source() == 'blackthornes')
     local bts = P.Market(8170)
     NgcFarmDB.priceSource = 'auctionator'
-    local price, err = P.Market(8170)
-    assert(price == nil and err == 'auctionator-unavailable', 'no silent fallback to Blackthornes')
+    local price, meta = P.Market(8170)
+    assert(price == bts and meta.fallback and meta.source:find('(fallback)', 1, true), 'falls back to Blackthornes, marked')
+    NgcFarmDB.priceFallback = false
+    local err
+    price, err = P.Market(8170)
+    assert(price == nil and err == 'auctionator-unavailable', 'fallback off: no price')
     assert(P.DataStatus().unavailable and not P.SourceAvailable('auctionator'))
     local ages = {[8170] = 0, [2318] = 3}
     Auctionator = {API = {v1 = {
@@ -906,29 +910,42 @@ test('real gold: coins from chat, corpse loot vs Skinning, kills and busy time',
     assert(rate == 1 and trials == 1 and qty == 1)
     -- Re-opening the same corpse after Skinning is not a new kill.
     ev('LOOT_OPENED'); assert(s.kills == 1)
-    -- Nameplate deaths: the corpse already looted is not counted again, a mob killed but never
-    -- looted is, a mob tagged by someone else is not; hidden GUIDs count each death once.
-    local saved = {UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue}
+    -- Nameplate deaths of mobs you fought: the corpse already looted is not counted again, a mob
+    -- killed but never looted is; tagged by someone else or killed by a guard next to you is not;
+    -- a one-shot target counts; hidden GUIDs count each death once.
+    local saved = {UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue, UnitThreatSituation, UnitIsUnit}
     local plateGUID = {nameplate1 = 'Creature-0-1-2-3-113-00A1', nameplate2 = 'Creature-0-1-2-3-113-00B2',
-        nameplate3 = 'Creature-0-1-2-3-113-00C3', nameplate4 = 'secret'}
-    function UnitIsDead(u) return plateGUID[u] ~= nil end
+        nameplate3 = 'Creature-0-1-2-3-113-00C3', nameplate4 = 'secret', nameplate5 = 'Creature-0-1-2-3-113-00E5',
+        nameplate6 = 'Creature-0-1-2-3-113-00F6'}
+    local dead, threat, target = {nameplate1 = true, nameplate3 = true}, {}, nil
+    function UnitIsDead(u) return dead[u] == true end
     function UnitIsTapDenied(u) return u == 'nameplate3' end
     function UnitIsPlayer() return false end
     function UnitGUID(u) return plateGUID[u] end
+    function UnitThreatSituation(_, u) return threat[u] end
+    function UnitIsUnit(a, b) return a == 'target' and b == target end
     function issecretvalue(v) return v == 'secret' end
     ev('NAME_PLATE_UNIT_REMOVED', 'nameplate1'); assert(s.kills == 1, 'looted corpse counted once')
-    ev('UNIT_HEALTH', 'nameplate2'); ev('UNIT_HEALTH', 'nameplate2'); assert(s.kills == 2 and S.GetReport().kills == 2)
+    threat.nameplate2 = 1; ev('UNIT_HEALTH', 'nameplate2')                 -- fighting it
+    dead.nameplate2 = true; ev('UNIT_HEALTH', 'nameplate2'); ev('UNIT_HEALTH', 'nameplate2')
+    assert(s.kills == 2 and S.GetReport().kills == 2)
     ev('NAME_PLATE_UNIT_REMOVED', 'nameplate3'); assert(s.kills == 2, 'tagged by someone else')
-    ev('UNIT_HEALTH', 'nameplate4'); assert(S.GetReport().kills == 3 and s.hiddenDeaths == 1, 'hidden GUID death')
-    ev('NAME_PLATE_UNIT_ADDED', 'nameplate4'); ev('UNIT_HEALTH', 'nameplate4')
-    assert(S.GetReport().kills == 4, 'a new mob on the same nameplate slot')
-    UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue = unpack(saved)
+    ev('UNIT_HEALTH', 'nameplate5'); dead.nameplate5 = true; ev('UNIT_HEALTH', 'nameplate5')
+    assert(s.kills == 2, 'killed next to you by a guard: never fought')
+    target = 'nameplate6'; dead.nameplate6 = true; ev('UNIT_HEALTH', 'nameplate6')
+    assert(s.kills == 3, 'one-shot target counts')
+    threat.nameplate4 = 1; ev('UNIT_HEALTH', 'nameplate4'); dead.nameplate4 = true; ev('UNIT_HEALTH', 'nameplate4')
+    assert(S.GetReport().kills == 4 and s.hiddenDeaths == 1, 'hidden GUID death')
+    dead.nameplate4 = nil; ev('NAME_PLATE_UNIT_ADDED', 'nameplate4'); ev('UNIT_HEALTH', 'nameplate4')
+    dead.nameplate4 = true; ev('UNIT_HEALTH', 'nameplate4')
+    assert(S.GetReport().kills == 5, 'a new mob on the same nameplate slot')
+    UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue, UnitThreatSituation, UnitIsUnit = unpack(saved)
     s.hiddenDeaths = nil
     -- Paused sessions do not count.
     S.Pause(); coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot 5 Gold'); assert(s.copper == 37)
     S.Finish()
     local e = ns.History.List()[1]
-    assert(e.coins == 37 and e.kills == 2 and e.skinValue == r.skinValue and e.total == r.total, 'kills ' .. tostring(e.kills))
+    assert(e.coins == 37 and e.kills == 3 and e.skinValue == r.skinValue and e.total == r.total, 'kills ' .. tostring(e.kills))
 end)
 
 test('your drop rates blend into the baseline and kill rates calibrate the rankings', function()
@@ -1119,7 +1136,10 @@ test('TradeSkillMaster price source: TSM_API prices, app data age, price key and
     assert(#got == 3 and P.tsmDownloads.realm == now - 7200 and P.tsmDownloads.region == now - 200000)
     NgcFarmDB.priceSource = 'tsm'; NgcFarmDB.tsmPrice = nil
     P.InvalidateStatus()
+    NgcFarmDB.priceFallback = false
     assert(P.Market(8170) == nil and select(2, P.Market(8170)) == 'tsm-unavailable' and P.DataStatus().unavailable)
+    NgcFarmDB.priceFallback = nil
+    assert(P.Market(8170) and select(2, P.Market(8170)).fallback, 'TSM missing: the next source with a price')
     local asked = {}
     TSM_API = {GetCustomPriceValue = function(key, itemString)
         asked[#asked + 1] = key .. '|' .. itemString
@@ -1263,6 +1283,27 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(hf.xp.point[3] < xpY and hf.height > height, 'no overlap after wrapping')
     hf.split.GetStringHeight = nil
     NgcFarmDB.farmType = nil
+end)
+
+test('respawn timers learned from recordings shorten the route model', function()
+    local T, Rec = ns.Tracker, ns.Recorder
+    NgcFarmDB.observed = nil
+    -- Two boars at two spots; each killed again 90 s and 120 s later; a 30 s repeat is ignored.
+    local kills = {{id = 113, x = 0, y = 0, t = 0}, {id = 113, x = 100, y = 0, t = 10}, {id = 113, x = 2, y = 1, t = 90},
+        {id = 113, x = 101, y = 0, t = 130}, {id = 113, x = 101, y = 1, t = 160}, {id = 525, x = 500, y = 0, t = 5}}
+    assert(Rec.LearnRespawns(kills) == 2)
+    assert(T.ObservedRespawn(113) == 90 and select(2, T.ObservedRespawn(113)) == 2 and T.ObservedRespawn(525) == nil)
+    local base = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    ns.Routes.ClearCache()
+    local mine = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000, observed = true})
+    local boarBase
+    for _, n in ipairs(base.order) do if n.npc == 113 then boarBase = n.baseRespawn end end
+    assert(boarBase and boarBase > 90, 'baseline boar respawn ' .. tostring(boarBase))
+    assert(mine.cycleSeconds <= base.cycleSeconds and mine.perHour >= base.perHour, 'shorter respawn: no slower loop')
+    for _, n in ipairs(mine.order) do if n.npc == 113 then assert(n.respawn == 90) end end
+    ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    for _, n in ipairs(base.order) do if n.npc == 113 then assert(n.respawn == n.baseRespawn, 'off again without the option') end end
+    NgcFarmDB.observed = nil
 end)
 
 test('no Blizzard-only actions: the combat log event is never registered', function()

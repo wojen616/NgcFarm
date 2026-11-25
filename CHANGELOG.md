@@ -1,5 +1,16 @@
 # NgcFarm changelog
 
+## 2.9.0 (development)
+- Recordings keep the loot per mob (when the corpse is readable): removing a mob from a custom
+  farm takes exactly what it dropped (items and coins); other mobs fall back to the drop tables.
+- Kills count only mobs you fought (on your threat table, targeting you or your target, and not
+  tapped by others): a mob killed next to you by a guard or another player no longer counts.
+- Respawn timers from your recordings (time between two kills at one spawn) replace the Classic
+  baseline when shorter, with "Use my drop rates" on.
+- Ice Thistle Yeti: Superior Mana Potion (<1%) removed to match the source.
+- Price fallback (Options, on by default): an item your price source has no price for takes the
+  next source that has one - TSM, Auctionator, Blackthornes TS - then the vendor price.
+
 ## 2.8.0 — milestone (2026-11-25)
 - Skinning and Tailoring are detected from your character: Skinning farms when Skinning is
   learned (or the client does not tell), cloth farms when Tailoring is learned.

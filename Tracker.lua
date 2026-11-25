@@ -185,6 +185,28 @@ local function samples()
 end
 
 local killed = {}        -- GUID -> true once counted as a kill (loot window or nameplate death)
+-- Respawn timers seen in your recordings: the shortest time between two kills of the
+-- same mob at the same spawn point is an upper bound of its respawn (it was back by
+-- then). Kept per NPC in NgcFarmDB.observed[npc].respawn = {best = s, samples = n};
+-- used (with "Use my drop rates") when it is shorter than the Classic baseline.
+T.MIN_RESPAWN, T.MAX_RESPAWN, T.RESPAWN_SAMPLES = 60, 3600, 2
+function T.LearnRespawn(npc, seconds)
+    if not number(seconds) or seconds < T.MIN_RESPAWN or seconds > T.MAX_RESPAWN then return false end
+    local o = observedEntry(npc)
+    if not o then return false end
+    local r = type(o.respawn) == 'table' and o.respawn or {samples = 0}
+    r.best = math.min(r.best or math.huge, math.floor(seconds + .5))
+    r.samples = (r.samples or 0) + 1
+    o.respawn = r
+    return true
+end
+function T.ObservedRespawn(npc)
+    local d = db()
+    local o = d and type(d.observed) == 'table' and d.observed[npc]
+    local r = o and type(o.respawn) == 'table' and o.respawn
+    if r and number(r.best) and (r.samples or 0) >= T.RESPAWN_SAMPLES then return r.best, r.samples end
+end
+
 -- Kills of a session: corpses looted and nameplate deaths, each GUID once. With
 -- hidden GUIDs the two cannot be matched, so the larger of the two counts is used.
 function T.SessionKills(s)
@@ -196,7 +218,32 @@ end
 -- Kills from nameplates: a mob whose nameplate turns dead while tagged by you (not
 -- tap-denied) counts even if you never loot it. (The combat log is off limits to
 -- addons on this client.) Each GUID once; with hidden GUIDs each nameplate death once.
+-- Only mobs you fought count: a nameplate unit is "engaged" once it is in combat with
+-- you (on your threat table or targeting you) or is your target. A mob killed next to
+-- you by a guard or another player never gets there.
 local deadUnits = {}
+local engaged = {}        -- GUID or nameplate token -> true
+function T.Engage(unit)
+    if type(unit) ~= 'string' or call(UnitIsDead, unit) == true or call(UnitIsPlayer, unit) == true then return false end
+    local fought = call(UnitIsUnit, 'target', unit) == true
+    if not fought then
+        local threat = call(UnitThreatSituation, 'player', unit)
+        fought = public(threat) and threat ~= nil
+    end
+    if not fought then fought = call(UnitIsUnit, unit .. 'target', 'player') == true end
+    if not fought then return false end
+    engaged[unit] = true
+    local guid = call(UnitGUID, unit)
+    if type(guid) == 'string' and public(guid) then engaged[guid] = true end
+    return true
+end
+function T.WasEngaged(unit)
+    if engaged[unit] then return true end
+    local guid = call(UnitGUID, unit)
+    if type(guid) == 'string' and public(guid) and engaged[guid] then return true end
+    -- One-shot kills: no health update before death, but it is your target.
+    return call(UnitIsUnit, 'target', unit) == true
+end
 function T:CheckDeath(unit)
     local s = session()
     if not s or not running() or type(unit) ~= 'string' or deadUnits[unit] then return false end
@@ -206,6 +253,7 @@ function T:CheckDeath(unit)
     local denied = call(UnitIsTapDenied, unit)
     if public(denied) and denied == true then return false end
     if call(UnitIsPlayer, unit) == true then return false end
+    if not T.WasEngaged(unit) then return false end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] then return false end
@@ -216,7 +264,7 @@ function T:CheckDeath(unit)
     end
     return true
 end
-function T.ResetPlate(unit) deadUnits[unit] = nil end
+function T.ResetPlate(unit) deadUnits[unit] = nil; engaged[unit] = nil end
 
 function T.AddSample(s, report)
     local kills = report and number(report.kills) and report.kills or T.SessionKills(s)
@@ -384,7 +432,7 @@ end
 -- Events ---------------------------------------------------------------------
 local events = CreateFrame('Frame')
 for _, event in ipairs({'LOOT_OPENED', 'LOOT_CLOSED', 'PLAYER_REGEN_DISABLED', 'PLAYER_REGEN_ENABLED',
-    'NAME_PLATE_UNIT_ADDED', 'NAME_PLATE_UNIT_REMOVED'}) do
+    'NAME_PLATE_UNIT_ADDED', 'NAME_PLATE_UNIT_REMOVED', 'PLAYER_TARGET_CHANGED'}) do
     pcall(events.RegisterEvent, events, event)
 end
 -- Spell casts of the player only (all units' casts would fire constantly).
@@ -403,7 +451,11 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     elseif event == 'NAME_PLATE_UNIT_ADDED' then T.ResetPlate(unit)
     elseif event == 'NAME_PLATE_UNIT_REMOVED' then T:CheckDeath(unit); T.ResetPlate(unit)
     elseif event == 'UNIT_HEALTH' then
-        if type(unit) == 'string' and unit:find('^nameplate') then T:CheckDeath(unit) end
+        if type(unit) == 'string' and unit:find('^nameplate') then
+            if not engaged[unit] then T.Engage(unit) end
+            T:CheckDeath(unit)
+        end
+    elseif event == 'PLAYER_TARGET_CHANGED' then T.Engage('target')
     elseif unit == 'player' and isSkinning(spellID) then
         if event == 'UNIT_SPELLCAST_START' then T.SetBusy('cast', true)
         else
@@ -431,5 +483,5 @@ end)
 
 -- Test hooks.
 T._events = events
-function T._Reset() seen, pending, lastSkinCast, killed, deadUnits = {}, {}, -math.huge, {}, {}; busy = {combat = false, cast = false, loot = false} end
+function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged = {}, {}, -math.huge, {}, {}, {}; busy = {combat = false, cast = false, loot = false} end
 function T._SkinCast(t) lastSkinCast = t or now() end

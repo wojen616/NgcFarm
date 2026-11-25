@@ -409,7 +409,12 @@ function Routes.Evaluate(spot, profile, options)
     local values, cache = {}, {}
     local core = ns.RouteData.coreRadius or 300
     local anchorCore, coreAll, candidates = {}, {}, {}
+    local T = ns.Tracker
     for _, node in ipairs(nodes) do
+        -- Respawn: the Classic baseline, or your recorded one when shorter ("Use my drop rates").
+        node.baseRespawn = node.baseRespawn or node.respawn
+        local seen = options.observed and T and T.ObservedRespawn and T.ObservedRespawn(node.npc)
+        node.respawn = seen and seen < node.baseRespawn and seen or node.baseRespawn
         local v = npcValue(node.npc, level, skill, options, cache)
         values[node.npc] = v or nil
         if v and v.eligible then
