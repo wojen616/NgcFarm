@@ -34,11 +34,17 @@ function O:SetRadius(yards)
 end
 
 -- A filled round spot with a ring border (squares where textures are missing).
+-- Texture, colour and size are set only when they change (the minimap redraws
+-- up to 10 times a second while you move).
 local function area(t, color, size, texture)
-    if type(t.SetVertexColor) == 'function' then
-        t:SetTexture(texture or CIRCLE); t:SetVertexColor(color[1], color[2], color[3], color[4])
-    else t:SetColorTexture(color[1], color[2], color[3], color[4]) end
-    t:SetSize(size, size)
+    texture = texture or CIRCLE
+    if t._areaColor ~= color or t._areaTexture ~= texture then
+        if type(t.SetVertexColor) == 'function' then
+            t:SetTexture(texture); t:SetVertexColor(color[1], color[2], color[3], color[4])
+        else t:SetColorTexture(color[1], color[2], color[3], color[4]) end
+        t._areaColor, t._areaTexture = color, texture
+    end
+    if t._areaSize ~= size then t:SetSize(size, size); t._areaSize = size end
 end
 
 -- Style (Options -> Map drawing): 'outline' (default) - one connected outline
@@ -102,7 +108,8 @@ local function edge(owner, frame, index, ax, ay, bx, by, anchor, thickness, rela
     local l = owner.lines[index]
     if not l then l = frame:CreateLine(nil, 'OVERLAY'); owner.lines[index] = l end
     local c = anchor and ANCHOR_EDGE or OTHER_EDGE
-    l:SetColorTexture(c[1], c[2], c[3], c[4]); l:SetThickness(thickness)
+    if l._edgeColor ~= c then l:SetColorTexture(c[1], c[2], c[3], c[4]); l._edgeColor = c end
+    if l._edgeThickness ~= thickness then l:SetThickness(thickness); l._edgeThickness = thickness end
     l:SetStartPoint(relative, frame, ax, ay); l:SetEndPoint(relative, frame, bx, by); l:Show()
     return true
 end
@@ -113,7 +120,8 @@ local function spawnArea(owner, frame, index, size, anchor, ...)
     if not ring then ring = frame:CreateTexture(nil, 'OVERLAY'); owner.rings[index] = ring end
     area(fill, anchor and ANCHOR or OTHER, size)
     area(ring, anchor and ANCHOR_EDGE or OTHER_EDGE, size, RING)
-    for _, t in ipairs({fill, ring}) do t:ClearAllPoints(); t:SetPoint('CENTER', frame, ...); t:Show() end
+    fill:ClearAllPoints(); fill:SetPoint('CENTER', frame, ...); fill:Show()
+    ring:ClearAllPoints(); ring:SetPoint('CENTER', frame, ...); ring:Show()
 end
 
 function O:IsEnabled()
@@ -526,10 +534,14 @@ function O:UpdateMinimap(force)
     local facing = rotate and type(GetPlayerFacing) == 'function' and GetPlayerFacing() or 0
     if secret(facing) or type(facing) ~= 'number' then facing = 0 end
     local radius = minimapRadius(map)
-    -- Redraw only after moving about a yard or turning a little.
-    local key = table.concat({math.floor(px + .5), math.floor(py + .5), math.floor(facing * 50 + .5), radius, map:GetWidth(), tostring(row)}, ':')
-    if not force and m.last == key then return end
-    m.last = key
+    -- Redraw only after moving about a yard or turning a little (compared field by
+    -- field: no key string or table is built 10 times a second).
+    local kx, ky, kf, kw = math.floor(px + .5), math.floor(py + .5), math.floor(facing * 50 + .5), map:GetWidth()
+    local k = m.key
+    if not force and m.last and k and k[1] == kx and k[2] == ky and k[3] == kf and k[4] == radius and k[5] == kw and k[6] == row then return end
+    if not k then k = {}; m.key = k end
+    k[1], k[2], k[3], k[4], k[5], k[6] = kx, ky, kf, radius, kw, row
+    m.last = (m.last or 0) + 1
     if not m.frame then m.frame = CreateFrame('Frame', nil, map) end
     local f = m.frame
     f:ClearAllPoints(); f:SetAllPoints(map); f:SetFrameLevel(map:GetFrameLevel() + 5); f:Show()
@@ -542,19 +554,22 @@ function O:UpdateMinimap(force)
         local lines = 0
         for _, l in ipairs(m.pins) do l:Hide() end
         for _, l in ipairs(m.rings) do l:Hide() end
-        local function place(x, y)
-            local dx, dy = py - y, px - x
-            if rotate then dx, dy = dx * cos - dy * sin, dx * sin + dy * cos end
-            local nx, ny = dx / radius, dy / radius
-            local within = square and math.max(math.abs(nx), math.abs(ny)) <= 1 or (nx * nx + ny * ny) <= 1
-            return within and {nx * half, -ny * half} or false
-        end
+        -- Reused buffers: minimap position of every outline corner and whether it is on the minimap.
+        local xs, ys, on = m.xs or {}, m.ys or {}, m.on or {}
+        m.xs, m.ys, m.on = xs, ys, on
         for _, poly in ipairs(O.Outlines(row, list, O.Radius())) do
-            local pts = {}
-            for i, p in ipairs(poly) do pts[i] = place(p[1], p[2]) end
-            for i = 1, #pts do
-                local a, b = pts[i], pts[i % #pts + 1]
-                if a and b and edge(m, f, lines + 1, a[1], a[2], b[1], b[2], poly.anchor, 2, 'CENTER') then lines = lines + 1 end
+            local n = #poly
+            for i = 1, n do
+                local p = poly[i]
+                local dx, dy = py - p[2], px - p[1]
+                if rotate then dx, dy = dx * cos - dy * sin, dx * sin + dy * cos end
+                local nx, ny = dx / radius, dy / radius
+                on[i] = (square and math.max(math.abs(nx), math.abs(ny)) <= 1 or (nx * nx + ny * ny) <= 1) and true or false
+                xs[i], ys[i] = nx * half, -ny * half
+            end
+            for i = 1, n do
+                local j = i % n + 1
+                if on[i] and on[j] and edge(m, f, lines + 1, xs[i], ys[i], xs[j], ys[j], poly.anchor, 2, 'CENTER') then lines = lines + 1 end
             end
         end
         for i = lines + 1, #m.lines do m.lines[i]:Hide() end

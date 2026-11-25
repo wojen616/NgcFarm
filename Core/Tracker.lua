@@ -237,6 +237,24 @@ function T.Engage(unit)
     if type(guid) == 'string' and public(guid) then engaged[guid] = true end
     return true
 end
+-- From UNIT_HEALTH (every health change of every nameplate): a unit that is not
+-- engaged yet is checked again at most every ENGAGE_RECHECK seconds;
+-- UNIT_THREAT_LIST_UPDATE and target changes catch the moment in between.
+T.ENGAGE_RECHECK = .5
+local engageCheckedAt = {}  -- nameplate token -> GetTime of the last failed check
+function T.EngageThrottled(unit, t)
+    t = t or now()
+    local last = engageCheckedAt[unit]
+    if last and t >= last and t - last < T.ENGAGE_RECHECK then return false end
+    if T.Engage(unit) then engageCheckedAt[unit] = nil; return true end
+    engageCheckedAt[unit] = t
+    return false
+end
+function T.ForgetEngaged()
+    for key in pairs(engaged) do
+        if type(key) == 'string' and not key:find('^nameplate') then engaged[key] = nil end
+    end
+end
 function T.WasEngaged(unit)
     if engaged[unit] then return true end
     local guid = call(UnitGUID, unit)
@@ -271,7 +289,7 @@ function T:CheckDeath(unit)
     end
     return true
 end
-function T.ResetPlate(unit) deadUnits[unit] = nil; engaged[unit] = nil end
+function T.ResetPlate(unit) deadUnits[unit] = nil; engaged[unit] = nil; engageCheckedAt[unit] = nil end
 
 function T.AddSample(s, report)
     local kills = report and number(report.kills) and report.kills or T.SessionKills(s)
@@ -460,9 +478,12 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     elseif event == 'NAME_PLATE_UNIT_REMOVED' then T:CheckDeath(unit); T.ResetPlate(unit)
     elseif event == 'UNIT_HEALTH' then
         if type(unit) == 'string' and unit:find('^nameplate') then
-            if not engaged[unit] then T.Engage(unit) end
+            if not engaged[unit] then T.EngageThrottled(unit) end
             T:CheckDeath(unit)
         end
+    elseif event == 'UNIT_THREAT_LIST_UPDATE' then
+        -- You got on (or off) its threat table: the moment a mob becomes "fought".
+        if type(unit) == 'string' and not engaged[unit] and unit:find('^nameplate') then T.Engage(unit) end
     elseif event == 'PLAYER_TARGET_CHANGED' then T.Engage('target')
     elseif unit == 'player' and isSkinning(spellID) then
         if event == 'UNIT_SPELLCAST_START' then T.SetBusy('cast', true)
@@ -473,14 +494,19 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     end
 end)
 
--- UNIT_HEALTH fires constantly: listened to only while a session runs (checked each second).
+-- UNIT_HEALTH fires constantly: listened to only while a session runs (checked each second),
+-- together with UNIT_THREAT_LIST_UPDATE (engagement).
 local healthOn, sinceCheck = false, 0
 function T.UpdateHealthEvents()
     local want = running() and true or false
     if want == healthOn then return end
     healthOn = want
-    if want then pcall(events.RegisterEvent, events, 'UNIT_HEALTH')
-    elseif type(events.UnregisterEvent) == 'function' then pcall(events.UnregisterEvent, events, 'UNIT_HEALTH') end
+    for _, event in ipairs({'UNIT_HEALTH', 'UNIT_THREAT_LIST_UPDATE'}) do
+        if want then pcall(events.RegisterEvent, events, event)
+        elseif type(events.UnregisterEvent) == 'function' then pcall(events.UnregisterEvent, events, event) end
+    end
+    -- Session stopped: engagements by GUID are not needed any more (they would pile up).
+    if not want then T.ForgetEngaged() end
 end
 events:SetScript('OnUpdate', function(_, dt)
     sinceCheck = sinceCheck + (dt or 0)
@@ -491,5 +517,5 @@ end)
 
 -- Test hooks.
 T._events = events
-function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged = {}, {}, -math.huge, {}, {}, {}; busy = {combat = false, cast = false, loot = false} end
+function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt = {}, {}, -math.huge, {}, {}, {}, {}; busy = {combat = false, cast = false, loot = false} end
 function T._SkinCast(t) lastSkinCast = t or now() end

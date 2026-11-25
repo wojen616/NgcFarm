@@ -1102,6 +1102,17 @@ test('real gold: coins from chat, corpse loot vs Skinning, kills and busy time',
     dead.nameplate4 = nil; ev('NAME_PLATE_UNIT_ADDED', 'nameplate4'); ev('UNIT_HEALTH', 'nameplate4')
     dead.nameplate4 = true; ev('UNIT_HEALTH', 'nameplate4')
     assert(S.GetReport().kills == 5, 'a new mob on the same nameplate slot')
+    -- Not engaged yet: health ticks re-check at most every ENGAGE_RECHECK s; the threat event engages at once.
+    local engages, engage = 0, T.Engage
+    T.Engage = function(u) engages = engages + 1; return engage(u) end
+    plateGUID.nameplate7 = 'Creature-0-1-2-3-113-7777'
+    ev('UNIT_HEALTH', 'nameplate7'); ev('UNIT_HEALTH', 'nameplate7'); ev('UNIT_HEALTH', 'nameplate7')
+    assert(engages == 1, 'health ticks are throttled: ' .. engages)
+    threat.nameplate7 = 1; ev('UNIT_THREAT_LIST_UPDATE', 'nameplate7')
+    assert(engages == 2 and T.WasEngaged('nameplate7'), 'threat engages')
+    dead.nameplate7 = true; ev('UNIT_HEALTH', 'nameplate7')
+    assert(S.GetReport().kills == 6, 'fought and killed')
+    T.Engage = engage; s.kills = s.kills - 1        -- the History check below counts without this kill
     UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue, UnitThreatSituation, UnitIsUnit = unpack(saved)
     s.hiddenDeaths = nil
     -- Paused sessions do not count.

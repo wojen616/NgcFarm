@@ -1,5 +1,25 @@
 # NgcFarm changelog
 
+## 2.11.2 — performance (2026-11-25)
+- Recording a custom farm: the live map drawing of the recording is rebuilt only when kills or
+  sightings change (and at most every 2 s), instead of every 2 s regardless; spawn points are
+  merged per mob, so long recordings (hundreds of kills and sightings) no longer cause a short
+  hitch every 2 seconds.
+- Prices: the 5-second quote cache no longer builds a key string (and looks up the realm) for every
+  lookup; a ranking asks for the same items thousands of times. Item data arriving from the
+  server (GET_ITEM_INFO_RECEIVED, which fires for every item the client loads: Auction House,
+  bags, chat links) now drops only that item's price; the session and the main window recalculate
+  only for items in the session or valued before their data had loaded (before: every such event
+  threw away all prices and refreshed the open main window).
+- Minimap farm area: no new tables or strings 10 times a second while you move; texture colour,
+  size and line thickness are set only when they change.
+- Kill detection: a nameplate mob that is not fighting you yet is re-checked at most twice a second
+  on health changes (it was checked on every health change of every nameplate); getting on its
+  threat table (UNIT_THREAT_LIST_UPDATE) marks it as fought at once. Fought-mob GUIDs are
+  forgotten when the session stops instead of piling up until /reload.
+- Recording: mob names by NPC id from an index instead of a search through all 500 farms.
+- No change to features, values or saved data.
+
 ## 2.11.1 (2026-11-25)
 - Folder structure: the addon's files moved out of the main folder into subfolders: `Core/`
   (logic), `Data/` (ImportedPrices.lua and the generated SpotsExtra.lua, RouteData.lua), `UI/`

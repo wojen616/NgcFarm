@@ -252,8 +252,18 @@ frame:SetScript('OnEvent', function(_, event, arg)
         -- A session open at logout is saved as it stands.
         if session and not session.archived then S.Stop(); S.Archive() end
     elseif event == 'GET_ITEM_INFO_RECEIVED' then
-        if P.InvalidateQuotes then P.InvalidateQuotes() end
-        S.Invalidate()
+        -- Fires for every item the client loads (AH, bags, chat links): only the arrived
+        -- item's quotes go, and the session / main window recalculate only when it matters.
+        local id = P.ItemID(arg)
+        if not id or not P.ItemInfoReceived then
+            if P.InvalidateQuotes then P.InvalidateQuotes() end
+            S.Invalidate()
+            if ns.UI then ns.UI.dirty = true end
+        else
+            local waited = P.ItemInfoReceived(id)
+            if waited or (session and session.items and session.items[id]) then S.Invalidate() end
+            if waited and ns.UI then ns.UI.dirty = true end
+        end
     elseif event == 'PLAYER_XP_UPDATE' then
         if arg == nil or arg == 'player' then S.UpdateXP() end
     elseif event == 'CHAT_MSG_LOOT' and session and not session.minutes then
