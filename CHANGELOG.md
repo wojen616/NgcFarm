@@ -1,5 +1,16 @@
 # NgcFarm changelog
 
+## 2.7.0 (2026-11-25)
+- Custom farms: remove a mob (X) in the recording summary before saving, or later in the
+  Custom tab. Its kills, spawn points and sightings go, and its share of the loot (by the
+  database drop tables; unknown items, coins and XP by kills); the estimate, gold/h and grade
+  are recalculated and the farm lists what was removed.
+- Custom tab: the farm name can be edited (Enter or Rename).
+- A chosen custom farm marks only its own recorded mobs on nameplates (no database or nearby farms).
+- Session window title shows the live sample grade icon while recording (poor -> bronze ->
+  silver -> gold); the hover card shows the grade and what the next one needs.
+- Collapsed session window: two lines - title and buttons, then total gold and kills (250 wide).
+
 ## 2.6.1 (2026-11-25)
 - Session kills also come from nameplate deaths (your tagged mobs; not tap-denied), so kills
   count without looting and with hidden GUIDs; each mob once (a looted corpse is not counted

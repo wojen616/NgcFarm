@@ -129,6 +129,12 @@ function M:IsMarked(id)
     if not id then return false end
     -- While recording a custom farm no chosen farm applies: nothing is marked.
     if ns.Recorder and ns.Recorder.IsRecording() then return false end
+    -- A chosen custom farm marks only its own recorded mobs (no database or nearby farms).
+    local db0=NgcFarmDB
+    if type(db0)=='table' and type(db0.mapSpot)=='string' and db0.mapSpot:match('^c%d+$') then
+        for _,routeID in ipairs(type(db0.routeNPCs)=='table' and db0.routeNPCs or {}) do if routeID==id then return true end end
+        return false
+    end
     -- Farm mobs of the chosen farm type (Skinning / Cloth / both).
     local spot=self.spots[id]
     if spot and (not ns.Recommendations or ns.Recommendations.Matches(spot)) then return true end

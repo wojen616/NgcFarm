@@ -75,6 +75,11 @@ function HUD:Refresh()
         if line.shownText ~= text then line:SetText(text); line.shownText = text; dirty = true; return true end
     end
     local warning = r.unknown > 0 or r.stale > 0
+    -- Title: the live grade of the recording sample (poor -> bronze -> silver -> gold).
+    local recNow = ns.Recorder and ns.Recorder.IsRecording() and ns.Recorder.Current()
+    local grade = recNow and ns.Recorder.Grade(#(recNow.kills or {}), recNow.seconds)
+    set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or ''))
+    f.brand.grade = grade
     set(f.value, money(r.perHour) .. (warning and ' *' or ''))
     set(f.state, (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
@@ -142,7 +147,13 @@ function HUD:ShowDetails(owner, r)
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
     end
     if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end
-    if ns.Recorder and ns.Recorder.IsRecording() then row('Recording', elapsed(ns.Recorder.Current().seconds), 1, .36, .36) end
+    if ns.Recorder and ns.Recorder.IsRecording() then
+        local rec = ns.Recorder.Current()
+        row('Recording', elapsed(rec.seconds), 1, .36, .36)
+        local g, nextGrade = ns.Recorder.Grade(#(rec.kills or {}), rec.seconds), nil
+        for i, x in ipairs(ns.Recorder.GRADES) do if x == g and i > 1 then nextGrade = ns.Recorder.GRADES[i - 1] end end
+        row('Sample', ns.Recorder.GradeIcon(g, 14) .. ' ' .. g.name .. (nextGrade and string.format('  (%s: %d kills, %d min)', nextGrade.name, nextGrade.kills, nextGrade.minutes) or ''))
+    end
     tip:Show()
 end
 
@@ -220,7 +231,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'brand', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
+local FULL_ONLY = {'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -235,11 +246,13 @@ function HUD:Layout()
         try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
     if collapsed and f.bar then
-        -- One bar: total gold on the left, the title buttons on the right.
-        local h = math.max(30, math.floor(f.sizes.bar + 16 + .5))
-        try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('LEFT', f, 'TOPLEFT', 10, -h / 2)
+        -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
+        try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9)
+        local top = 9 + math.max(f.sizes.brand, 14) + 7
+        try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
+        local h = math.floor(top + f.sizes.bar + 10 + .5)
         local w = try(f.bar, 'GetStringWidth')
-        f.barHit:SetSize(math.max(40, math.min(HUD.BAR_TEXT, type(w) == 'number' and w or HUD.BAR_TEXT)), h - 6)
+        f.barHit:SetSize(math.max(40, math.min(HUD.BAR_WIDTH - 16, type(w) == 'number' and w or HUD.BAR_WIDTH)), f.sizes.bar + 8)
         f:SetSize(HUD.BAR_WIDTH, h)
         if f.accent then f.accent:SetSize(HUD.BAR_WIDTH - 2, 2) end
         return
@@ -263,8 +276,7 @@ function HUD:Layout()
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
-HUD.BAR_WIDTH = 290         -- a bit wider than the window: total, kills and the title buttons
-HUD.BAR_TEXT = 172          -- room left of the title buttons (Rec pictogram, collapse, main, close)
+HUD.BAR_WIDTH = 250         -- collapsed: title + buttons, then total and kills
 function HUD.Collapsed() return settings().collapsed == true end
 function HUD:SetCollapsed(on)
     settings().collapsed = on and true or false
@@ -455,11 +467,11 @@ function HUD:Create()
         GameTooltip:Show()
     end)
     f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)
-    f.bar = label(f, '', -8, 12); f.bar:SetWidth(HUD.BAR_TEXT); try(f.bar, 'SetWordWrap', false)
+    f.bar = label(f, '', -8, 12); f.bar:SetWidth(HUD.BAR_WIDTH - 20); try(f.bar, 'SetWordWrap', false)
     f.bar:SetTextColor(.96, .96, .96); f.bar:Hide()
     -- Mouse area over the total: hover card; dragging it still moves the window.
     f.barHit = CreateFrame('Frame', nil, f)
-    f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0); f.barHit:SetSize(HUD.BAR_TEXT, 24)
+    f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0); f.barHit:SetSize(HUD.BAR_WIDTH - 16, 20)
     f.barHit:EnableMouse(true); f.barHit:RegisterForDrag('LeftButton')
     f.barHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:ShowDetails(self) end)
     f.barHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
@@ -522,24 +534,29 @@ function HUD.SummaryTexts(farm)
     t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
         .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
         .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
-    local mobs, more = {}, 0
+    -- Mobs: one row each (with a remove button in the window).
+    t.mobRows, t.mobMore = {}, 0
     for _, m in ipairs(row.members or {}) do
-        if #mobs >= HUD.SUMMARY_LIST then more = more + 1
-        elseif (m.kills or 0) > 0 then mobs[#mobs + 1] = string.format('%s  |cffd9a06b×%d|r', m.name or '?', m.kills)
-        else mobs[#mobs + 1] = '|cff8f8f94' .. (m.name or '?') .. '  (seen)|r' end
+        if #t.mobRows >= HUD.SUMMARY_LIST then t.mobMore = t.mobMore + 1 else
+            t.mobRows[#t.mobRows + 1] = {key = m.id and m.id ~= 0 and m.id or m.name,
+                text = (m.kills or 0) > 0 and string.format('%s  |cffd9a06b×%d|r', m.name or '?', m.kills)
+                    or ('|cff8f8f94' .. (m.name or '?') .. '  (seen)|r')}
+        end
     end
-    t.mobs = listText(mobs, more)
+    t.mobs = #t.mobRows == 0 and '|cff8f8f94—|r' or (t.mobMore > 0 and ('|cff8f8f94+' .. t.mobMore .. ' more|r') or '')
     local loot, moreLoot = {}, 0
     for _, d in ipairs(row.details or {}) do
         if #loot >= HUD.SUMMARY_LIST then moreLoot = moreLoot + 1 else
             local count = farm.items and farm.items[d.item.id] or 0
             local color = ITEM_QUALITY_COLORS and d.item.quality and ITEM_QUALITY_COLORS[d.item.quality]
             local name = (color and color.hex or '|cffececec') .. d.item.name .. '|r'
-            loot[#loot + 1] = string.format('%s  ×%d   %s', name, count, d.price and money(d.price * count) or '|cff8f8f94no price|r')
+            loot[#loot + 1] = string.format('%s  ×%s   %s', name, (count % 1 == 0) and tostring(count) or string.format('%.1f', count),
+                d.price and money(d.price * count) or '|cff8f8f94no price|r')
         end
     end
     t.loot = listText(loot, moreLoot)
-    t.note = row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.'
+    t.note = (row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.')
+        .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
     return t, row
 end
 
@@ -616,7 +633,14 @@ function HUD:SummaryLayout()
     put(d.nameLabel, 4, 11)
     try(d.name, 'ClearAllPoints'); d.name:SetPoint('TOPLEFT', 14, -y); y = y + 24 + 12
     put(d.statsLabel, 4, 11); put(d.stats, 4); put(d.money, 12)
-    put(d.mobsLabel, 4, 11); put(d.mobs, 12)
+    put(d.mobsLabel, 4, 11)
+    for _, r in ipairs(d.mobRows or {}) do
+        if r:IsShown() then
+            try(r, 'ClearAllPoints'); r:SetPoint('TOPLEFT', 14, -y); r:SetSize(HUD.SUMMARY_WIDTH - 28, 18)
+            y = y + 20
+        end
+    end
+    if (d.mobs:GetText() or '') ~= '' then put(d.mobs, 12) else y = y + 8 end
     put(d.lootLabel, 4, 11); put(d.loot, 10)
     put(d.note, 10, 10); put(d.question, 0)
     d:SetSize(HUD.SUMMARY_WIDTH, math.floor(y + 48 + .5))
@@ -632,13 +656,57 @@ function HUD:ShowRecordSummary(farm)
     if type(db) == 'table' then db.recordDraft = farm end
     local d = self:SummaryFrame()
     d.farm = farm
+    d.name:SetText(farm.name or '')
+    self:SummaryRender()
+    d:Show(); try(d, 'Raise')
+end
+
+-- One mob row of the summary: name and kills, X takes the mob out of the recording.
+local function mobRow(d, i)
+    d.mobRows = d.mobRows or {}
+    local r = d.mobRows[i]
+    if r then return r end
+    r = CreateFrame('Frame', nil, d)
+    r.text = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    r.text:SetPoint('LEFT', r, 'LEFT', 0, 0); r.text:SetWidth(HUD.SUMMARY_WIDTH - 60); r.text:SetJustifyH('LEFT')
+    r.text:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11); r.text:SetTextColor(.92, .92, .92)
+    r.remove = flatButton(r, 'X', 18)
+    r.remove:SetSize(18, 16); r.remove:SetPoint('RIGHT', r, 'RIGHT', 0, 0)
+    r.remove:SetScript('OnClick', function(self) HUD:SummaryRemove(self.key) end)
+    r.remove:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove this mob')
+        GameTooltip:AddLine('Takes its kills, spawn points and its share of loot, coins and XP out of this farm.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.mobRows[i] = r
+    return r
+end
+
+-- Fill the summary from its farm (after opening it or removing a mob); the name box is kept.
+function HUD:SummaryRender()
+    local d = self.summary
+    local farm = d and d.farm
+    if not farm then return end
     local ok, t = pcall(HUD.SummaryTexts, farm)
-    if not ok then t = {grade = '?', gradeNote = tostring(t), stats = '', money = '', mobs = '', loot = '', note = ''} end
+    if not ok then t = {grade = '?', gradeNote = tostring(t), stats = '', money = '', mobs = '', mobRows = {}, loot = '', note = ''} end
     d.grade:SetText(t.grade); d.gradeNote:SetText(t.gradeNote); d.stats:SetText(t.stats); d.money:SetText(t.money)
     d.mobs:SetText(t.mobs); d.loot:SetText(t.loot); d.note:SetText(t.note)
-    d.name:SetText(farm.name or '')
+    for i, m in ipairs(t.mobRows) do
+        local r = mobRow(d, i)
+        r.text:SetText(m.text); r.remove.key = m.key; r:Show()
+    end
+    for i = #t.mobRows + 1, #(d.mobRows or {}) do d.mobRows[i]:Hide(); d.mobRows[i].remove.key = nil end
     self:SummaryLayout()
-    d:Show(); try(d, 'Raise')
+end
+
+function HUD:SummaryRemove(key)
+    local d = self.summary
+    if not (d and d.farm and key ~= nil) then return end
+    if ns.Recorder.RemoveNPC(d.farm, key) then
+        if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = d.farm end
+        self:SummaryRender()
+    end
 end
 
 -- Save (with the edited name) or discard the recording shown in the summary.

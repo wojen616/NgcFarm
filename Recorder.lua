@@ -48,6 +48,18 @@ function R.Get(id)
     for _, f in ipairs(store() or {}) do if f.id == id then return f end end
 end
 
+-- New name for a stored farm (trimmed, at most 48 characters; empty: unchanged).
+function R.Rename(id, name)
+    if type(name) ~= 'string' then return nil end
+    name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
+    for _, f in ipairs(store() or {}) do
+        if f.id == id then
+            if name ~= '' and name ~= f.name then f.name = name; changed() end
+            return f
+        end
+    end
+end
+
 function R.Remove(id)
     local farms = store()
     for i, f in ipairs(farms or {}) do
@@ -437,6 +449,60 @@ function R.SaveDraft(farm, name)
     changed()
     R.RefreshViews()
     return saved
+end
+
+-- Take one mob out of a recorded farm (from the summary before saving or from the
+-- Custom tab later): its kills, spawn points and sightings go, and its share of the
+-- loot, coins and XP. Loot is shared by the database drop tables (an item goes to the
+-- mobs that can drop it, in proportion to kills x expected drops); items no table
+-- knows, coins and XP by kills. key: NPC id, or the name for unknown mobs.
+local function npcKey(n) return n.id and n.id ~= 0 and n.id or n.name end
+function R.RemoveNPC(farm, key)
+    if type(farm) ~= 'table' or key == nil then return false end
+    local kills = farm.kills or {}
+    local total, removed = #kills, 0
+    for _, k in ipairs(kills) do if npcKey(k) == key then removed = removed + 1 end end
+    local listed = false
+    for _, n in ipairs(farm.npcs or {}) do if npcKey(n) == key then listed = true end end
+    for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
+    if removed == 0 and not listed then return false end
+    if removed > 0 and total > 0 then
+        local counts = {}
+        for _, k in ipairs(kills) do local kk = npcKey(k); counts[kk] = (counts[kk] or 0) + 1 end
+        local drops = {}
+        for kk in pairs(counts) do drops[kk] = ns.Routes and ns.Routes.NpcDrops and ns.Routes.NpcDrops(kk) or nil end
+        for itemID, count in pairs(farm.items or {}) do
+            local all, mine = 0, 0
+            for kk, n in pairs(counts) do
+                local w = n * (drops[kk] and drops[kk][itemID] or 0)
+                all = all + w
+                if kk == key then mine = w end
+            end
+            local share = all > 0 and mine / all or removed / total
+            local left = math.floor(count * (1 - share) * 100 + .5) / 100
+            farm.items[itemID] = left >= .05 and left or nil
+        end
+        local keep = 1 - removed / total
+        farm.coins = math.floor((farm.coins or 0) * keep + .5)
+        farm.xp = math.floor((farm.xp or 0) * keep + .5)
+    end
+    local function without(list)
+        local out = {}
+        for _, n in ipairs(list or {}) do if npcKey(n) ~= key then out[#out + 1] = n end end
+        return out
+    end
+    for _, n in ipairs(farm.seen or {}) do
+        if npcKey(n) == key then farm.sightingCount = math.max(0, (farm.sightingCount or 0) - (n.count or 0)) end
+    end
+    local name
+    for _, list in ipairs({kills, farm.npcs or {}, farm.seen or {}}) do
+        for _, n in ipairs(list) do if not name and npcKey(n) == key then name = n.name end end
+    end
+    farm.kills, farm.npcs, farm.seen, farm.spawns = without(farm.kills), without(farm.npcs), without(farm.seen), without(farm.spawns)
+    farm.removedNPCs = farm.removedNPCs or {}
+    farm.removedNPCs[#farm.removedNPCs + 1] = name or tostring(key)
+    if farm.id then changed() end                              -- a stored farm: lists and map redraw
+    return true
 end
 
 -- Grade of a recording from its kills and recorded minutes.

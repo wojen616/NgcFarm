@@ -712,6 +712,22 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(panel.groups.loot:IsShown())
     assert(panel.members.rows[1].value:GetText() == '1 kills' and panel.customDelete:IsShown())
     assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
+    -- A chosen custom farm marks only its recorded mobs: not other farm mobs nearby.
+    assert(ns.MobMarkers:IsMarked(5425) and ns.MobMarkers:IsMarked(5422) and not ns.MobMarkers:IsMarked(113))
+    -- Rename in the Custom tab (Enter or Rename); an empty name changes nothing.
+    assert(panel.customName:IsShown() and panel.customName.edit:GetText() == 'Tanaris D1')
+    panel.customName.edit:SetText('  Scorpids  '); panel.customName.save.scripts.OnClick()
+    assert(NgcFarmDB.customFarms[1].name == 'Scorpids' and panel.rows[1].title:GetText():find('Scorpids', 1, true))
+    panel.customName.edit:SetText(''); panel.customName.edit.scripts.OnEnterPressed(panel.customName.edit)
+    assert(NgcFarmDB.customFarms[1].name == 'Scorpids')
+    -- X on a mob of the farm takes it out and the estimate is recalculated.
+    local before = panel.cards[2].value:GetText()
+    local wolfRow
+    for _, r in ipairs(panel.members.rows) do if r:IsShown() and r.remove.key == 5422 then wolfRow = r end end
+    assert(wolfRow and wolfRow.remove:IsShown(), 'remove button on custom members')
+    wolfRow.remove.scripts.OnClick(wolfRow.remove)
+    assert(#NgcFarmDB.customFarms[1].kills == 1 and #NgcFarmDB.routeNPCs == 1 and not ns.MobMarkers:IsMarked(5422))
+    assert(panel.cards[2].value:GetText() ~= before and panel.detail:GetText():find('Removed: Scorpid Hunter', 1, true), panel.cards[2].value:GetText())
     b.delete.scripts.OnClick(b.delete)
     assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown(), 'X removes the farm')
     panel.listTabs.routes.scripts.OnClick()

@@ -674,6 +674,14 @@ function UI:FillMembers(row,y)
             b.value=label(b,'',354,-6,276,14);b.value:SetJustifyH('RIGHT')
             b.info=label(b,'',8,-26,622,12);b.info:SetTextColor(.58,.58,.6)
             b:SetScript('OnClick',function(self) UI:CopyMobLink(self.spot) end)
+            -- Custom farms: X takes the mob out of the recording (the estimate is recalculated).
+            b.remove=button(b,'X',614,-5,20,function(self)
+                local farm=self.farmID and ns.Recorder.Get(self.farmID)
+                if farm and ns.Recorder.RemoveNPC(farm,self.key) then UI:Refresh() end
+            end)
+            b.remove:SetHeight(20);b.remove:Hide()
+            b.remove:SetScript('OnEnter',function(self) tooltip(self,'Remove this mob',{'Takes its kills, spawn points and its share of loot, coins and XP out of this farm.'}) end)
+            b.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
             group.rows[i]=b
         end
         b.spot=member.spot or {id=member.id,name=member.name}
@@ -682,10 +690,13 @@ function UI:FillMembers(row,y)
         local height=b.title:GetStringHeight()
         b.title:SetHeight(height+2);place(b.info,8,height+10)
         if row.custom then
+            b.remove:Show();b.remove.farmID=row.custom.id;b.remove.key=member.id and member.id~=0 and member.id or member.name
+            b.value:SetWidth(250)
             b.value:SetText(member.kills..' kills')
             b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60))
                 ..(member.seen and string.format('  •  seen %d',member.seen) or ''))
         else
+        b.remove:Hide();b.value:SetWidth(276)
         b.value:SetText(money(member.contribution)..' / loop')
         local level=b.spot.min and b.spot.max and string.format('Level %d–%d  •  ',b.spot.min,b.spot.max) or ''
         b.info:SetText(level..tostring(member.locationCount or 0)..' spawns in this farm'
@@ -706,7 +717,13 @@ function UI:CustomDetails(row)
     panel.routeTitle:Show()
     local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
-        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen   •   %d spawn points',#row.members,row.routeKills,row.seenCount or 0,row.spawnCount or 0),0,y)+14
+        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen   •   %d spawn points',#row.members,row.routeKills,row.seenCount or 0,row.spawnCount or 0)
+        ..((f.removedNPCs and #f.removedNPCs>0) and ('\nRemoved: '..table.concat(f.removedNPCs,', ')) or ''),0,y)+10
+    -- Farm name: edit and press Enter (or Rename).
+    local box=panel.customName
+    box:Show();place(box,0,y);box.farmID=f.id
+    if not (box.edit.HasFocus and box.edit:HasFocus()) then box.edit:SetText(f.name) end
+    y=y+38
     panel.stats:Show();place(panel.stats,0,y)
     local cards=panel.cards
     cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour))
@@ -1278,7 +1295,26 @@ function UI:CreatePanel()
     panel.customDelete=button(panel.content,'Delete this custom farm',0,0,220,function(self)
         if self.farmID and ns.Recorder.Remove(self.farmID) then panel.selected=nil;UI:Refresh() end
     end)
-    panel.detailWidgets={panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
+    -- Custom farm name (Custom tab): edit box + Rename, Enter saves too.
+    local nameBox=CreateFrame('Frame',nil,panel.content);nameBox:SetSize(638,28)
+    nameBox.caption=label(nameBox,'FARM NAME',0,-7,90,11);nameBox.caption:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    local nameEdit=CreateFrame('EditBox',nil,nameBox,'BackdropTemplate')
+    skin(nameEdit,{.08,.08,.09,1},THEME.controlEdge)
+    try(nameEdit,'SetFontObject','ChatFontNormal');try(nameEdit,'SetTextInsets',7,7,0,0)
+    nameEdit:SetSize(330,24);nameEdit:SetPoint('TOPLEFT',92,-2);try(nameEdit,'SetAutoFocus',false);try(nameEdit,'SetMaxLetters',48)
+    local function rename()
+        local farm=nameBox.farmID and ns.Recorder.Rename(nameBox.farmID,nameEdit:GetText())
+        try(nameEdit,'ClearFocus')
+        if farm then nameEdit:SetText(farm.name) end
+        UI:Refresh()
+    end
+    nameEdit:SetScript('OnEnterPressed',rename)
+    nameEdit:SetScript('OnEscapePressed',function(self) self:ClearFocus();local farm=nameBox.farmID and ns.Recorder.Get(nameBox.farmID);if farm then self:SetText(farm.name) end end)
+    nameBox.edit=nameEdit
+    nameBox.save=button(nameBox,'Rename',432,-2,90,rename);nameBox.save:SetHeight(24)
+    nameBox:Hide()
+    panel.customName=nameBox
+    panel.detailWidgets={panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
         panel.groups.loot,panel.groups.skin,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.

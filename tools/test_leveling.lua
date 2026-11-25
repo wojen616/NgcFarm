@@ -223,10 +223,12 @@ test('session window collapses to a bar with the total and a hover card', functi
     f.collapse.scripts.OnClick()
     assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
     assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
-    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'brand'}) do
+    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}) do
         assert(not f[key]:IsShown(), key .. ' hidden in the bar')
     end
-    assert(f.height <= 32 and f.height < fullHeight, tostring(f.height))
+    assert(f.brand:IsShown() and f.brand.point[1] == 'TOPLEFT' and f.bar.point[1] == 'TOPLEFT' and f.bar.point[3] < f.brand.point[3],
+        'two lines: title, then total and kills')
+    assert(f.height <= 60 and f.height < fullHeight, tostring(f.height))
     assert(f.close:IsShown() and f.main:IsShown() and f.collapse:IsShown(), 'title buttons stay')
     assert(f.bar:GetText():find('0 kills', 1, true), f.bar:GetText())
     -- Rec stays on the bar (as a pictogram) when recording is enabled in Options.
@@ -234,6 +236,16 @@ test('session window collapses to a bar with the total and a hover card', functi
     assert(f.rec:IsShown() and f.rec.width == 22 and not f.rec:GetText():find('Rec', 1, true), tostring(f.rec:GetText()))
     f.rec.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     assert(ns.Recorder.IsRecording() and f.rec:GetText():find('stop.tga', 1, true), tostring(f.rec:GetText()))
+    -- The live sample grade on the title: poor, then up as kills and time grow.
+    assert(f.brand:GetText():find('grade_poor.tga', 1, true), f.brand:GetText())
+    local rec = ns.Recorder.Current()
+    for i = 1, 30 do rec.kills[i] = {id = 113, name = 'Stonetusk Boar', t = i} end
+    rec.seconds = 600; f.scripts.OnUpdate(f, 1)
+    assert(f.brand:GetText():find('grade_bronze.tga', 1, true), f.brand:GetText())
+    GameTooltip.lines = nil; f.barHit.scripts.OnEnter(f.barHit)
+    assert(table.concat(GameTooltip.lines, '\n'):find('Sample: ', 1, true), 'grade in the card')
+    f.barHit.scripts.OnLeave(f.barHit)
+    rec.kills, rec.seconds = {}, 0
     f.rec.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     assert(not ns.Recorder.IsRecording())
     NgcFarmDB.recording = nil; f.scripts.OnUpdate(f, 1)
@@ -260,18 +272,52 @@ end)
 test('an unsaved recording summary comes back after a reload', function()
     NgcFarmDB.customFarms, NgcFarmDB.customNextID = {}, 3
     NgcFarmDB.recordDraft = {name = 'Kobold Vermin', zone = 'Elwynn Forest', map = 0, seconds = 300, xp = 0, coins = 120,
-        kills = {{id = 6, name = 'Kobold Vermin', x = 1, y = 2}}, npcs = {{id = 6, name = 'Kobold Vermin', count = 1}},
-        items = {}, spawns = {}, seen = {}, sightingCount = 0, walked = 0}
+        kills = {{id = 6, name = 'Kobold Vermin', x = 1, y = 2}, {id = 6, name = 'Kobold Vermin', x = 3, y = 2},
+            {id = 525, name = 'Mangy Wolf', x = 50, y = 2}},
+        npcs = {{id = 6, name = 'Kobold Vermin', count = 2}, {id = 525, name = 'Mangy Wolf', count = 1}},
+        items = {}, spawns = {{id = 6, name = 'Kobold Vermin', x = 2, y = 2, kills = 2}, {id = 525, name = 'Mangy Wolf', x = 50, y = 2, kills = 1}},
+        seen = {}, sightingCount = 0, walked = 0}
     for _, fr in ipairs(frames) do
         if fr.events.PLAYER_LOGIN and fr.events.PLAYER_ENTERING_WORLD then fr.scripts.OnEvent(fr, 'PLAYER_LOGIN') end
     end
     local d = ns.SessionHUD.summary
     assert(d and d:IsShown() and d.name:GetText() == 'Kobold Vermin')
     assert(d.loot:GetText():find('—', 1, true), 'no loot: a dash')
+    -- X on a mob row takes it out before saving (kills, spawns, its share of coins and XP).
+    local wolfRow
+    for _, r in ipairs(d.mobRows) do if r:IsShown() and r.remove.key == 525 then wolfRow = r end end
+    assert(wolfRow, 'the wolf has a row')
+    wolfRow.remove.scripts.OnClick(wolfRow.remove)
+    assert(#NgcFarmDB.recordDraft.kills == 2 and NgcFarmDB.recordDraft.coins == 80, 'coins by kills: ' .. NgcFarmDB.recordDraft.coins)
+    assert(d.note:GetText():find('Removed: Mangy Wolf', 1, true), d.note:GetText())
+    for _, r in ipairs(d.mobRows) do assert(not (r:IsShown() and r.remove.key == 525), 'wolf row gone') end
     d.name:SetText('')                                    -- an empty name keeps the default
     d.save.scripts.OnClick()
     local farm = ns.Recorder.List()[1]
     assert(farm and farm.id == 3 and farm.name == 'Kobold Vermin' and NgcFarmDB.recordDraft == nil)
+    assert(#farm.npcs == 1 and #farm.spawns == 1, 'saved without the wolf')
+end)
+
+test('removing a mob shares the loot by the database drop tables', function()
+    local R = ns.Recorder
+    -- Boar (113) and wolf (525) both drop Light Leather (2318); 9999 is in no table.
+    local d113, d525 = ns.Routes.NpcDrops(113), ns.Routes.NpcDrops(525)
+    assert(d113 and d113[2318] and d525 and d525[2318], 'both tables drop Light Leather')
+    local farm = {kills = {{id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'},
+            {id = 525, name = 'Mangy Wolf'}},
+        npcs = {{id = 113, name = 'Stonetusk Boar', count = 3}, {id = 525, name = 'Mangy Wolf', count = 1}},
+        seen = {{id = 525, name = 'Mangy Wolf', count = 2}}, sightingCount = 2,
+        spawns = {{id = 113, name = 'Stonetusk Boar'}, {id = 525, name = 'Mangy Wolf'}},
+        items = {[2318] = 10, [9999] = 4}, coins = 400, xp = 800, seconds = 600}
+    assert(R.RemoveNPC(farm, 525))
+    local wolfShare = d525[2318] / (3 * d113[2318] + d525[2318])
+    assert(math.abs(farm.items[2318] - math.floor(10 * (1 - wolfShare) * 100 + .5) / 100) < 1e-9, tostring(farm.items[2318]))
+    assert(farm.items[9999] == 3, 'unknown item: by kills')
+    assert(farm.coins == 300 and farm.xp == 600 and #farm.kills == 3 and #farm.npcs == 1 and #farm.seen == 0 and #farm.spawns == 1)
+    assert(farm.sightingCount == 0 and farm.removedNPCs[1] == 'Mangy Wolf')
+    assert(not R.RemoveNPC(farm, 525), 'already gone')
+    local row = R.Evaluate((function() farm.id = 1; farm.name = 'x'; return farm end)(), {fee = .05})
+    assert(row.routeKills == 3 and #row.members == 1, 'the estimate is recalculated without it')
 end)
 
 test('HUD pause, resume, stop and XP line', function()
@@ -575,7 +621,9 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(d.grade:GetText():find('grade_poor.tga', 1, true) and d.grade:GetText():find('Poor sample', 1, true), d.grade:GetText())
     assert(d.gradeNote:GetText():find('Bronze needs 30 kills and 10 min', 1, true), d.gradeNote:GetText())
     assert(d.stats:GetText():find('Elwynn Forest', 1, true) and d.stats:GetText():find('6 kills', 1, true), d.stats:GetText())
-    assert(d.mobs:GetText():find('Stonetusk Boar', 1, true) and d.mobs:GetText():find('×5', 1, true), d.mobs:GetText())
+    assert(d.mobRows[1]:IsShown() and d.mobRows[1].text:GetText():find('Stonetusk Boar', 1, true)
+        and d.mobRows[1].text:GetText():find('×5', 1, true) and d.mobRows[1].remove.key == 113, d.mobRows[1].text:GetText())
+    assert(d.mobRows[2].text:GetText():find('Mangy Wolf', 1, true) and d.mobs:GetText() == '', 'one row per mob')
     assert(d.loot:GetText():find('×6', 1, true) and d.money:GetText():find('Total', 1, true), d.loot:GetText())
     assert(d.height and d.height > 200, 'laid out')
     d.name:SetText('  Boars by the farm  ')
