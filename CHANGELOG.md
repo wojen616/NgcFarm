@@ -1,6 +1,8 @@
 # NgcFarm changelog
 
-## 2.10.1 (2026-11-25, develop)
+## 2.11.0 (in development)
+
+## 2.10.1 — milestone (2026-11-25)
 - The "Farm area on map" switch is gone from the header (it is in Options -> Map); the Session
   window button sits next to Window Scale.
 
