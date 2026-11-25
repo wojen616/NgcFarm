@@ -653,6 +653,20 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(not Rec:CheckDeath('nameplate65'), 'tagged by someone else')
     loot = {{'Creature-0-1-2-3-113-EEEE', 1}}; Rec:OnLoot()
     assert(#Rec.Current().kills == 6 and Rec.Current().deathTracking)
+    -- The recording's map row is rebuilt only when kills or sightings change, and at most every 2 s.
+    local liveRow = Rec.LiveRow(); clock = clock + 5
+    assert(Rec.LiveRow() == liveRow, 'nothing new: the same map row')
+    clock = clock + 5; Rec.Current().kills[#Rec.Current().kills + 1] = {id = 0, name = 'x'}
+    liveRow = Rec.LiveRow(); table.remove(Rec.Current().kills)      -- rebuilt now (kills changed)
+    clock = clock + 5; liveRow = Rec.LiveRow()                       -- and back: rebuilt again
+    plate('nameplate66', 525, 'Mangy Wolf', 7); guids.nameplate66 = 'Creature-0-1-2-3-525-6666'; px = px + 100
+    assert(Rec:Sight('nameplate66')); px = px - 100
+    clock = clock + 1
+    assert(Rec.LiveRow() == liveRow, 'a new sighting waits for the 2 s step')
+    clock = clock + 2
+    local newer = Rec.LiveRow()
+    assert(newer ~= liveRow and newer.sightingCount == 3 and #newer.custom.spawns == #liveRow.custom.spawns + 1, 'rebuilt')
+    table.remove(Rec.Current().sightings); Rec.Current().sighted[guids.nameplate66] = nil
     -- Recorded time only while the session runs; paused: no path, no kills.
     Rec:Tick(600)
     S.Pause(); Rec:Tick(900); px = px + 100; Rec:Sample(); loot = {{'Creature-0-1-2-3-113-CCCC', 1}}; Rec:OnLoot()

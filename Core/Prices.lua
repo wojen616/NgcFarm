@@ -227,23 +227,58 @@ function P.Vendor(item)
     local name, _, _, _, _, _, _, _, _, _, sell = safe(info, id)
     if name and number(sell, true) then return sell, {source = 'WoW item info (fallback)', field = 'sellPrice'} end
     if C_Item then safe(C_Item.RequestLoadItemDataByID, id) end
+    P.waiting[id] = true
     return nil, 'no-vendor-price'
 end
 
+-- Items quoted before their item data had loaded (no quality or vendor price yet):
+-- only their arrival (GET_ITEM_INFO_RECEIVED) is worth recalculating for.
+P.waiting = {}
+
 -- Quotes are reused for 5 s (one ranking asks for the same items thousands of
 -- times); new AH scans, item data, fee or source changes still show up quickly.
-local quoteCache, quoteAt = {}, -math.huge
-function P.InvalidateQuotes() quoteCache = {} end
+-- quoteCache[id][count][quality][fee] = {quote, error}, for one price context
+-- (source, TSM price, realm); the realm is looked up once per 5 s window.
+local quoteCache, quoteAt, quoteRealm, quoteSource, quoteTSM = {}, -math.huge, nil, nil, nil
+function P.InvalidateQuotes() quoteCache, quoteAt = {}, -math.huge end
+
+-- Item data arrived: forget that item's quotes and vendor-price miss. true when
+-- the item had been quoted without its data (values may change now).
+function P.ItemInfoReceived(id)
+    id = P.ItemID(id)
+    if not id then return false end
+    quoteCache[id] = nil
+    sellMiss[id] = nil
+    if not P.waiting[id] then return false end
+    P.waiting[id] = nil
+    return true
+end
+
+local NIL = {}
+local function child(t, key)
+    local c = t[key]
+    if not c then c = {}; t[key] = c end
+    return c
+end
 
 function P.Quote(item, count, quality, fee)
     local id = P.ItemID(item)
+    -- NaN cannot be a table key (QuoteNow rejects it anyway).
+    if not id or count ~= count or fee ~= fee then return P.QuoteNow(item, count, quality, fee) end
     local clock = safe(GetTime) or 0
-    if clock < quoteAt or clock - quoteAt >= 5 then quoteCache, quoteAt = {}, clock end
-    local key = id and table.concat({id, tostring(count or 1), tostring(quality), tostring(fee or .05), P.Source(), P.Source() == 'tsm' and P.TSMPrice() or '', tostring(P.RealmKey())}, ':')
-    local hit = key and quoteCache[key]
+    local realm = quoteRealm
+    if clock < quoteAt or clock - quoteAt >= 5 then realm = tostring(P.RealmKey()); quoteAt = clock; quoteCache = {} end
+    local source = P.Source()
+    local tsmPrice = source == 'tsm' and P.TSMPrice() or ''
+    if realm ~= quoteRealm or source ~= quoteSource or tsmPrice ~= quoteTSM then
+        quoteCache, quoteRealm, quoteSource, quoteTSM = {}, realm, source, tsmPrice
+    end
+    local slot = child(child(child(quoteCache, id), count or 1), quality == nil and NIL or quality)
+    local key = fee or .05
+    local hit = slot[key]
     if hit then return hit[1], hit[2] end
     local q, err = P.QuoteNow(item, count, quality, fee)
-    if key then quoteCache[key] = {q, err} end
+    slot[key] = {q, err}
     return q, err
 end
 
@@ -260,6 +295,7 @@ function P.QuoteNow(item, count, quality, fee)
         local info = C_Item and C_Item.GetItemInfo or GetItemInfo
         local _, _, q = safe(info, P.ItemID(item))
         quality = q
+        if quality == nil then P.waiting[P.ItemID(item)] = true end
     end
     local net = market and math.floor(market * count * (1 - fee))
     local sell = vendor and vendor * count
@@ -328,7 +364,7 @@ local function tsmStatus(clock)
     return value
 end
 
-function P.InvalidateStatus() liveCache, auctionatorCache, tsmCache = nil, nil, nil; quoteCache = {} end
+function P.InvalidateStatus() liveCache, auctionatorCache, tsmCache = nil, nil, nil; P.InvalidateQuotes() end
 
 function P.DataStatus()
     local key, now, clock = P.RealmKey(), safe(time), safe(GetTime) or 0

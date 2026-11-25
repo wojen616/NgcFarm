@@ -114,6 +114,9 @@ class SessionHUDTest(unittest.TestCase):
             ns.Session.GetReport(); assert(calls == 3)
             coreFrame.event(coreFrame, 'GET_ITEM_INFO_RECEIVED', 8170)
             ns.Session.GetReport(); assert(calls == 4)
+            -- Item data for an item that is not in the session and was never waited for: nothing to redo.
+            coreFrame.event(coreFrame, 'GET_ITEM_INFO_RECEIVED', 2589)
+            ns.Session.GetReport(); assert(calls == 4)
             BlackthornesTSDB = {prices={['CAMWOW EU5 Realm 6 PvP-Horde']={[8170]={market=3000,seen=time()+1}}}}
             clock = 1106
             assert(ns.Session.GetReport().total == 29700 and calls == 5)

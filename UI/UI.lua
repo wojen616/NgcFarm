@@ -1773,7 +1773,9 @@ function UI:CreateMinimap()
 end
 
 local events=CreateFrame('Frame')
-for _,event in ipairs({'PLAYER_LOGIN','SKILL_LINES_CHANGED','PLAYER_LEVEL_UP','GET_ITEM_INFO_RECEIVED',
+-- Item data (GET_ITEM_INFO_RECEIVED) is handled in Core.lua: it marks the window
+-- dirty only for items that were valued before their data had loaded.
+for _,event in ipairs({'PLAYER_LOGIN','SKILL_LINES_CHANGED','PLAYER_LEVEL_UP',
     'TRADE_SKILL_DATA_SOURCE_CHANGED','AUCTION_HOUSE_CLOSED'}) do pcall(events.RegisterEvent,events,event) end
 events:SetScript('OnEvent',function(_,event)
     if event=='PLAYER_LOGIN' then UI:CreateMinimap() end

@@ -153,15 +153,21 @@ function R:Stop(keepSession, ask)
     return farm
 end
 
--- Map row of the recording in progress (rebuilt at most every 2 seconds).
+-- Map row of the recording in progress: rebuilt only when kills, sightings or the
+-- map changed, and then at most every 2 seconds (spawn points and the map outline
+-- are recomputed with it, which is costly on long recordings).
 local live, liveAt
 function R.LiveRow()
     if not current then return nil end
     local now = call(GetTime) or 0
-    if live and live.rec == current and liveAt and now >= liveAt and now - liveAt < 2 then return live end
+    if live and live.rec == current then
+        local same = live.killCount == #current.kills and live.sightingCount == #current.sightings and live.custom.map == current.map
+        if same or (liveAt and now >= liveAt and now - liveAt < 2) then return live end
+    end
     local first = current.kills[1] and current.kills[1].name
     live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
-        custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)}}
+        custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)},
+        killCount = #current.kills, sightingCount = #current.sightings}
     liveAt = now
     return live
 end
@@ -185,8 +191,16 @@ function R:Sample()
     end
 end
 
+-- Spot names by NPC id (built once, again when the spot list changes size).
+local spotNames, spotNamesCount
 local function npcName(id)
-    for _, spot in ipairs(ns.Spots or {}) do if spot.id == id then return spot.name end end
+    local spots = ns.Spots or {}
+    if not spotNames or spotNamesCount ~= #spots then
+        spotNames, spotNamesCount = {}, #spots
+        for _, spot in ipairs(spots) do if spot.id ~= nil and spotNames[spot.id] == nil then spotNames[spot.id] = spot.name end end
+    end
+    local name = spotNames[id]
+    if name ~= nil then return name end
     local npc = ns.RouteData and ns.RouteData.npcs and ns.RouteData.npcs[id]
     return npc and npc.name
 end
@@ -394,23 +408,32 @@ end
 -- Kills (and sightings) of the same NPC within SPAWN_MERGE yards are one spawn point.
 function R.SpawnPoints(kills, sightings)
     local points = {}
-    local all = {}
-    for _, k in ipairs(kills or {}) do all[#all + 1] = k end
-    for _, k in ipairs(sightings or {}) do all[#all + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, sighting = true} end
-    for _, k in ipairs(all) do
-        if k.x then
-            local hit
-            for _, p in ipairs(points) do
-                if p.id == k.id and p.name == k.name and (p.x - k.x) ^ 2 + (p.y - k.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then hit = p; break end
+    -- Points grouped per NPC (id and name): a kill or sighting is only compared with
+    -- the points of its own NPC (same result and order as comparing with all of them).
+    local byNpc = {}
+    local merge = R.SPAWN_MERGE ^ 2
+    local function add(k, sighting)
+        if not k.x then return end
+        local key = tostring(k.id) .. '' .. tostring(k.name)
+        local group = byNpc[key]
+        if not group then group = {}; byNpc[key] = group end
+        local hit
+        for _, p in ipairs(group) do
+            if (p.x - k.x) ^ 2 + (p.y - k.y) ^ 2 <= merge then hit = p; break end
+        end
+        if hit then
+            if sighting then hit.seen = (hit.seen or 0) + 1 else
+                hit.kills = hit.kills + 1
+                hit.x, hit.y = round((hit.x * (hit.kills - 1) + k.x) / hit.kills), round((hit.y * (hit.kills - 1) + k.y) / hit.kills)
             end
-            if hit then
-                if k.sighting then hit.seen = (hit.seen or 0) + 1 else
-                    hit.kills = hit.kills + 1
-                    hit.x, hit.y = round((hit.x * (hit.kills - 1) + k.x) / hit.kills), round((hit.y * (hit.kills - 1) + k.y) / hit.kills)
-                end
-            else points[#points + 1] = {id = k.id, name = k.name, x = k.x, y = k.y, kills = k.sighting and 0 or 1, seen = k.sighting and 1 or nil} end
+        else
+            local p = {id = k.id, name = k.name, x = k.x, y = k.y, kills = sighting and 0 or 1, seen = sighting and 1 or nil}
+            points[#points + 1] = p
+            group[#group + 1] = p
         end
     end
+    for _, k in ipairs(kills or {}) do add(k, false) end
+    for _, k in ipairs(sightings or {}) do add(k, true) end
     return points
 end
 
