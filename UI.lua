@@ -614,7 +614,6 @@ function UI:PaintSidebar()
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
-    if panel.mapButton then panel.mapButton:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled() and true or false) end
     if panel.sessionButton then
         local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
         UI.Skin(panel.sessionButton, shown and {.16, .11, .08, 1} or THEME.control, shown and {gold[1], gold[2], gold[3], 1} or THEME.controlEdge)
@@ -1400,19 +1399,12 @@ function UI:CreatePanel()
     panel.header=label(panel,'Farming',258,-22,600,30)
     panel.dataStatus=label(panel,'',260,-64,1000,12);panel.dataStatus:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     try(panel.dataStatus,'SetMaxLines',2)   -- AH line + data line; never runs into the content below
-    -- Header tools: session window button and the farm-area-on-map switch.
-    panel.sessionButton=button(panel,'Session window',590,-22,150,function()
+    -- Header tool: the session window button (the farm-area switch lives in Options -> Map).
+    panel.sessionButton=button(panel,'Session window',780,-22,150,function()
         if ns.SessionHUD then ns.SessionHUD:Toggle() end
         UI:PaintSidebar()
     end)
     panel.sessionButton:SetHeight(26)
-    panel.mapButton=toggle(panel,760,-25)
-    panel.mapButton:SetScript('OnClick',function(self)
-        if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked() and true or false) end
-        if panel.map then panel.map:SetChecked(ns.MapOverlay and ns.MapOverlay:IsEnabled()) end
-        UI:PaintSidebar()
-    end)
-    panel.mapLabel=label(panel,'Farm area on map',806,-28,130,12)
     local scaleLabel=label(panel,'Window Scale',948,-28,110,12);scaleLabel:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     local slider=slider(panel,1046,-31,120,UI.MIN_SCALE,UI.MAX_SCALE,.05)
     -- While the thumb is dragged only the percentage changes; the window is
