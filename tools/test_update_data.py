@@ -99,13 +99,11 @@ class UpdateDataTest(unittest.TestCase):
         self.assertIn('+ 525 (525): new NPC', text)
         self.assertEqual(up.diff_tables(old, old), [])
 
-    def test_spots_lua_tables_are_read_for_comparison(self):
-        spots = up.parse_spots((up.ROOT / 'Spots.lua').read_text(encoding='utf-8'))
-        self.assertEqual(set(spots), set(up.gen.HAND_ANCHORS))
-        self.assertIn([2318, 0.392962, 1.0], spots[113]['skin'])
-        self.assertIn([769, 0.758, 1.0], spots[113]['loot'])
-        self.assertIn([2318, 0.735049, 1.5], spots[547]['skin'])
-        self.assertTrue(all(spots[n]['loot'] and spots[n]['skin'] for n in spots))
+    def test_no_hand_spots_file(self):
+        self.assertFalse((up.ROOT / 'Spots.lua').exists(), 'every farm is generated (SpotsExtra.lua)')
+        toc = (up.ROOT / 'NgcFarm.toc').read_text(encoding='utf-8')
+        self.assertNotIn('\nSpots.lua', toc)
+        self.assertIn('SpotsExtra.lua', toc)
 
     def test_spawn_refresh_writes_only_changes_and_validates(self):
         with tempfile.TemporaryDirectory() as tmp:

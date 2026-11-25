@@ -79,8 +79,8 @@ local function fresh()
     GameTooltipTextLeft1 = GameTooltip:CreateFontString()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
+        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -318,6 +318,49 @@ test('removing a mob shares the loot by the database drop tables', function()
     assert(not R.RemoveNPC(farm, 525), 'already gone')
     local row = R.Evaluate((function() farm.id = 1; farm.name = 'x'; return farm end)(), {fee = .05})
     assert(row.routeKills == 3 and #row.members == 1, 'the estimate is recalculated without it')
+    -- Loot recorded per corpse: removing a mob takes exactly what it dropped.
+    local rec = {lootNpc = {}, mobLoot = {}}
+    local function from(guid, npc, item, n, coins)
+        rec.lootNpc[guid] = npc; local k = guid .. ':' .. (coins and 'coins' or item); rec.mobLoot[k] = math.max(rec.mobLoot[k] or 0, n)
+    end
+    from('G1', 113, 2318, 2); from('G1', 113, 2318, 2)          -- reopened: once
+    from('G2', 113, 2318, 1); from('G2', 113, nil, 30, true); from('G3', 525, 2318, 3); from('G3', 525, 5469, 1)
+    local mob = R.MobLoot(rec)
+    assert(mob[113].items[2318] == 3 and mob[113].coins == 30 and mob[525].items[2318] == 3 and mob[525].items[5469] == 1)
+    local exact = {kills = {{id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'}, {id = 525, name = 'Mangy Wolf'}},
+        npcs = {{id = 113, name = 'Stonetusk Boar', count = 2}, {id = 525, name = 'Mangy Wolf', count = 1}},
+        items = {[2318] = 6, [5469] = 1}, coins = 50, xp = 300, seconds = 600, mobLoot = mob}
+    assert(R.RemoveNPC(exact, 525))
+    assert(exact.items[2318] == 3 and exact.items[5469] == nil and exact.coins == 50 and exact.xp == 200, 'exact loot removed')
+    assert(exact.mobLoot[525] == nil and exact.mobLoot[113])
+    assert(R.RemoveNPC(exact, 113) and exact.items[2318] == nil and exact.coins == 20)
+end)
+
+test('session window shows bags, crowding and auto-pause', function()
+    local W = ns.Watch
+    W.ResetBags(); W.ResetCrowd()
+    local free = {[0] = 2, 0, 0, 0, 0}
+    C_Container = {GetContainerNumFreeSlots = function(bag) return free[bag], 0 end}
+    SlashCmdList.NGCFARM('hud')
+    local f = ns.SessionHUD.frame
+    f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not f.watch:IsShown(), 'bag space check is off by default')
+    NgcFarmDB.bagCheck = true; f.scripts.OnUpdate(f, 1)
+    assert(f.watch:IsShown() and f.watch:GetText():find('Bags: 2 free', 1, true), tostring(f.watch:GetText()))
+    assert(f.watch:GetText():find('ff8a7a', 1, true), 'two free slots: warning colour')
+    for i = 1, 6 do W.TappedByOthers() end
+    f.scripts.OnUpdate(f, 1)
+    assert(not f.watch:GetText():find('Crowded', 1, true), 'players-nearby check is off by default')
+    NgcFarmDB.crowdCheck = true
+    for i = 1, 6 do W.TappedByOthers() end
+    f.scripts.OnUpdate(f, 1)
+    assert(f.watch:GetText():find('Crowded', 1, true) and f.bar:GetText():find('crowded', 1, true))
+    W.ResetCrowd(); NgcFarmDB.crowdCheck = nil
+    clock = clock + 400; assert(W.CheckIdle(clock))
+    f.scripts.OnUpdate(f, 1)
+    assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight or loot', 1, true))
+    SlashCmdList.NGCFARM('stop')
+    C_Container = nil; NgcFarmDB.bagCheck = nil
 end)
 
 test('HUD pause, resume, stop and XP line', function()
@@ -484,7 +527,7 @@ test('the X survives hidden GUIDs and a hidden player position', function()
     units.target = units.nameplate5; guids.target = 'secret'
     function UnitExists(u) return units[u] ~= nil end
     local d = M:Describe()
-    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
+    assert(d:find('farm here: ', 1, true) and d:find('Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
     issecretvalue = nil
 end)
 
@@ -598,6 +641,8 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     function UnitIsDead(u) return units[u] and units[u].dead or false end
     function UnitIsTapDenied(u) return units[u] and units[u].denied or false end
     assert(not Rec:CheckDeath('nameplate64'))
+    function UnitThreatSituation(_, u) return (u == 'nameplate64' or u == 'nameplate65') and 1 or nil end
+    ns.Tracker.Engage('nameplate64'); ns.Tracker.Engage('nameplate65')     -- you fought them
     units.nameplate64.dead = true
     assert(Rec:CheckDeath('nameplate64') and not Rec:CheckDeath('nameplate64'))
     plate('nameplate65', 113, 'Stonetusk Boar', 6); guids.nameplate65 = 'Creature-0-1-2-3-113-FFFF'
@@ -629,6 +674,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     d.name:SetText('  Boars by the farm  ')
     d.save.scripts.OnClick()
     assert(not d:IsShown() and NgcFarmDB.recordDraft == nil)
+    assert(ns.History.List()[1].spot == 'Boars by the farm', 'the recorded session in History takes the farm name')
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]

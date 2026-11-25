@@ -9,65 +9,80 @@ you are really making while you farm.
 
 ## Features
 
-**Farms**
-- **Farm type** (sidebar): **Skinning**, **Cloth** or **Cloth + Skinning**.
-  Around 230 Skinning farms and 270 cloth farms (humanoids dropping Linen to Runecloth),
-  generated from the Classic database and Questie, plus hand-picked classics.
-  Cloth farms value corpse loot only and need no Skinning.
+**Farms** (500, all generated from public Classic-baseline data and Questie)
+- **Skinning / Tailoring switches** (icons beside *Farm areas* / *Custom*): detected from your
+  character (Skinning learned → Skinning farms, Tailoring learned → cloth farms); left-click
+  toggles, right-click goes back to automatic. With Skinning off every farm is valued as corpse
+  loot; with both off every farm is listed as loot only.
 - **Single Mob**: compare mobs by loot + Skinning value per kill and spawn availability.
-- **Extended Farm**: a farm area around each spot. It starts with the main mob and
-  adds nearby mobs only when they raise modeled gold/hour, including walking and
-  respawn waiting.
-- Filters for level, Skinning skill and faction. **No Skinning** mode values corpse loot only.
-- A per-item breakdown: drop chance, vendor and Auction House price, value per kill or loop.
+- **Extended Farm**: a farm area around each spot. It starts with the main mob and adds nearby
+  mobs only when they raise modeled gold/hour, including walking and respawn waiting.
+- Filters for level, Skinning skill and faction; a per-item breakdown (drop chance, vendor and
+  AH price, value per kill or loop).
+- **Right-click a farm**: the world map opens at its zone with the farm's spawn area drawn.
+- **TomTom**: with TomTom loaded, *TomTom arrow* in the details points to the farm.
 
-**Live session**
-- A movable, scalable session window: gold/h, total, XP/h and time to level.
-- **Real gold**: coins looted count as real gold. Items are split into corpse loot
-  and Skins at current prices.
-- Pause / Resume / Stop. Every stopped session goes to History.
-- A small gold **X** beside the names of farm mobs (nameplates and tooltips) while a farm runs.
-- Skins and Cloth are listed separately only when that farming is switched on;
-  otherwise they count as ordinary loot. The XP/h line can be hidden in Options.
+**Live session** (session window, movable and scalable)
+- Gold/h, total, kills, XP/h and time to level; Pause / Resume / Stop; every session goes to History.
+- **Real gold**: coins looted are real gold; items are split into corpse loot, Skins and Cloth at
+  current prices (Skins / Cloth only when that farming is on).
+- **Kills** from nameplate deaths and loot windows - only mobs you fought (your target, on your
+  threat table or targeting you, not tapped by others).
+- **Collapse** (chevron) to a two-line bar with the total and kills; hover it for a live card
+  with every detail. Total-only, XP/h, font size and opacity in Options.
+- A small gold **X** beside farm mobs on nameplates and tooltips while a farm runs.
+- Options → Session: **auto-pause** when idle (on, 3 min; idle time not counted, fighting
+  resumes), **auto-start** in the chosen farm, **bag space** (free slots and when they will be
+  full) and **players nearby** (crowding, with a better farm to try) - the last three off by default.
 
 **Learns from your play**
-- **Your kill rate**: kills and fight/loot/Skinning time are measured per session.
-  *Use my kill rate* ranks farms with it.
-- **Your drop rates**: drops are counted per mob and shown next to the Classic
-  baseline (green *you 38% (34)*). *Use my drop rates* blends them into the values.
+- **Your kill rate**: kills and fight/loot/Skinning time per session (*Use my kill rate*).
+- **Your drop rates**: drops counted per mob, shown next to the baseline (green *you 38% (34)*);
+  *Use my drop rates* blends them in and uses the **respawn timers** seen in your recordings when
+  they are shorter than the baseline.
 
 **Maps**
-- The farm area on the world map (OpenMap supported) and the minimap. It is drawn
-  either as one connected outline (default) or as a circle per spawn, with an
-  adjustable radius.
+- The farm area on the world map (OpenMap supported) and the minimap: one connected outline
+  (default) or a circle per spawn, adjustable radius.
+- **Respawn timers** (Options → Map, off by default): after a kill the spawn point counts down to
+  the respawn on the world map and the minimap.
 
 **History**
-- Every session: date, duration, farm, value (coins + items), gold/h, kills and XP.
-  Totals, best gold/h, delete and merge.
+- Every session: date, duration, farm, value (coins + items), gold/h, kills and XP; totals, best
+  gold/h, delete and merge.
+- **Chart**: gold/hour of the last 30 sessions with the average. **Farms**: your farms compared
+  (sessions, time, average and best gold/h, kills/h).
 
 **Prices**
-- From **Blackthornes TS**, **Auctionator** or **TradeSkillMaster** (chosen in Options),
-  with the age of your AH data shown. For TSM, pick DBMarket, DBMinBuyout, DBRecent
-  or DBRegionMarketAvg. TSM's data comes from the TSM desktop app (TSM_AppHelper).
+- **Blackthornes TS**, **Auctionator** or **TradeSkillMaster** (DBMarket, DBMinBuyout, DBRecent,
+  DBRegionMarketAvg; data from the TSM desktop app), with the age of your AH data shown.
+- **Price fallback** (on by default): an item your source has no price for takes the next source
+  that has one (TSM → Auctionator → Blackthornes), then the vendor price.
 
-**Experimental: record your own farm**
-- Turn it on in Options. A **Rec** button appears in the session window: it records the mobs
-  you kill (merged into spawn points), your loot, coins, XP and the time spent farming.
-- Stop saves a custom farm (Extended Farm → Custom; X on the row deletes it). Its estimate
-  blends the recorded gold/h with what the database loot tables predict for the same mobs
-  at your kill rate, weighted by the sample grade:
-  gold (150+ kills, 45+ min, 85% recorded), silver (75 / 20, 65%), bronze (30 / 10, 45%),
-  poor (25%). The grade is shown as an icon beside the farm name.
+**Custom farms** (Options → Your data → *Record custom farms*)
+- A **Rec** button in the session window records the mobs you kill (spawn points), the loot per
+  mob, coins, XP and time; the title shows the live sample grade.
+- **Stop** opens a summary (grade, estimate, mobs, kills, gold, loot): rename the farm (first mob
+  killed by default), take mobs out (their kills and loot go too) and **Save** or **Discard**.
+- Extended Farm → **Custom**: grade icons (gold 150+ kills & 45+ min, silver 75 & 20, bronze 30
+  & 10, poor), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
+  farm marks only its own mobs. Estimates blend the recording with the database loot tables at
+  your kill rate, weighted by the grade.
+
+**NgcFarm Downloader** (separate Windows tool, repo `ngcfarm_downloader`)
+- Keeps `SpotsExtra.lua` and `RouteData.lua` current (spawns, loot, farms), once a day or on
+  demand, with backups and a summary of what changed; the main window shows when it last ran.
 
 ## Installation
 
 1. Copy the addon files into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm/`.
    This means `NgcFarm.toc`, every `.lua` file listed in it, and the `.tga` textures
-   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`, `grade_*`). A release zip already contains
-   the `NgcFarm/` folder.
+   (`ring`, `pill`, `knob`, `logo`, `icon`, `menu`, `mark`, `grade_*`, `rec`, `stop`, `collapse`,
+   `expand`). A release zip already contains the `NgcFarm/` folder. Older files that are no longer
+   listed in the TOC (e.g. `Spots.lua`, `SpawnCounts.lua`) can be deleted.
 2. Restart the game (a reload does not pick up new files).
-3. Optional: install Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, and OpenMap for
-   the map overlay.
+3. Optional: Blackthornes TS, Auctionator or TradeSkillMaster for AH prices, OpenMap for the map
+   overlay, TomTom for waypoints, NgcFarm Downloader for current data.
 
 ### Coming from Skinning Gold 1.x
 
@@ -87,8 +102,9 @@ you are really making while you farm.
 | `/ngc price ID [COUNT]` | price of an item |
 | `/ngc map` | explains the map drawing and nameplate markers |
 
-The main window has a sidebar with the pages (**Farming**, **History**, **Options**),
-the modes and tools. Its size is set with **Window Scale** in the header (60–150%, saved).
+The main window has a sidebar with the pages (**Farming**, **History**, **Options**) and the modes
+(Single Mob, Extended Farm). Options has sub-pages: Prices & results, Map, Session, Your data. The
+window size is set with **Window Scale** in the header (saved).
 
 ## Data and accuracy
 
@@ -112,11 +128,12 @@ Main modules:
 | File | |
 |---|---|
 | `Prices.lua`, `ImportedPrices.lua` | AH and vendor prices |
-| `Spots.lua`, `SpotsExtra.lua`, `RouteData.lua` | farm data (generated, see tools; spawn counts from Questie) |
+| `SpotsExtra.lua`, `RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
 | `Recommendations.lua`, `Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
+| `Core.lua`, `Tracker.lua`, `Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
+| `Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `History.lua`, `Recorder.lua` | saved sessions and recorded custom farms |
-| `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window, map drawing, main window |
+| `MobMarkers.lua`, `SessionHUD.lua`, `MapOverlay.lua`, `UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
 
 ## Development
 
@@ -125,7 +142,7 @@ The data tools need Python 3. Network access is needed for `www.wowforeverfriend
 ```sh
 python tools/update_data.py --addons "<game>/Interface/AddOns"   # refresh spawns, loot tables and generated farms
 python tools/update_data.py --dry-run                             # compare only
-python tools/generate_spots.py --addons "<game>/Interface/AddOns" # SpotsExtra.lua
+python tools/generate_spots.py --addons "<game>/Interface/AddOns" # SpotsExtra.lua (every farm)
 python tools/generate_route_data.py                               # RouteData.lua
 ```
 

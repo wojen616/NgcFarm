@@ -354,6 +354,14 @@ function UI:RefreshHistory()
     h.summary:SetText(sum.count == 0 and 'No saved sessions yet.'
         or string.format('Sessions: %d   •   Time: %s h   •   Value: %s (coins %s)   •   Average: %s/h   •   Best: %s/h   •   XP: %s (%s/h)',
             sum.count, duration(sum.seconds), money(sum.total), money(sum.coins), money(sum.perHour), money(sum.best), thousands(sum.xp), thousands(sum.xpPerHour)))
+    -- View switch (Sessions / Chart / Farms).
+    local view = h.view or 'list'
+    for key, b in pairs(h.views or {}) do b:SetText((key == view and '|cffd9a06b' or '|cffd0d0d0') .. ({list = 'Sessions', chart = 'Chart', farms = 'Farms'})[key] .. '|r') end
+    local listView = view == 'list'
+    for _, w in ipairs({h.columns, h.scroll, h.merge, h.clear}) do if w then if listView then w:Show() else w:Hide() end end end
+    if h.chart then if view == 'chart' then h.chart:Show(); self:DrawHistoryChart() else h.chart:Hide() end end
+    if h.farms then if view == 'farms' then h.farms:Show(); self:FillHistoryFarms() else h.farms:Hide() end end
+    if not listView then return end
     local list = ns.History.List()
     for i, e in ipairs(list) do
         local r = h.rows[i]
@@ -425,8 +433,158 @@ function UI:RefreshHistory()
     if #list == 0 then h.empty:Show() else h.empty:Hide() end
 end
 
+-- TomTom waypoint button at the top right of the details (only with TomTom loaded).
+function UI:ShowWaypoint(row)
+    local tt=ns.MapOverlay and ns.MapOverlay.TomTom and ns.MapOverlay.TomTom()
+    local width=tt and 510 or 638
+    panel.routeTitle:SetWidth(width);panel.mobLink:SetWidth(width)
+    if tt then panel.waypoint:Show();place(panel.waypoint,520,0);panel.waypoint.row=row else panel.waypoint:Hide() end
+end
+
+-- A small text window (export code to copy, or a box to paste a code into).
+function UI:TextDialog(title,text,note,onAccept,acceptLabel)
+    local d=panel.textDialog
+    if not d then
+        d=CreateFrame('Frame','NgcFarmTextDialog',UIParent,'BackdropTemplate')
+        d:SetSize(560,170);d:SetPoint('CENTER',0,80);d:SetFrameStrata('FULLSCREEN_DIALOG');try(d,'SetToplevel',true)
+        skin(d,{.055,.055,.06,.98},THEME.line)
+        d:EnableMouse(true);d:SetMovable(true);d:RegisterForDrag('LeftButton')
+        d:SetScript('OnDragStart',function(self) self:StartMoving() end);d:SetScript('OnDragStop',function(self) self:StopMovingOrSizing() end)
+        local bar=d:CreateTexture(nil,'ARTWORK');bar:SetPoint('TOPLEFT',1,-1);bar:SetSize(558,2);bar:SetColorTexture(gold[1],gold[2],gold[3],1)
+        d.title=label(d,'',16,-14,520,14);d.title:SetTextColor(unpack(gold))
+        d.note=label(d,'',16,-38,528,12);d.note:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+        local e=CreateFrame('EditBox',nil,d,'BackdropTemplate')
+        skin(e,{.08,.08,.09,1},THEME.controlEdge)
+        try(e,'SetFontObject','ChatFontNormal');try(e,'SetTextInsets',7,7,0,0)
+        e:SetSize(528,26);e:SetPoint('TOPLEFT',16,-78);try(e,'SetAutoFocus',false);try(e,'SetMaxLetters',0)
+        e:SetScript('OnEscapePressed',function() d:Hide() end)
+        e:SetScript('OnEditFocusGained',function(self) try(self,'HighlightText') end)
+        e:SetScript('OnEnterPressed',function() if d.accept:IsShown() then d.accept.scripts_click() end end)
+        d.edit=e
+        d.close=button(d,'Close',444,-124,100,function() d:Hide() end)
+        d.accept=button(d,'Import',336,-124,100,nil)
+        d.accept.scripts_click=function() if d.onAccept then d.onAccept(d.edit:GetText()) end end
+        d.accept:SetScript('OnClick',function() d.accept.scripts_click() end)
+        UISpecialFrames=UISpecialFrames or {};table.insert(UISpecialFrames,'NgcFarmTextDialog')
+        panel.textDialog=d
+    end
+    d.title:SetText(title);d.note:SetText(note or '');d.edit:SetText(text or '')
+    d.onAccept=onAccept
+    if onAccept then d.accept:SetText(acceptLabel or 'Import');d.accept:Show() else d.accept:Hide() end
+    d:Show();try(d,'Raise');try(d.edit,'SetFocus');try(d.edit,'HighlightText')
+    return d
+end
+
+function UI:ExportFarm(id)
+    local farm=ns.Recorder.Get(id)
+    local code=farm and ns.Recorder.Export(farm)
+    if code then self:TextDialog('Export "'..farm.name..'"',code,'Press Ctrl+C to copy the code, then paste it to a friend. They use Import on the Custom tab.') end
+end
+
+function UI:ImportFarm()
+    self:TextDialog('Import a custom farm','','Paste a farm code (NGCF1:...) with Ctrl+V and press Import.',function(text)
+        local farm,err=ns.Recorder.Import(text)
+        if not farm then panel.textDialog.note:SetText('|cffff8a7a'..tostring(err)..'|r');return end
+        panel.textDialog:Hide()
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: imported custom farm "'..farm.name..'".') end
+        UI:ShowRecorded(farm);UI:Refresh()
+    end)
+end
+
+-- History chart: gold/hour of the last 30 sessions as bars (hover for details), with the average.
+UI.CHART_H, UI.CHART_W, UI.CHART_LEFT, UI.CHART_TOP = 420, 880, 70, 40
+function UI:DrawHistoryChart()
+    local c = panel.history.chart
+    local list = ns.History.Recent(30)
+    for _, b in ipairs(c.bars) do b:Hide() end
+    for _, g in ipairs(c.grid) do g.line:Hide(); g.text:Hide() end
+    if #list == 0 then c.empty:Show(); c.avg:Hide(); c.avgLabel:Hide(); return end
+    c.empty:Hide()
+    local max, sum, seconds = 0, 0, 0
+    for _, e in ipairs(list) do
+        max = math.max(max, e.total * 3600 / e.seconds); sum = sum + e.total; seconds = seconds + e.seconds
+    end
+    max = math.max(max, 1)
+    local H, W, left, top = UI.CHART_H, UI.CHART_W, UI.CHART_LEFT, UI.CHART_TOP
+    local base = top + H
+    for i, f in ipairs({.25, .5, .75, 1}) do
+        local g = c.grid[i]
+        if not g then
+            g = {line = c:CreateTexture(nil, 'BACKGROUND'), text = label(c, '', 0, 0, 66, 10)}
+            g.line:SetColorTexture(THEME.line[1], THEME.line[2], THEME.line[3], 1); g.line:SetSize(W, 1)
+            g.text:SetJustifyH('RIGHT'); g.text:SetTextColor(THEME.dim[1], THEME.dim[2], THEME.dim[3])
+            c.grid[i] = g
+        end
+        place(g.line, left, base - H * f); place(g.text, 0, base - H * f - 6)
+        g.text:SetText(money(max * f)); g.line:Show(); g.text:Show()
+    end
+    local step = W / math.max(#list, 1)
+    local width = math.max(4, math.min(24, step - 4))
+    for i, e in ipairs(list) do
+        local b = c.bars[i]
+        if not b then
+            b = CreateFrame('Frame', nil, c); b:EnableMouse(true)
+            b.fill = b:CreateTexture(nil, 'ARTWORK'); b.fill:SetAllPoints(); b.fill:SetColorTexture(gold[1], gold[2], gold[3], .85)
+            b.date = label(c, '', 0, 0, 60, 10); b.date:SetTextColor(THEME.dim[1], THEME.dim[2], THEME.dim[3])
+            b:SetScript('OnEnter', function(self)
+                local x = self.entry
+                if not x then return end
+                tooltip(self, (type(date) == 'function' and date('%d.%m.%Y %H:%M', x.started) or tostring(x.started)), {
+                    ns.History.FarmName(x) .. (x.zone and x.spot and ('  •  ' .. x.zone) or ''),
+                    money(x.total * 3600 / x.seconds) .. '/h  •  ' .. money(x.total) .. ' in ' .. duration(x.seconds) .. ' h',
+                    (x.kills or 0) > 0 and string.format('%d kills (%.0f/h)', x.kills, x.kills * 3600 / x.seconds) or nil})
+            end)
+            b:SetScript('OnLeave', function() GameTooltip:Hide() end)
+            c.bars[i] = b
+        end
+        local v = e.total * 3600 / e.seconds
+        local h = math.max(2, H * v / max)
+        b.entry = e
+        b:SetSize(width, h); place(b, left + (i - 1) * step + (step - width) / 2, base - h); b:Show()
+        local every = math.max(1, math.ceil(#list / 10))
+        if (i - 1) % every == 0 then
+            b.date:SetText(type(date) == 'function' and date('%d.%m', e.started) or ''); place(b.date, left + (i - 1) * step, base + 6); b.date:Show()
+        else b.date:Hide() end
+    end
+    for i = #list + 1, #c.bars do c.bars[i].date:Hide() end
+    local avg = sum * 3600 / math.max(seconds, 1)
+    place(c.avg, left, base - H * avg / max); c.avg:Show()
+    c.avgLabel:SetText('average ' .. money(avg) .. '/h'); place(c.avgLabel, left + W - 200, base - H * avg / max - 14); c.avgLabel:Show()
+end
+
+-- History: your farms compared (best average gold/h first).
+function UI:FillHistoryFarms()
+    local f = panel.history.farms
+    local groups = ns.History.ByFarm()
+    local shown = math.min(#groups, 15)
+    for i = 1, shown do
+        local g = groups[i]
+        local r = f.rows[i]
+        if not r then
+            r = CreateFrame('Frame', nil, f); r:SetSize(960, 30)
+            local bg = r:CreateTexture(nil, 'BACKGROUND'); bg:SetAllPoints(); bg:SetColorTexture(.12, .12, .13, i % 2 == 1 and .7 or .3)
+            r.name = label(r, '', 12, -8, 330, 13)
+            r.count = label(r, '', 350, -8, 80, 13); r.count:SetJustifyH('RIGHT')
+            r.time = label(r, '', 440, -8, 80, 13); r.time:SetJustifyH('RIGHT')
+            r.rate = label(r, '', 530, -8, 140, 13); r.rate:SetJustifyH('RIGHT'); r.rate:SetTextColor(.62, .90, .72)
+            r.best = label(r, '', 680, -8, 130, 13); r.best:SetJustifyH('RIGHT')
+            r.kph = label(r, '', 820, -8, 120, 13); r.kph:SetJustifyH('RIGHT')
+            f.rows[i] = r
+        end
+        place(r, 0, 30 + (i - 1) * 32); r:Show()
+        r.name:SetText((i == 1 and '|cffd9a06b' or '') .. g.name .. (i == 1 and '|r' or ''))
+        r.count:SetText(tostring(g.count)); r.time:SetText(duration(g.seconds))
+        r.rate:SetText(money(g.perHour) .. '/h'); r.best:SetText(money(g.best) .. '/h')
+        r.kph:SetText(g.kills > 0 and string.format('%.0f', g.killsPerHour) or '—')
+    end
+    for i = shown + 1, #f.rows do f.rows[i]:Hide() end
+    if #groups == 0 then f.empty:Show() else f.empty:Hide() end
+    f.more:SetText(#groups > shown and ('+' .. (#groups - shown) .. ' more farms') or '')
+end
+
 -- Skinning / Tailoring switches above the list (hidden on the Custom tab: custom farms count both).
 function UI:PaintMaterials(custom)
+    if panel.importButton then if custom then panel.importButton:Show() else panel.importButton:Hide() end end
     local skinOn,clothOn=ns.Recommendations.Wants()
     for key,b in pairs(panel.matButtons or {}) do
         if custom then b:Hide() else
@@ -480,10 +638,20 @@ end
 
 -- Options tab: every setting in one place (saved in NgcFarmDB).
 function UI:CreateOptions()
-    local o=CreateFrame('Frame',nil,panel.body);o:SetPoint('TOPLEFT',8,-76);o:SetSize(1024,656)
+    local o=CreateFrame('Frame',nil,panel.body);o:SetPoint('TOPLEFT',8,-76);o:SetSize(1024,662)
     o:SetFrameLevel(panel:GetFrameLevel()+50);o:EnableMouse(true)
     local cover=o:CreateTexture(nil,'BACKGROUND');cover:SetAllPoints();cover:SetColorTexture(THEME.bg[1],THEME.bg[2],THEME.bg[3],1)
     panel.options=o
+    -- Sub-pages: Prices, Map, Session, Your data. Each page is shifted up so that its first
+    -- heading sits right under the page buttons (the widgets keep their layout coordinates).
+    local root=o
+    panel.optionPages,panel.optionTabs={},{}
+    for i,entry in ipairs({{'prices','Prices & results',14},{'map','Map',262},{'session','Session',584},{'data','Your data',390}}) do
+        local page=CreateFrame('Frame',nil,root);page:SetSize(1024,1400)
+        page:SetPoint('TOPLEFT',root,'TOPLEFT',0,entry[3]-58)
+        panel.optionPages[entry[1]]=page
+        panel.optionTabs[entry[1]]=button(root,entry[2],22+(i-1)*150,-8,144,function() UI:ShowOptionsPage(entry[1]) end)
+    end
     local function heading(text,y)
         local l=label(o,text,22,y,600,12);l:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
         local rule=o:CreateTexture(nil,'ARTWORK');rule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
@@ -501,6 +669,7 @@ function UI:CreateOptions()
         panel[key]=c;return c
     end
 
+    o=panel.optionPages.prices
     heading('PRICES',-14)
     label(o,'AH price source',22,-44,200,14)
     panel.sourceButtons={}
@@ -540,26 +709,29 @@ function UI:CreateOptions()
     check('vendor','Vendor prices only',-128,'Value everything at vendor sell prices (ignores the AH).')
 
     heading('RESULTS',-172)
+    check('fallback','Price fallback',-228,'An item your price source has no price for takes the next source that has one: TSM, then Auctionator, then Blackthornes TS; vendor price last.',
+        function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end)
     check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
 
-    heading('MAP DRAWING',-272)
-    check('map','World map / OpenMap',-298,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
+    o=panel.optionPages.map
+    heading('MAP DRAWING',-262)
+    check('map','World map / OpenMap',-288,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end)
-    check('minimap','Minimap',-328,'Shade the same farm area around you on the minimap while you move.',
+    check('minimap','Minimap',-318,'Shade the same farm area around you on the minimap while you move.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetMinimapEnabled(self:GetChecked()) end end)
-    label(o,'Circle radius',52,-362,170,14)
-    panel.areaYards=edit(o,230,-358,50);panel.areaYards:SetMaxLetters(3)
-    label(o,'yd',286,-362,30,14)
+    label(o,'Circle radius',52,-352,170,14)
+    panel.areaYards=edit(o,230,-348,50);panel.areaYards:SetMaxLetters(3)
+    label(o,'yd',286,-352,30,14)
     local function applyRadius(self)
         if ns.MapOverlay then ns.MapOverlay:SetRadius(self:GetText()) end
         self:SetText(tostring(ns.MapOverlay and ns.MapOverlay.Radius() or 25))
     end
     panel.areaYards:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyRadius(self) end)
     panel.areaYards:SetScript('OnEditFocusLost',applyRadius)
-    label(o,'Style',330,-362,50,14)
+    label(o,'Style',330,-352,50,14)
     panel.styleButtons={}
     for i,entry in ipairs({{'outline','Outline of the area'},{'circles','Circle per spawn'}}) do
-        local b=button(o,entry[2],382+(i-1)*170,-356,162,function()
+        local b=button(o,entry[2],382+(i-1)*170,-346,162,function()
             if ns.MapOverlay then ns.MapOverlay:SetStyle(entry[1]) end
             UI:RefreshOptions()
         end)
@@ -569,28 +741,32 @@ function UI:CreateOptions()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.styleButtons[entry[1]]=b
     end
+    check('respawnTimers','Respawn timers',-388,'After you kill a mob, its spawn point on the world map and the minimap counts down to the respawn (Classic baseline timer, or your recorded one when shorter). Off by default.',
+        function(self) NgcFarmDB.respawnTimers=self:GetChecked() and true or false;if ns.MapOverlay and ns.MapOverlay.ClearTimers and not NgcFarmDB.respawnTimers then ns.MapOverlay:ClearTimers() end end)
 
-    heading('YOUR DATA',-402)
-    check('measuredKPH','Use my kill rate',-428,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
+    o=panel.optionPages.data
+    heading('YOUR DATA',-390)
+    check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-458,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC).',
+    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
         function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    panel.calibrationNote=note('',52,-490,940)
+    panel.calibrationNote=note('',52,-476,940)
 
-    heading('EXPERIMENTAL',-528)
-    check('recording','Record custom farms',-554,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
+    heading('EXPERIMENTAL',-510)
+    check('recording','Record custom farms',-536,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-580)
+    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-560)
 
-    heading('SESSION WINDOW',-606)
-    label(o,'Font size',22,-634,90,14)
-    panel.hudFont=slider(o,110,-638,150,8,20,1)
-    panel.hudFontValue=label(o,'11 pt',270,-634,50,12)
-    label(o,'Opacity',340,-634,80,14)
-    panel.hudOpacity=slider(o,420,-638,150,20,100,5)
-    panel.hudOpacityValue=label(o,'95%',580,-634,50,12)
+    o=panel.optionPages.session
+    heading('SESSION WINDOW',-584)
+    label(o,'Font size',22,-610,90,14)
+    panel.hudFont=slider(o,110,-614,150,8,20,1)
+    panel.hudFontValue=label(o,'11 pt',270,-610,50,12)
+    label(o,'Opacity',340,-610,80,14)
+    panel.hudOpacity=slider(o,420,-614,150,20,100,5)
+    panel.hudOpacityValue=label(o,'95%',580,-610,50,12)
     panel.hudFont:SetScript('OnValueChanged',function(self,value)
         value=math.floor((tonumber(value) or 11)+.5)
         panel.hudFontValue:SetText(value..' pt')
@@ -601,25 +777,67 @@ function UI:CreateOptions()
         panel.hudOpacityValue:SetText(value..'%')
         if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
     end)
-    panel.hudXP=toggle(o,650,-632)
+    panel.hudXP=toggle(o,650,-608)
     panel.hudXP:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
     end)
-    label(o,'Show XP/h',698,-634,110,14)
-    panel.hudTotal=toggle(o,810,-632)
+    label(o,'Show XP/h',698,-610,110,14)
+    panel.hudTotal=toggle(o,810,-608)
     panel.hudTotal:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
-    label(o,'Total only',858,-634,120,14)
+    label(o,'Total only',858,-610,120,14)
+    -- Session automation and warnings (each off unless noted).
+    heading('WHILE YOU FARM',-650)
+    check('autoPause','Auto-pause when idle',-676,'No kills, loot or combat for this many minutes pauses the session; that idle time is not counted. Fighting resumes it. On by default.',
+        function(self) NgcFarmDB.autoPause=self:GetChecked() and true or false end)
+    panel.autoPauseMinutes=edit(o,250,-674,40);panel.autoPauseMinutes:SetMaxLetters(2)
+    label(o,'min',296,-680,40,14)
+    local function applyIdle(self)
+        local m=tonumber(self:GetText())
+        if m and m>=1 and m<=30 then NgcFarmDB.autoPauseMinutes=math.floor(m) end
+        self:SetText(tostring(ns.Watch and ns.Watch.IdleMinutes() or 3))
+    end
+    panel.autoPauseMinutes:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyIdle(self) end)
+    panel.autoPauseMinutes:SetScript('OnEditFocusLost',applyIdle)
+    check('autoStart','Auto-start in the chosen farm',-708,'Fighting inside the chosen farm starts a session.',
+        function(self) NgcFarmDB.autoStart=self:GetChecked() and true or false end)
+    check('bagCheck','Bag space',-738,'Free bag slots and when the bags will be full at the current loot rate (last 15 min), with a warning near full.',
+        function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
+            if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    check('crowdCheck','Players nearby',-768,'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.',
+        function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
+            if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
+    panel.fallback:SetChecked(NgcFarmDB.priceFallback~=false)
+    panel.autoPause:SetChecked(NgcFarmDB.autoPause~=false)
+    panel.autoStart:SetChecked(NgcFarmDB.autoStart==true)
+    panel.crowdCheck:SetChecked(NgcFarmDB.crowdCheck==true)
+    panel.bagCheck:SetChecked(NgcFarmDB.bagCheck==true)
+    panel.autoPauseMinutes:SetText(tostring(ns.Watch and ns.Watch.IdleMinutes() or 3))
     panel.map:SetChecked(NgcFarmDB.mapOverlay==true)
     panel.minimap:SetChecked(NgcFarmDB.minimapRoute==true)
     panel.recording:SetChecked(NgcFarmDB.recording==true)
     panel.measuredKPH:SetChecked(NgcFarmDB.useMeasuredKPH==true)
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
-    o:Hide()
+    panel.respawnTimers:SetChecked(NgcFarmDB.respawnTimers==true)
+    self:ShowOptionsPage(NgcFarmDB.optionsPage)
+    root:Hide()
+end
+
+-- Options sub-page (remembered).
+function UI:ShowOptionsPage(key)
+    if not panel.optionPages or not panel.optionPages[key] then key='prices' end
+    NgcFarmDB.optionsPage=key
+    for k,page in pairs(panel.optionPages) do if k==key then page:Show() else page:Hide() end end
+    for k,b in pairs(panel.optionTabs) do
+        b:SetText((k==key and '|cffd9a06b' or '|cffd0d0d0')..({prices='Prices & results',map='Map',session='Session',data='Your data'})[k]..'|r')
+        UI.Skin(b,k==key and {.16,.11,.08,1} or THEME.control,k==key and {gold[1],gold[2],gold[3],1} or THEME.controlEdge)
+    end
 end
 
 function UI:RefreshOptions()
@@ -736,6 +954,7 @@ end
 -- A recorded custom farm: what was actually killed and looted, valued at current prices.
 function UI:CustomDetails(row)
     local f=row.custom
+    self:ShowWaypoint(row)
     panel.routeTitle:Show()
     local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
@@ -772,6 +991,7 @@ function UI:CustomDetails(row)
     panel.spotNote:Show()
     y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
+    panel.customExport:Show();place(panel.customExport,230,y);panel.customExport.farmID=f.id
     y=y+37
     if ns.MobMarkers then
         local ids={}
@@ -794,6 +1014,7 @@ function UI:Details(row,emptyMessage)
         return
     end
     local s=row.spot
+    self:ShowWaypoint(row)
     local perLoop=row.mode=='ultimate'
     local location=s.zone
     if s.x>0 then location=location..string.format('  •  %.1f, %.1f',s.x,s.y) end
@@ -998,7 +1219,8 @@ function UI:Refresh(background)
         return
     end
     if UI.pendingSelect then
-        panel.selected,UI.pendingSelect,panel.selectedBeforeRec=UI.pendingSelect,nil,nil   -- the farm just recorded
+        panel.selected,UI.pendingSelect,panel.selectedBeforeRec=UI.pendingSelect,nil,nil   -- the farm just recorded / imported
+        selected=nil
     elseif panel.selectedBeforeRec then panel.selected,panel.selectedBeforeRec=panel.selectedBeforeRec,nil end
     if not selected and panel.selected then
         for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
@@ -1284,6 +1506,10 @@ function UI:CreatePanel()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.matButtons[key]=b
     end
+    panel.importButton=button(body,'Import',258,-180,58,function() UI:ImportFarm() end)
+    panel.importButton:SetScript('OnEnter',function(self) tooltip(self,'Import a custom farm',{'Paste a farm code someone exported (NGCF1:...).'}) end)
+    panel.importButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.importButton:Hide()
 
     panel.rows={}
     local listScroll=CreateFrame('ScrollFrame',nil,body,'UIPanelScrollFrameTemplate')
@@ -1359,7 +1585,17 @@ function UI:CreatePanel()
     nameBox.save=button(nameBox,'Rename',432,-2,90,rename);nameBox.save:SetHeight(24)
     nameBox:Hide()
     panel.customName=nameBox
-    panel.detailWidgets={panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
+    panel.customExport=button(panel.content,'Export (share)',0,0,150,function(self) if self.farmID then UI:ExportFarm(self.farmID) end end)
+    panel.customExport:SetScript('OnEnter',function(self) tooltip(self,'Export this farm',{'A text code to paste to a friend or your guild; they add it with Import on the Custom tab.'}) end)
+    panel.customExport:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.waypoint=button(panel.content,'TomTom arrow',0,0,118,function(self)
+        local ok,msg=ns.MapOverlay:Waypoint(self.row)
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: '..(ok and ('TomTom waypoint set ('..msg..').') or tostring(msg))) end
+    end)
+    panel.waypoint:SetHeight(24)
+    panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
+    panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.detailWidgets={panel.waypoint,panel.customExport,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
         panel.groups.loot,panel.groups.skin,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.
@@ -1371,7 +1607,7 @@ function UI:CreatePanel()
     panel.history.inner=h
     label(h,'SESSION HISTORY',0,-2,400,14):SetTextColor(unpack(gold))
     h.summary=label(h,'',0,-26,996,13)
-    local columns=strip(h,960,26);place(columns,0,54)
+    local columns=strip(h,960,26);place(columns,0,54);h.columns=columns
     for _,c in ipairs({{'DATE',34,110},{'TIME',148,56},{'SPOT / ZONE',208,290},{'LOOT VALUE',502,120,true},{'GOLD / H',628,110,true},{'XP',744,140,true}}) do
         local l=label(columns,c[1],c[2],-7,c[3],12);if c[4] then l:SetJustifyH('RIGHT') end
     end
@@ -1385,6 +1621,23 @@ function UI:CreatePanel()
     h.merge:SetScript('OnEnter',function(self) tooltip(self,'Merge sessions',{'Combine the ticked sessions into one record: times, loot value and XP add up; the date is the earliest one.','Use it for one farm split by breaks or relogs.'}) end)
     h.merge:SetScript('OnLeave',function() GameTooltip:Hide() end)
     h.clear=button(h,'Clear selection',836,0,124,function() h.selected={};panel.history.selected=h.selected;UI:RefreshHistory() end)
+    -- Views: the session list, a gold/hour chart of recent sessions, and farms compared.
+    h.view='list';h.views={}
+    for i,entry in ipairs({{'list','Sessions'},{'chart','Chart'},{'farms','Farms'}}) do
+        h.views[entry[1]]=button(h,entry[2],300+(i-1)*94,0,90,function() panel.history.view=entry[1];UI:RefreshHistory() end)
+    end
+    h.chart=CreateFrame('Frame',nil,h);h.chart:SetPoint('TOPLEFT',0,-54);h.chart:SetSize(960,530);h.chart.bars={};h.chart.grid={};h.chart:Hide()
+    h.chart.title=label(h.chart,'GOLD / HOUR OF YOUR LAST 30 SESSIONS',0,0,600,12);h.chart.title:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    h.chart.avg=h.chart:CreateTexture(nil,'ARTWORK');h.chart.avg:SetColorTexture(.55,.84,.67,.8);h.chart.avg:SetSize(880,1)
+    h.chart.avgLabel=label(h.chart,'',0,0,300,11);h.chart.avgLabel:SetTextColor(.55,.84,.67)
+    h.chart.empty=label(h.chart,'No sessions of a minute or longer yet.',0,-40,600,13)
+    h.farms=CreateFrame('Frame',nil,h);h.farms:SetPoint('TOPLEFT',0,-54);h.farms:SetSize(960,530);h.farms.rows={};h.farms:Hide()
+    local fcols=strip(h.farms,960,26);place(fcols,0,0)
+    for _,c in ipairs({{'FARM',12,330},{'SESSIONS',350,80,true},{'TIME',440,80,true},{'AVG GOLD / H',530,140,true},{'BEST / H',680,130,true},{'KILLS / H',820,120,true}}) do
+        local l=label(fcols,c[1],c[2],-7,c[3],12);if c[4] then l:SetJustifyH('RIGHT') end
+    end
+    h.farms.empty=label(h.farms,'No sessions of a minute or longer yet.',12,-40,600,13)
+    h.farms.more=label(h.farms,'',12,-510,600,12);h.farms.more:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     h.scroll=CreateFrame('ScrollFrame',nil,h,'UIPanelScrollFrameTemplate')
     h.scroll:SetPoint('TOPLEFT',0,-84);h.scroll:SetSize(960,500)
     h.content=CreateFrame('Frame',nil,h.scroll);h.content:SetSize(960,500)
@@ -1393,6 +1646,8 @@ function UI:CreatePanel()
     label(h,'Loot value is estimated from AH/vendor prices at the time of the session, not coins received. * some items had no price.',0,-596,996,12):SetTextColor(.58,.58,.6)
     panel.history.summary,panel.history.content,panel.history.scroll,panel.history.empty,panel.history.rows=h.summary,h.content,h.scroll,h.empty,h.rows
     panel.history.selected,panel.history.merge,panel.history.clear=h.selected,h.merge,h.clear
+    panel.history.views,panel.history.chart,panel.history.farms,panel.history.columns=h.views,h.chart,h.farms,h.columns
+    panel.history.view='list'
     panel.history:Hide()
     self:CreateOptions()
     panel.tab='farming'

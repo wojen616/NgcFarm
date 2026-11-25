@@ -54,8 +54,8 @@ local function fresh()
         'SetHighlightTexture', 'SetFrameStrata', 'SetFrameLevel', 'SetClampedToScreen', 'SetMovable',
         'EnableMouse', 'RegisterForDrag', 'RegisterForClicks', 'SetBackdrop', 'SetBackdropColor',
         'SetBackdropBorderColor', 'StartMoving', 'StopMovingOrSizing', 'ClearAllPoints', 'SetScale', 'SetTexture', 'SetNormalTexture', 'SetPushedTexture'}) do M[k] = noop end
-    function CreateFrame(kind, name)
-        local f = setmetatable({scripts = {}, events = {}, shown = true}, M)
+    function CreateFrame(kind, name, parent)
+        local f = setmetatable({scripts = {}, events = {}, shown = true, parent = parent}, M)
         if name then _G[name] = f end
         frame = f
         return f
@@ -78,8 +78,8 @@ local function fresh()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     function UnitLevel() return 60 end
     C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function(id) if id == 393 or id == 2947 then return {skillLevel = 300, maxSkillLevel = 300} end; return {skillLevel = 0, maxSkillLevel = 0} end}
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua'}) do
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
+        'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua'}) do
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Core.lua' then coreFrame = frame end
     end
@@ -577,6 +577,23 @@ test('history tab lists sessions with totals and deletes a record', function()
     local summary = h.summary:GetText()
     assert(summary:find('Sessions: 2', 1, true) and summary:find('Time: 1:30 h', 1, true) and summary:find('Value: 12|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t', 1, true), summary)
     assert(summary:find('Average: 8|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true) and summary:find('Best: 10|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true))
+    -- Chart and farm comparison views.
+    H.Add({started = 3, seconds = 1800, total = 80000, zone = 'Durotar', spot = 'Dire Mottled Boar', mode = 'ultimate', kills = 90})
+    h.views.chart.scripts.OnClick()
+    assert(h.chart:IsShown() and not h.scroll:IsShown() and not h.merge:IsShown() and h.views.chart:GetText():find('d9a06b', 1, true))
+    assert(h.chart.bars[1]:IsShown() and h.chart.bars[3]:IsShown() and not h.chart.bars[4], 'one bar per session')
+    assert(h.chart.bars[3].height > h.chart.bars[1].height, '16g/h is taller than 10g/h')
+    assert(h.chart.avgLabel:GetText():find('average', 1, true))
+    h.chart.bars[3].scripts.OnEnter(h.chart.bars[3])
+    local farms = H.ByFarm()
+    assert(farms[1].name == 'Dire Mottled Boar' and farms[1].count == 2 and math.floor(farms[1].perHour) == math.floor(180000 / 1.5))
+    assert(farms[2].name == 'Tanaris' and farms[1].killsPerHour == 60)
+    h.views.farms.scripts.OnClick()
+    assert(h.farms:IsShown() and not h.chart:IsShown() and h.farms.rows[1].name:GetText():find('Dire Mottled Boar', 1, true))
+    assert(h.farms.rows[1].count:GetText() == '2' and h.farms.rows[2].name:GetText() == 'Tanaris' and h.farms.rows[1].kph:GetText() == '60')
+    h.views.list.scripts.OnClick()
+    assert(h.scroll:IsShown() and not h.farms:IsShown())
+    H.Remove(H.List()[1].id)
     -- Merge: tick two rows, the button enables, one merged record remains.
     assert(not h.merge.enabledState and h.merge:GetText() == 'Merge selected (0)')
     h.rows[1].pick:SetChecked(true); h.rows[1].pick.scripts.OnClick(h.rows[1].pick)
@@ -622,8 +639,12 @@ test('Auctionator price source: prices, ages, availability and status', function
     assert(P.Source() == 'blackthornes')
     local bts = P.Market(8170)
     NgcFarmDB.priceSource = 'auctionator'
-    local price, err = P.Market(8170)
-    assert(price == nil and err == 'auctionator-unavailable', 'no silent fallback to Blackthornes')
+    local price, meta = P.Market(8170)
+    assert(price == bts and meta.fallback and meta.source:find('(fallback)', 1, true), 'falls back to Blackthornes, marked')
+    NgcFarmDB.priceFallback = false
+    local err
+    price, err = P.Market(8170)
+    assert(price == nil and err == 'auctionator-unavailable', 'fallback off: no price')
     assert(P.DataStatus().unavailable and not P.SourceAvailable('auctionator'))
     local ages = {[8170] = 0, [2318] = 3}
     Auctionator = {API = {v1 = {
@@ -806,6 +827,89 @@ test('right-click on a farm previews its area on the world map without choosing 
     assert(ns.MapOverlay.previewRow == nil and ns.MapOverlay:CurrentRow() ~= b.row, 'preview ends with the map')
 end)
 
+test('custom farms export and import as a text code; TomTom waypoint', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    local R = ns.Recorder
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.customFarms, NgcFarmDB.customNextID = 'ultimate', 'custom', {}, 1
+    local farm = R.Commit({name = 'Scorpids "east"', zone = 'Tanaris', map = 1, seconds = 1800, xp = 9000, coins = 1234, started = 5,
+        kills = {{id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}, {id = 5422, name = 'Scorpid Hunter', x = -7181.5, y = -3371}},
+        npcs = {{id = 5422, name = 'Scorpid Hunter', count = 2}}, items = {[8154] = 3, [4306] = 1.5},
+        spawns = {{id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370, kills = 2}}, seen = {}, sightingCount = 0, walked = 120,
+        mobLoot = {[5422] = {items = {[8154] = 3}, coins = 1234}}})
+    local code = R.Export(farm)
+    assert(code:sub(1, 6) == 'NGCF1:' and not code:find('[^%w%+/=:]'), 'paste-safe text')
+    local copy = R.Import('  ' .. code .. '  ')
+    assert(copy and copy.id == 2 and copy.name == 'Scorpids "east" 2' and copy.imported, tostring(copy and copy.name))
+    assert(copy.seconds == 1800 and copy.coins == 1234 and copy.items[8154] == 3 and copy.items[4306] == 1.5 and #copy.kills == 2)
+    assert(copy.kills[2].x == -7181.5 and copy.mobLoot[5422].coins == 1234 and copy.spawns[1].kills == 2)
+    assert(select(2, R.Import('hello')):find('NGCF1', 1, true) and select(2, R.Import('NGCF1:AAAA')))
+    assert(R.Import('NGCF1:' .. code:sub(7, 40)) == nil, 'cut code refused')
+    -- In the window: Export opens the code, Import on the Custom tab adds and selects it.
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.importButton:IsShown() and panel.customExport:IsShown())
+    panel.customExport.scripts.OnClick(panel.customExport)
+    local d = panel.textDialog
+    assert(d:IsShown() and d.edit:GetText():sub(1, 6) == 'NGCF1:' and not d.accept:IsShown())
+    panel.importButton.scripts.OnClick()
+    assert(d:IsShown() and d.accept:IsShown() and d.edit:GetText() == '')
+    d.edit:SetText('rubbish'); d.accept.scripts.OnClick()
+    assert(d:IsShown() and d.note:GetText():find('Not an NgcFarm farm code', 1, true))
+    d.edit:SetText(code); d.accept.scripts.OnClick()
+    assert(not d:IsShown() and #R.List() == 3 and panel.selected == 'c3' and NgcFarmDB.mapSpot == 'c3', tostring(panel.selected))
+    -- TomTom: the button shows only with TomTom and sets an arrow to the middle of the spawns.
+    assert(not panel.waypoint:IsShown())
+    local added
+    TomTom = {AddWaypoint = function(_, mapID, x, y, opts) added = {mapID, x, y, opts.title} end}
+    mockWorldMap(); mapCenter = {map = 1, x = -7180, y = -3370}
+    C_Map.GetMapChildrenInfo = function(c) return c == 1414 and {{mapID = 1446, name = 'Tanaris', mapType = 3}} or {} end
+    ns.UI:Refresh()
+    assert(panel.waypoint:IsShown())
+    panel.waypoint.scripts.OnClick(panel.waypoint)
+    assert(added and added[1] == 1446 and added[2] > 0 and added[2] < 1 and added[4]:find('Scorpids', 1, true), 'waypoint')
+    TomTom = nil
+end)
+
+test('options pages and respawn timers on the map', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick()
+    local pages = panel.optionPages
+    assert(pages.prices:IsShown() and not pages.map:IsShown() and not pages.session:IsShown() and not pages.data:IsShown())
+    panel.optionTabs.map.scripts.OnClick()
+    assert(pages.map:IsShown() and not pages.prices:IsShown() and NgcFarmDB.optionsPage == 'map')
+    assert(panel.respawnTimers:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
+        and panel.recording:GetParent() == pages.data and panel.vendor:GetParent() == pages.prices, 'widgets on their pages')
+    assert(not panel.respawnTimers:GetChecked(), 'respawn timers off by default')
+    -- Timers: off -> nothing; on -> the nearest database spawn counts down.
+    local O = ns.MapOverlay
+    local flat = ns.RouteData.spawns[113]
+    local sx, sy, respawn, map = flat[1], flat[2], flat[3], flat[4]
+    function UnitPosition() return sx + 10, sy + 5, 0, map end
+    clock = 5000
+    assert(not O:MarkKill(113), 'off by default')
+    panel.respawnTimers:SetChecked(true); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
+    assert(NgcFarmDB.respawnTimers == true and O:MarkKill(113))
+    assert(#O.timers == 1 and O.timers[1].x == sx and O.timers[1].y == sy and O.timers[1].respawn == respawn)
+    O:MarkKill(113); assert(#O.timers == 1, 'the same spawn restarts its timer')
+    assert(not O:MarkKill(999999), 'unknown NPC without a recorded respawn: no timer')
+    mockWorldMap(); mapCenter = {map = map, x = sx, y = sy}
+    WorldMapFrame:Show()
+    assert(O:DrawTimers() == 1 and O.timerLabels[1]:GetText() == O.TimerText(respawn), tostring(O.timerLabels[1]:GetText()))
+    clock = 5000 + respawn - 65; O:DrawTimers()
+    assert(O.timerLabels[1]:GetText() == '1:05')
+    clock = 5000 + respawn + 1
+    assert(#O.ActiveTimers() == 0 and O:DrawTimers() == 0 and not O.timerLabels[1]:IsShown(), 'gone after the respawn')
+    panel.respawnTimers:SetChecked(false); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
+    UnitPosition = nil
+end)
+
 test('drop/spawn data line reads the last source check in local time', function()
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     date = os.date
@@ -906,29 +1010,42 @@ test('real gold: coins from chat, corpse loot vs Skinning, kills and busy time',
     assert(rate == 1 and trials == 1 and qty == 1)
     -- Re-opening the same corpse after Skinning is not a new kill.
     ev('LOOT_OPENED'); assert(s.kills == 1)
-    -- Nameplate deaths: the corpse already looted is not counted again, a mob killed but never
-    -- looted is, a mob tagged by someone else is not; hidden GUIDs count each death once.
-    local saved = {UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue}
+    -- Nameplate deaths of mobs you fought: the corpse already looted is not counted again, a mob
+    -- killed but never looted is; tagged by someone else or killed by a guard next to you is not;
+    -- a one-shot target counts; hidden GUIDs count each death once.
+    local saved = {UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue, UnitThreatSituation, UnitIsUnit}
     local plateGUID = {nameplate1 = 'Creature-0-1-2-3-113-00A1', nameplate2 = 'Creature-0-1-2-3-113-00B2',
-        nameplate3 = 'Creature-0-1-2-3-113-00C3', nameplate4 = 'secret'}
-    function UnitIsDead(u) return plateGUID[u] ~= nil end
+        nameplate3 = 'Creature-0-1-2-3-113-00C3', nameplate4 = 'secret', nameplate5 = 'Creature-0-1-2-3-113-00E5',
+        nameplate6 = 'Creature-0-1-2-3-113-00F6'}
+    local dead, threat, target = {nameplate1 = true, nameplate3 = true}, {}, nil
+    function UnitIsDead(u) return dead[u] == true end
     function UnitIsTapDenied(u) return u == 'nameplate3' end
     function UnitIsPlayer() return false end
     function UnitGUID(u) return plateGUID[u] end
+    function UnitThreatSituation(_, u) return threat[u] end
+    function UnitIsUnit(a, b) return a == 'target' and b == target end
     function issecretvalue(v) return v == 'secret' end
     ev('NAME_PLATE_UNIT_REMOVED', 'nameplate1'); assert(s.kills == 1, 'looted corpse counted once')
-    ev('UNIT_HEALTH', 'nameplate2'); ev('UNIT_HEALTH', 'nameplate2'); assert(s.kills == 2 and S.GetReport().kills == 2)
+    threat.nameplate2 = 1; ev('UNIT_HEALTH', 'nameplate2')                 -- fighting it
+    dead.nameplate2 = true; ev('UNIT_HEALTH', 'nameplate2'); ev('UNIT_HEALTH', 'nameplate2')
+    assert(s.kills == 2 and S.GetReport().kills == 2)
     ev('NAME_PLATE_UNIT_REMOVED', 'nameplate3'); assert(s.kills == 2, 'tagged by someone else')
-    ev('UNIT_HEALTH', 'nameplate4'); assert(S.GetReport().kills == 3 and s.hiddenDeaths == 1, 'hidden GUID death')
-    ev('NAME_PLATE_UNIT_ADDED', 'nameplate4'); ev('UNIT_HEALTH', 'nameplate4')
-    assert(S.GetReport().kills == 4, 'a new mob on the same nameplate slot')
-    UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue = unpack(saved)
+    ev('UNIT_HEALTH', 'nameplate5'); dead.nameplate5 = true; ev('UNIT_HEALTH', 'nameplate5')
+    assert(s.kills == 2, 'killed next to you by a guard: never fought')
+    target = 'nameplate6'; dead.nameplate6 = true; ev('UNIT_HEALTH', 'nameplate6')
+    assert(s.kills == 3, 'one-shot target counts')
+    threat.nameplate4 = 1; ev('UNIT_HEALTH', 'nameplate4'); dead.nameplate4 = true; ev('UNIT_HEALTH', 'nameplate4')
+    assert(S.GetReport().kills == 4 and s.hiddenDeaths == 1, 'hidden GUID death')
+    dead.nameplate4 = nil; ev('NAME_PLATE_UNIT_ADDED', 'nameplate4'); ev('UNIT_HEALTH', 'nameplate4')
+    dead.nameplate4 = true; ev('UNIT_HEALTH', 'nameplate4')
+    assert(S.GetReport().kills == 5, 'a new mob on the same nameplate slot')
+    UnitIsDead, UnitIsTapDenied, UnitIsPlayer, UnitGUID, issecretvalue, UnitThreatSituation, UnitIsUnit = unpack(saved)
     s.hiddenDeaths = nil
     -- Paused sessions do not count.
     S.Pause(); coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot 5 Gold'); assert(s.copper == 37)
     S.Finish()
     local e = ns.History.List()[1]
-    assert(e.coins == 37 and e.kills == 2 and e.skinValue == r.skinValue and e.total == r.total, 'kills ' .. tostring(e.kills))
+    assert(e.coins == 37 and e.kills == 3 and e.skinValue == r.skinValue and e.total == r.total, 'kills ' .. tostring(e.kills))
 end)
 
 test('your drop rates blend into the baseline and kill rates calibrate the rankings', function()
@@ -1119,7 +1236,10 @@ test('TradeSkillMaster price source: TSM_API prices, app data age, price key and
     assert(#got == 3 and P.tsmDownloads.realm == now - 7200 and P.tsmDownloads.region == now - 200000)
     NgcFarmDB.priceSource = 'tsm'; NgcFarmDB.tsmPrice = nil
     P.InvalidateStatus()
+    NgcFarmDB.priceFallback = false
     assert(P.Market(8170) == nil and select(2, P.Market(8170)) == 'tsm-unavailable' and P.DataStatus().unavailable)
+    NgcFarmDB.priceFallback = nil
+    assert(P.Market(8170) and select(2, P.Market(8170)).fallback, 'TSM missing: the next source with a price')
     local asked = {}
     TSM_API = {GetCustomPriceValue = function(key, itemString)
         asked[#asked + 1] = key .. '|' .. itemString
@@ -1265,10 +1385,85 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     NgcFarmDB.farmType = nil
 end)
 
+test('respawn timers learned from recordings shorten the route model', function()
+    local T, Rec = ns.Tracker, ns.Recorder
+    NgcFarmDB.observed = nil
+    -- Two boars at two spots; each killed again 90 s and 120 s later; a 30 s repeat is ignored.
+    local kills = {{id = 113, x = 0, y = 0, t = 0}, {id = 113, x = 100, y = 0, t = 10}, {id = 113, x = 2, y = 1, t = 90},
+        {id = 113, x = 101, y = 0, t = 130}, {id = 113, x = 101, y = 1, t = 160}, {id = 525, x = 500, y = 0, t = 5}}
+    assert(Rec.LearnRespawns(kills) == 2)
+    assert(T.ObservedRespawn(113) == 90 and select(2, T.ObservedRespawn(113)) == 2 and T.ObservedRespawn(525) == nil)
+    local base = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    ns.Routes.ClearCache()
+    local mine = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000, observed = true})
+    local boarBase
+    for _, n in ipairs(base.order) do if n.npc == 113 then boarBase = n.baseRespawn end end
+    assert(boarBase and boarBase > 90, 'baseline boar respawn ' .. tostring(boarBase))
+    assert(mine.cycleSeconds <= base.cycleSeconds and mine.perHour >= base.perHour, 'shorter respawn: no slower loop')
+    for _, n in ipairs(mine.order) do if n.npc == 113 then assert(n.respawn == 90) end end
+    ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
+    for _, n in ipairs(base.order) do if n.npc == 113 then assert(n.respawn == n.baseRespawn, 'off again without the option') end end
+    NgcFarmDB.observed = nil
+end)
+
+test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowding', function()
+    local W, S = ns.Watch, ns.Session
+    W.ResetBags(); W.ResetCrowd()
+    local free = {[0] = 10, 6, 0, 0, 4}
+    C_Container = {GetContainerNumFreeSlots = function(bag) return free[bag], bag == 4 and 512 or 0 end}  -- bag 4: herb bag
+    assert(W.FreeSlots() == 16, 'profession bags do not count')
+    assert(W.Bags() == nil, 'bag space check is off by default')
+    NgcFarmDB.bagCheck = true
+    clock = 1000; S.Start(true); W.Activity(clock)
+    W.SampleBags(1000); free[0] = 6; W.SampleBags(1300)            -- 4 slots in 5 min
+    local b = W.Bags()
+    assert(b.free == 12 and math.abs(b.perMinute - .8) < 1e-9 and math.abs(b.minutes - 15) < 1e-9 and not b.warn)
+    free[0] = 2; free[1] = 0; W.SampleBags(1600)                    -- 2 left, 8 slots in 10 min
+    b = W.Bags(); assert(b.warn and b.free == 2, 'warn near full')
+    NgcFarmDB.bagCheck = nil
+    -- Idle: 3 min without kills, loot or combat pauses and does not count the idle time.
+    clock = 1600; W.Activity(1600)
+    assert(not W.CheckIdle(1700))
+    clock = 1790
+    assert(W.CheckIdle(1790) and S.IsPaused() and S.Current().autoPaused)
+    assert(math.abs(S.Current().minutes * 60 - 600) < 1e-6, 'idle 190 s taken off: ' .. S.Current().minutes * 60)
+    clock = 2000; W.OnCombat(2000)
+    assert(S.IsRunning() and not S.Current().autoPaused, 'combat resumes')
+    NgcFarmDB.autoPause = false; W.Activity(0); assert(not W.CheckIdle(9999), 'off in Options')
+    NgcFarmDB.autoPause = nil
+    S.Finish()
+    -- Auto-start: only when on and fighting inside the chosen farm.
+    local r = ns.RouteData.routes[113]
+    NgcFarmDB.mapSpot, NgcFarmDB.autoStart = 113, true
+    ns.MapOverlay = {PlayerWorld = function() return r.x + 50, r.y, r.map end}
+    W.OnCombat(); assert(S.IsRunning(), 'started in the farm')
+    S.Finish()
+    ns.MapOverlay.PlayerWorld = function() return r.x + 5000, r.y, r.map end
+    W.OnCombat(); assert(not S.IsRunning(), 'not outside it')
+    NgcFarmDB.autoStart = nil; ns.MapOverlay = nil
+    -- Crowding: off by default (nothing tracked); on: other players' nameplates (last minute)
+    -- and mobs tapped by others (5 min).
+    local saved = {UnitIsPlayer, UnitIsUnit, UnitGUID}
+    assert(not W.SeePlayer('nameplate1', 3000) and W.Crowd(3000).off and not W.Crowd(3000).crowded, 'off by default')
+    W.TappedByOthers(3000); NgcFarmDB.crowdCheck = true; assert(W.Crowd(3000).tapped == 0, 'nothing kept while off')
+    function UnitIsPlayer(u) return u:find('^nameplate') ~= nil end
+    function UnitIsUnit() return false end
+    function UnitGUID(u) return 'Player-' .. u end
+    for i = 1, 3 do W.SeePlayer('nameplate' .. i, 3000) end
+    local c = W.Crowd(3010)
+    assert(c.players == 3 and c.crowded)
+    assert(W.Crowd(3100).players == 0, 'players seen over a minute ago drop out')
+    for i = 1, 5 do W.TappedByOthers(3100) end
+    assert(W.Crowd(3200).crowded and W.Crowd(3500).tapped == 0)
+    NgcFarmDB.crowdCheck = nil
+    UnitIsPlayer, UnitIsUnit, UnitGUID = unpack(saved)
+    C_Container = nil
+end)
+
 test('no Blizzard-only actions: the combat log event is never registered', function()
     -- Registering COMBAT_LOG_EVENT_UNFILTERED is blocked for addons on this client
     -- ("NgcFarm has been blocked from an action only available to the Blizzard UI").
-    for _, name in ipairs({'Core.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
+    for _, name in ipairs({'Core.lua', 'Watch.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
         assert(not read(name):find('COMBAT_LOG_EVENT', 1, true), name .. ' registers the combat log')
     end
 end)

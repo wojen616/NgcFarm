@@ -123,6 +123,7 @@ function R:Stop(keepSession, ask)
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
     local summary = ask and ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    R.LearnRespawns(current.kills)        -- respawn timers are learned whether or not the farm is saved
     local farm
     if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
     current = nil
@@ -218,6 +219,34 @@ function R:RecordKill(key, id, name, byGUID)
     return true
 end
 
+-- Loot per mob (readable GUIDs only): what each corpse offered, each item of a corpse
+-- counted once (re-opening it adds nothing), so removing a mob later takes exactly its loot.
+function R:LootFrom(guid, npc, itemID, quantity, isCoins)
+    local rec = current
+    if not rec or not npc or not (itemID or isCoins) then return end
+    rec.mobLoot = rec.mobLoot or {}
+    rec.lootNpc = rec.lootNpc or {}
+    rec.lootNpc[guid] = npc
+    local key = guid .. ':' .. (isCoins and 'coins' or itemID)
+    rec.mobLoot[key] = math.max(rec.mobLoot[key] or 0, quantity or 1)
+end
+
+-- {[npc] = {items = {[itemID] = n}, coins = copper}} from a recording's per-corpse loot.
+function R.MobLoot(rec)
+    local out = {}
+    for key, n in pairs(rec.mobLoot or {}) do
+        local guid, what = key:match('^(.*):([^:]+)$')
+        local npc = guid and rec.lootNpc and rec.lootNpc[guid]
+        if npc then
+            local e = out[npc] or {items = {}, coins = 0}
+            out[npc] = e
+            if what == 'coins' then e.coins = e.coins + n
+            else local id = tonumber(what); if id then e.items[id] = (e.items[id] or 0) + n end end
+        end
+    end
+    return next(out) and out or nil
+end
+
 -- Corpses in the open loot window, by GUID; target as the fallback when GUIDs are hidden.
 function R:OnLoot()
     if not (current and running()) then return end
@@ -226,12 +255,21 @@ function R:OnLoot()
     local count = call(GetNumLootItems) or 0
     for slot = 1, (public(count) and tonumber(count) or 0) do
         local sources = {call(GetLootSourceInfo, slot)}
+        local link = call(GetLootSlotLink, slot)
+        local itemID = public(link) and tonumber(tostring(link or ''):match('item:(%d+)')) or nil
+        local coins = nil
+        if not itemID and call(GetLootSlotType, slot) == 2 and ns.Tracker and ns.Tracker.ParseCoins then
+            local text = select(2, call(GetLootSlotInfo, slot))
+            coins = public(text) and type(text) == 'string' and ns.Tracker.ParseCoins(text) or nil
+        end
         for i = 1, #sources, 2 do
             local guid = sources[i]
             if type(guid) == 'string' and public(guid) then
                 found = true
                 local id = M and M:NPCID(guid)
                 if id then
+                    local quantity = sources[i + 1]
+                    self:LootFrom(guid, id, itemID, coins or (public(quantity) and tonumber(quantity)) or 1, coins ~= nil)
                     local name = npcName(id)
                     if not name then
                         local targetGUID = call(UnitGUID, 'target')
@@ -307,6 +345,7 @@ function R:CheckDeath(unit)
     local denied = call(UnitIsTapDenied, unit)
     if public(denied) and denied == true then return false end
     if call(UnitIsPlayer, unit) == true then return false end
+    if ns.Tracker and ns.Tracker.WasEngaged and not ns.Tracker.WasEngaged(unit) then return false end   -- only mobs you fought
     local M = ns.MobMarkers
     local id = M and M.UnitNPCID and M:UnitNPCID(unit)
     if not id then return false end
@@ -389,6 +428,35 @@ function R.FarmName(rec, farms, stamp)
     return name
 end
 
+-- Respawns from a recording: consecutive kills of one NPC at the same spot (within
+-- SPAWN_MERGE yards) give the time it took to come back. Returns the intervals learned.
+function R.LearnRespawns(kills)
+    local T = ns.Tracker
+    if not (T and T.LearnRespawn) then return 0 end
+    local byNpc = {}
+    for _, k in ipairs(kills or {}) do
+        if k.id and k.id ~= 0 and k.x and k.t then
+            local list = byNpc[k.id] or {}; byNpc[k.id] = list; list[#list + 1] = k
+        end
+    end
+    local learned = 0
+    for npc, list in pairs(byNpc) do
+        table.sort(list, function(a, b) return a.t < b.t end)
+        for i = 2, #list do
+            local b = list[i]
+            for j = i - 1, 1, -1 do                                    -- the last earlier kill at this spot
+                local a = list[j]
+                if (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then
+                    if T.LearnRespawn(npc, b.t - a.t) then learned = learned + 1 end
+                    break
+                end
+            end
+        end
+    end
+    if learned > 0 and ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
+    return learned
+end
+
 -- The farm a recording makes (not stored yet; R.Commit stores it). nil: nothing recorded.
 function R.Build(rec, s)
     local hasItems = false
@@ -418,7 +486,7 @@ function R.Build(rec, s)
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
         -- path and the raw sightings are summarised (walked yards, sighting count).
         kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
-        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings)}
+        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings), mobLoot = R.MobLoot(rec)}
     return farm
 end
 
@@ -445,6 +513,9 @@ end
 -- Saving a farm from the summary window: store it, select it, redraw.
 function R.SaveDraft(farm, name)
     local saved = R.Commit(farm, name)
+    -- The recorded session is already in the history: give it the farm's name.
+    local last = saved and ns.History and ns.History.List()[1]
+    if last and last.mode == 'custom' and not last.spot then last.spot = saved.name end
     if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
     changed()
     R.RefreshViews()
@@ -466,7 +537,17 @@ function R.RemoveNPC(farm, key)
     for _, n in ipairs(farm.npcs or {}) do if npcKey(n) == key then listed = true end end
     for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
     if removed == 0 and not listed then return false end
-    if removed > 0 and total > 0 then
+    local exact = type(farm.mobLoot) == 'table' and farm.mobLoot[key]
+    if exact then
+        -- Loot recorded per corpse: take exactly what this mob dropped.
+        for itemID, n in pairs(exact.items or {}) do
+            local left = (farm.items and farm.items[itemID] or 0) - n
+            if farm.items then farm.items[itemID] = left >= .05 and left or nil end
+        end
+        farm.coins = math.max(0, (farm.coins or 0) - (exact.coins or 0))
+        if total > 0 then farm.xp = math.floor((farm.xp or 0) * (1 - removed / total) + .5) end
+        farm.mobLoot[key] = nil
+    elseif removed > 0 and total > 0 then
         local counts = {}
         for _, k in ipairs(kills) do local kk = npcKey(k); counts[kk] = (counts[kk] or 0) + 1 end
         local drops = {}
@@ -503,6 +584,143 @@ function R.RemoveNPC(farm, key)
     farm.removedNPCs[#farm.removedNPCs + 1] = name or tostring(key)
     if farm.id then changed() end                              -- a stored farm: lists and map redraw
     return true
+end
+
+-- Export / import of custom farms as a text code to paste (guild, friends).
+-- Format: "NGCF1:" + base64 of a small typed serialization; import rebuilds a clean
+-- farm from known fields only (no code is ever run).
+local B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local function b64encode(data)
+    local out = {}
+    for i = 1, #data, 3 do
+        local a, b, c = data:byte(i, i + 2)
+        local n = a * 65536 + (b or 0) * 256 + (c or 0)
+        local c1, c2, c3, c4 = math.floor(n / 262144) % 64, math.floor(n / 4096) % 64, math.floor(n / 64) % 64, n % 64
+        out[#out + 1] = B64:sub(c1 + 1, c1 + 1) .. B64:sub(c2 + 1, c2 + 1) .. (b and B64:sub(c3 + 1, c3 + 1) or '=') .. (c and B64:sub(c4 + 1, c4 + 1) or '=')
+    end
+    return table.concat(out)
+end
+local function b64decode(text)
+    text = text:gsub('[^%w%+/=]', '')
+    local out = {}
+    for i = 1, #text - 3, 4 do
+        local n, pad = 0, 0
+        for j = 0, 3 do
+            local ch = text:sub(i + j, i + j)
+            local v = ch == '=' and 0 or B64:find(ch, 1, true)
+            if not v then return nil end
+            if ch == '=' then pad = pad + 1 else v = v - 1 end
+            n = n * 64 + v
+        end
+        local a, b, c = math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
+        out[#out + 1] = string.char(a) .. (pad < 2 and string.char(b) or '') .. (pad < 1 and string.char(c) or '')
+    end
+    return table.concat(out)
+end
+local function serialize(v, out)
+    local t = type(v)
+    if t == 'number' then out[#out + 1] = 'n' .. (v == math.floor(v) and string.format('%d', v) or string.format('%.6g', v)) .. ';'
+    elseif t == 'string' then out[#out + 1] = 's' .. #v .. ':' .. v
+    elseif t == 'boolean' then out[#out + 1] = v and 'T' or 'F'
+    elseif t == 'table' then
+        out[#out + 1] = '{'
+        for k, x in pairs(v) do
+            if (type(k) == 'number' or type(k) == 'string') and type(x) ~= 'function' then serialize(k, out); serialize(x, out) end
+        end
+        out[#out + 1] = '}'
+    end
+end
+local function parse(text, pos, depth)
+    if depth > 12 then return nil end
+    local tag = text:sub(pos, pos)
+    if tag == 'n' then
+        local num, nextPos = text:match('^n([%-%d%.eE%+]+);()', pos)
+        return tonumber(num), nextPos
+    elseif tag == 's' then
+        local len, start = text:match('^s(%d+):()', pos)
+        len = tonumber(len)
+        if not len or len > 200 then return nil end
+        return text:sub(start, start + len - 1), start + len
+    elseif tag == 'T' then return true, pos + 1
+    elseif tag == 'F' then return false, pos + 1
+    elseif tag == '{' then
+        local tbl, count = {}, 0
+        pos = pos + 1
+        while text:sub(pos, pos) ~= '}' do
+            if pos > #text then return nil end
+            local k, v
+            k, pos = parse(text, pos, depth + 1); if k == nil or not pos then return nil end
+            v, pos = parse(text, pos, depth + 1); if v == nil or not pos then return nil end
+            count = count + 1
+            if count > 5000 then return nil end
+            tbl[k] = v
+        end
+        return tbl, pos + 1
+    end
+    return nil
+end
+
+local EXPORT_FIELDS = {'name', 'zone', 'map', 'seconds', 'xp', 'coins', 'started', 'walked', 'sightingCount',
+    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs'}
+function R.Export(farm)
+    if type(farm) ~= 'table' then return nil end
+    local copy = {}
+    for _, k in ipairs(EXPORT_FIELDS) do copy[k] = farm[k] end
+    local out = {}
+    serialize(copy, out)
+    return 'NGCF1:' .. b64encode(table.concat(out))
+end
+
+-- A clean farm from an imported table: only known fields with the right types.
+local function num(v, lo, hi) return type(v) == 'number' and v == v and v >= lo and v <= hi and v or nil end
+local function str(v) return type(v) == 'string' and v:sub(1, 48) or nil end
+local function list(v, max, fn)
+    local out = {}
+    for i = 1, math.min(type(v) == 'table' and #v or 0, max) do
+        local x = fn(v[i]); if x then out[#out + 1] = x end
+    end
+    return out
+end
+local function npcEntry(n)
+    if type(n) ~= 'table' then return nil end
+    return {id = num(n.id, 0, 1e7) or 0, name = str(n.name) or '?', count = num(n.count, 0, 1e5), x = num(n.x, -1e6, 1e6), y = num(n.y, -1e6, 1e6),
+        kills = num(n.kills, 0, 1e5), seen = num(n.seen, 0, 1e5), sighting = n.sighting == true or nil}
+end
+function R.Import(text)
+    if type(text) ~= 'string' then return nil, 'Paste a farm code.' end
+    local body = text:match('NGCF1:([%w%+/=%s]+)')
+    if not body then return nil, 'Not an NgcFarm farm code (it starts with NGCF1:).' end
+    local raw = b64decode(body)
+    local data = raw and parse(raw, 1, 0)
+    if type(data) ~= 'table' or type(data.kills) ~= 'table' then return nil, 'The code is damaged or incomplete.' end
+    local items = {}
+    for id, n in pairs(type(data.items) == 'table' and data.items or {}) do
+        if num(id, 1, 1e7) and num(n, 0, 1e6) then items[id] = n end
+    end
+    local mobLoot
+    for key, e in pairs(type(data.mobLoot) == 'table' and data.mobLoot or {}) do
+        if (num(key, 1, 1e7) or str(key)) and type(e) == 'table' then
+            local its = {}
+            for id, n in pairs(type(e.items) == 'table' and e.items or {}) do if num(id, 1, 1e7) and num(n, 0, 1e6) then its[id] = n end end
+            mobLoot = mobLoot or {}
+            mobLoot[key] = {items = its, coins = num(e.coins, 0, 1e9) or 0}
+        end
+    end
+    local farm = {name = str(data.name) or 'Imported farm', zone = str(data.zone), map = num(data.map, 0, 1e5),
+        seconds = num(data.seconds, 1, 1e7) or 60, xp = num(data.xp, 0, 1e9) or 0, coins = num(data.coins, 0, 1e10) or 0,
+        started = num(data.started, 0, 4e9) or 0, created = call(time) or 0, walked = num(data.walked, 0, 1e8) or 0,
+        sightingCount = num(data.sightingCount, 0, 1e6) or 0, imported = true,
+        kills = list(data.kills, R.MAX_KILLS, npcEntry), npcs = list(data.npcs, 200, npcEntry), spawns = list(data.spawns, R.MAX_KILLS, npcEntry),
+        seen = list(data.seen, 200, npcEntry), items = items, mobLoot = mobLoot,
+        removedNPCs = list(data.removedNPCs, 50, str)}
+    if #farm.kills == 0 and #farm.spawns == 0 then return nil, 'The code has no kills or spawn points.' end
+    local taken = {}
+    for _, f in ipairs(store() or {}) do taken[f.name] = true end
+    local base, n = farm.name, 1
+    while taken[farm.name] do n = n + 1; farm.name = base .. ' ' .. n end
+    local saved = R.Commit(farm)
+    if saved then changed() end
+    return saved
 end
 
 -- Grade of a recording from its kills and recorded minutes.

@@ -50,6 +50,10 @@ end
 
 local function spotName()
     local id = NgcFarmDB and NgcFarmDB.mapSpot
+    if type(id) == 'string' and ns.Recorder then                  -- a custom farm ('c<id>')
+        local farm = ns.Recorder.Get(tonumber(id:match('^c(%d+)$')))
+        return farm and farm.name
+    end
     for _, spot in ipairs(ns.Spots or {}) do if spot.id == id then return spot.name end end
 end
 

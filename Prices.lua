@@ -137,11 +137,8 @@ local function tsmMarket(id)
         age = age, stale = age == nil or age > 172800}
 end
 
-function P.Market(item)
-    local id, key = P.ItemID(item), P.RealmKey()
-    if not id then return nil, 'invalid-item' end
-    if P.Source() == 'auctionator' then return auctionatorMarket(id) end
-    if P.Source() == 'tsm' then return tsmMarket(id) end
+local function blackthornesMarket(id)
+    local key = P.RealmKey()
     if not key then return nil, 'realm-unavailable' end
     local a = record(database(), 'prices', key, id)
     local b = record(ns.ImportedPrices, 'prices', key, id)
@@ -157,6 +154,30 @@ function P.Market(item)
     local age = now and type(row.seen) == 'number' and math.max(0, now - row.seen) or nil
     return row.value, {source = source, realm = key, field = row.field, seen = row.seen,
         age = age, stale = not age or age > 172800, quantity = row.quantity, scans = row.scans}
+end
+
+local MARKETS = {tsm = tsmMarket, auctionator = auctionatorMarket, blackthornes = blackthornesMarket}
+P.FALLBACK_ORDER = {'tsm', 'auctionator', 'blackthornes'}
+-- Options -> Price fallback (on by default): an item the chosen source has no price
+-- for takes the next source that has one (TSM, Auctionator, Blackthornes); then vendor.
+function P.FallbackEnabled() return not (type(NgcFarmDB) == 'table' and NgcFarmDB.priceFallback == false) end
+
+function P.Market(item)
+    local id = P.ItemID(item)
+    if not id then return nil, 'invalid-item' end
+    local primary = P.Source()
+    local price, meta = (MARKETS[primary] or blackthornesMarket)(id)
+    if price or not P.FallbackEnabled() then return price, meta end
+    for _, name in ipairs(P.FALLBACK_ORDER) do
+        if name ~= primary then
+            local p2, m2 = MARKETS[name](id)
+            if p2 then
+                if type(m2) == 'table' then m2.fallback = true; m2.source = tostring(m2.source) .. ' (fallback)' end
+                return p2, m2
+            end
+        end
+    end
+    return nil, meta
 end
 
 -- Building tooltip data is expensive: remember each item's sell price (misses

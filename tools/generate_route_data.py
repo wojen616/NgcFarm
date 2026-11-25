@@ -5,7 +5,7 @@ Inputs (development only; the WoW client never runs this):
   .route-cache/items.json     item names and qualities
   .route-cache/npc-<id>.json  spawn positions and respawn timers
   route_loot.json             curated loot tables for non-anchor NPCs
-Anchor loot stays in Spots.lua and is not duplicated here.
+Farm loot is in SpotsExtra.lua (all farms, generated) and is not duplicated here.
 
 Missing npc-<id>.json files are fetched from the public WoW Forever Friends
 endpoint unless --offline is given. Output is deterministic for the same input.
@@ -33,7 +33,7 @@ def generated_anchors():
     return tuple(s['id'] for s in json.loads(GENERATED.read_text(encoding='utf-8'))['spots'])
 
 
-ANCHORS = HAND_ANCHORS + generated_anchors()
+ANCHORS = tuple(dict.fromkeys(HAND_ANCHORS + generated_anchors()))   # the hand-picked ones are generated too
 CORE_RADIUS = 300.0
 CANDIDATE_RADIUS = 800.0
 
