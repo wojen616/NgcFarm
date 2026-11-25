@@ -642,6 +642,16 @@ function UI:CreateOptions()
     o:SetFrameLevel(panel:GetFrameLevel()+50);o:EnableMouse(true)
     local cover=o:CreateTexture(nil,'BACKGROUND');cover:SetAllPoints();cover:SetColorTexture(THEME.bg[1],THEME.bg[2],THEME.bg[3],1)
     panel.options=o
+    -- Sub-pages: Prices, Map, Session, Your data. Each page is shifted up so that its first
+    -- heading sits right under the page buttons (the widgets keep their layout coordinates).
+    local root=o
+    panel.optionPages,panel.optionTabs={},{}
+    for i,entry in ipairs({{'prices','Prices & results',14},{'map','Map',262},{'session','Session',584},{'data','Your data',390}}) do
+        local page=CreateFrame('Frame',nil,root);page:SetSize(1024,1400)
+        page:SetPoint('TOPLEFT',root,'TOPLEFT',0,entry[3]-58)
+        panel.optionPages[entry[1]]=page
+        panel.optionTabs[entry[1]]=button(root,entry[2],22+(i-1)*150,-8,144,function() UI:ShowOptionsPage(entry[1]) end)
+    end
     local function heading(text,y)
         local l=label(o,text,22,y,600,12);l:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
         local rule=o:CreateTexture(nil,'ARTWORK');rule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
@@ -659,6 +669,7 @@ function UI:CreateOptions()
         panel[key]=c;return c
     end
 
+    o=panel.optionPages.prices
     heading('PRICES',-14)
     label(o,'AH price source',22,-44,200,14)
     panel.sourceButtons={}
@@ -702,6 +713,7 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end)
     check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
 
+    o=panel.optionPages.map
     heading('MAP DRAWING',-262)
     check('map','World map / OpenMap',-288,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end)
@@ -729,7 +741,10 @@ function UI:CreateOptions()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.styleButtons[entry[1]]=b
     end
+    check('respawnTimers','Respawn timers',-388,'After you kill a mob, its spawn point on the world map and the minimap counts down to the respawn (Classic baseline timer, or your recorded one when shorter). Off by default.',
+        function(self) NgcFarmDB.respawnTimers=self:GetChecked() and true or false;if ns.MapOverlay and ns.MapOverlay.ClearTimers and not NgcFarmDB.respawnTimers then ns.MapOverlay:ClearTimers() end end)
 
+    o=panel.optionPages.data
     heading('YOUR DATA',-390)
     check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
@@ -744,6 +759,7 @@ function UI:CreateOptions()
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
     note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-560)
 
+    o=panel.optionPages.session
     heading('SESSION WINDOW',-584)
     label(o,'Font size',22,-610,90,14)
     panel.hudFont=slider(o,110,-614,150,8,20,1)
@@ -771,16 +787,12 @@ function UI:CreateOptions()
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
     label(o,'Total only',858,-610,120,14)
-    -- Session automation: pause when idle (the idle minutes are not counted), start in the chosen farm.
-    local function hint(widget,title,lines)
-        widget:SetScript('OnEnter',function(self) tooltip(self,title,lines) end)
-        widget:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    end
-    panel.autoPause=toggle(o,22,-638)
-    panel.autoPause:SetScript('OnClick',function(self) self:Paint();NgcFarmDB.autoPause=self:GetChecked() and true or false end)
-    hint(panel.autoPause,'Auto-pause',{'No kills, loot or combat for this many minutes pauses the session; that idle time is not counted. Fighting resumes it.'})
-    label(o,'Auto-pause after',70,-640,130,14)
-    panel.autoPauseMinutes=edit(o,200,-636,40);panel.autoPauseMinutes:SetMaxLetters(2)
+    -- Session automation and warnings (each off unless noted).
+    heading('WHILE YOU FARM',-650)
+    check('autoPause','Auto-pause when idle',-676,'No kills, loot or combat for this many minutes pauses the session; that idle time is not counted. Fighting resumes it. On by default.',
+        function(self) NgcFarmDB.autoPause=self:GetChecked() and true or false end)
+    panel.autoPauseMinutes=edit(o,250,-674,40);panel.autoPauseMinutes:SetMaxLetters(2)
+    label(o,'min',296,-680,40,14)
     local function applyIdle(self)
         local m=tonumber(self:GetText())
         if m and m>=1 and m<=30 then NgcFarmDB.autoPauseMinutes=math.floor(m) end
@@ -788,27 +800,16 @@ function UI:CreateOptions()
     end
     panel.autoPauseMinutes:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyIdle(self) end)
     panel.autoPauseMinutes:SetScript('OnEditFocusLost',applyIdle)
-    label(o,'min idle',248,-640,70,14)
-    panel.autoStart=toggle(o,330,-638)
-    panel.autoStart:SetScript('OnClick',function(self) self:Paint();NgcFarmDB.autoStart=self:GetChecked() and true or false end)
-    hint(panel.autoStart,'Auto-start',{'Fighting inside the chosen farm starts a session.','Off by default.'})
-    label(o,'Auto-start in farm',378,-640,140,14)
-    panel.crowdCheck=toggle(o,530,-638)
-    panel.crowdCheck:SetScript('OnClick',function(self)
-        self:Paint();NgcFarmDB.crowdCheck=self:GetChecked() and true or false
-        if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
-        if ns.SessionHUD then ns.SessionHUD:Refresh() end
-    end)
-    hint(panel.crowdCheck,'Players nearby',{'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.','Off by default.'})
-    label(o,'Players nearby',578,-640,110,14)
-    panel.bagCheck=toggle(o,700,-638)
-    panel.bagCheck:SetScript('OnClick',function(self)
-        self:Paint();NgcFarmDB.bagCheck=self:GetChecked() and true or false
-        if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
-        if ns.SessionHUD then ns.SessionHUD:Refresh() end
-    end)
-    hint(panel.bagCheck,'Bag space',{'Free bag slots and when the bags will be full at the current loot rate (last 15 min), with a warning near full.','Off by default.'})
-    label(o,'Bag space',748,-640,110,14)
+    check('autoStart','Auto-start in the chosen farm',-708,'Fighting inside the chosen farm starts a session.',
+        function(self) NgcFarmDB.autoStart=self:GetChecked() and true or false end)
+    check('bagCheck','Bag space',-738,'Free bag slots and when the bags will be full at the current loot rate (last 15 min), with a warning near full.',
+        function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
+            if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    check('crowdCheck','Players nearby',-768,'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.',
+        function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
+            if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
@@ -823,7 +824,20 @@ function UI:CreateOptions()
     panel.recording:SetChecked(NgcFarmDB.recording==true)
     panel.measuredKPH:SetChecked(NgcFarmDB.useMeasuredKPH==true)
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
-    o:Hide()
+    panel.respawnTimers:SetChecked(NgcFarmDB.respawnTimers==true)
+    self:ShowOptionsPage(NgcFarmDB.optionsPage)
+    root:Hide()
+end
+
+-- Options sub-page (remembered).
+function UI:ShowOptionsPage(key)
+    if not panel.optionPages or not panel.optionPages[key] then key='prices' end
+    NgcFarmDB.optionsPage=key
+    for k,page in pairs(panel.optionPages) do if k==key then page:Show() else page:Hide() end end
+    for k,b in pairs(panel.optionTabs) do
+        b:SetText((k==key and '|cffd9a06b' or '|cffd0d0d0')..({prices='Prices & results',map='Map',session='Session',data='Your data'})[k]..'|r')
+        UI.Skin(b,k==key and {.16,.11,.08,1} or THEME.control,k==key and {gold[1],gold[2],gold[3],1} or THEME.controlEdge)
+    end
 end
 
 function UI:RefreshOptions()

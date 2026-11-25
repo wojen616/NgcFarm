@@ -54,8 +54,8 @@ local function fresh()
         'SetHighlightTexture', 'SetFrameStrata', 'SetFrameLevel', 'SetClampedToScreen', 'SetMovable',
         'EnableMouse', 'RegisterForDrag', 'RegisterForClicks', 'SetBackdrop', 'SetBackdropColor',
         'SetBackdropBorderColor', 'StartMoving', 'StopMovingOrSizing', 'ClearAllPoints', 'SetScale', 'SetTexture', 'SetNormalTexture', 'SetPushedTexture'}) do M[k] = noop end
-    function CreateFrame(kind, name)
-        local f = setmetatable({scripts = {}, events = {}, shown = true}, M)
+    function CreateFrame(kind, name, parent)
+        local f = setmetatable({scripts = {}, events = {}, shown = true, parent = parent}, M)
         if name then _G[name] = f end
         frame = f
         return f
@@ -871,6 +871,43 @@ test('custom farms export and import as a text code; TomTom waypoint', function(
     panel.waypoint.scripts.OnClick(panel.waypoint)
     assert(added and added[1] == 1446 and added[2] > 0 and added[2] < 1 and added[4]:find('Scorpids', 1, true), 'waypoint')
     TomTom = nil
+end)
+
+test('options pages and respawn timers on the map', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick()
+    local pages = panel.optionPages
+    assert(pages.prices:IsShown() and not pages.map:IsShown() and not pages.session:IsShown() and not pages.data:IsShown())
+    panel.optionTabs.map.scripts.OnClick()
+    assert(pages.map:IsShown() and not pages.prices:IsShown() and NgcFarmDB.optionsPage == 'map')
+    assert(panel.respawnTimers:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
+        and panel.recording:GetParent() == pages.data and panel.vendor:GetParent() == pages.prices, 'widgets on their pages')
+    assert(not panel.respawnTimers:GetChecked(), 'respawn timers off by default')
+    -- Timers: off -> nothing; on -> the nearest database spawn counts down.
+    local O = ns.MapOverlay
+    local flat = ns.RouteData.spawns[113]
+    local sx, sy, respawn, map = flat[1], flat[2], flat[3], flat[4]
+    function UnitPosition() return sx + 10, sy + 5, 0, map end
+    clock = 5000
+    assert(not O:MarkKill(113), 'off by default')
+    panel.respawnTimers:SetChecked(true); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
+    assert(NgcFarmDB.respawnTimers == true and O:MarkKill(113))
+    assert(#O.timers == 1 and O.timers[1].x == sx and O.timers[1].y == sy and O.timers[1].respawn == respawn)
+    O:MarkKill(113); assert(#O.timers == 1, 'the same spawn restarts its timer')
+    assert(not O:MarkKill(999999), 'unknown NPC without a recorded respawn: no timer')
+    mockWorldMap(); mapCenter = {map = map, x = sx, y = sy}
+    WorldMapFrame:Show()
+    assert(O:DrawTimers() == 1 and O.timerLabels[1]:GetText() == O.TimerText(respawn), tostring(O.timerLabels[1]:GetText()))
+    clock = 5000 + respawn - 65; O:DrawTimers()
+    assert(O.timerLabels[1]:GetText() == '1:05')
+    clock = 5000 + respawn + 1
+    assert(#O.ActiveTimers() == 0 and O:DrawTimers() == 0 and not O.timerLabels[1]:IsShown(), 'gone after the respawn')
+    panel.respawnTimers:SetChecked(false); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
+    UnitPosition = nil
 end)
 
 test('drop/spawn data line reads the last source check in local time', function()

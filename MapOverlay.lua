@@ -586,6 +586,165 @@ miniTicker:SetScript('OnUpdate', function(_, dt)
     if O:IsMinimapEnabled() or O.mini.drawn.pins > 0 or O.mini.drawn.lines > 0 then O:UpdateMinimap(false) end
 end)
 
+--------------------------------------------------------------------------------
+-- Respawn timers (Options -> Map, off by default): after a kill, the spawn point
+-- counts down to the respawn on the world map and the minimap. The spawn is the
+-- nearest database spawn of that NPC (within 60 yd of you); the timer is its Classic
+-- respawn, or your recorded one when shorter (Tracker.ObservedRespawn).
+--------------------------------------------------------------------------------
+O.timers, O.TIMER_MAX, O.TIMER_YARDS = {}, 80, 60
+function O.TimersOn() return type(NgcFarmDB) == 'table' and NgcFarmDB.respawnTimers == true end
+function O:ClearTimers() O.timers = {}; O:DrawTimers(); O:DrawMiniTimers() end
+
+-- Nearest database spawn of the NPC: x, y, respawn seconds.
+function O.SpawnNear(npc, instance, x, y, yards)
+    local flat = ns.RouteData and ns.RouteData.spawns and ns.RouteData.spawns[npc]
+    if type(flat) ~= 'table' then return nil end
+    local best, bx, by, br = (yards or O.TIMER_YARDS) ^ 2
+    for i = 1, #flat - 3, 4 do
+        if flat[i + 3] == instance then
+            local d = (flat[i] - x) ^ 2 + (flat[i + 1] - y) ^ 2
+            if d <= best then best, bx, by, br = d, flat[i], flat[i + 1], flat[i + 2] end
+        end
+    end
+    return bx, by, br
+end
+
+function O:MarkKill(npc, t)
+    if not O.TimersOn() or type(npc) ~= 'number' then return false end
+    local px, py, instance = O.PlayerWorld()
+    if not px then return false end
+    local x, y, respawn = O.SpawnNear(npc, instance, px, py)
+    local learned = ns.Tracker and ns.Tracker.ObservedRespawn and ns.Tracker.ObservedRespawn(npc)
+    if learned and (not respawn or learned < respawn) then respawn = learned end
+    if not respawn or respawn <= 0 then return false end
+    x, y = x or px, y or py
+    t = t or (type(GetTime) == 'function' and GetTime() or 0)
+    for i = #O.timers, 1, -1 do                                   -- the same spawn again: restart
+        local tm = O.timers[i]
+        if tm.npc == npc and tm.map == instance and (tm.x - x) ^ 2 + (tm.y - y) ^ 2 <= 15 ^ 2 then table.remove(O.timers, i) end
+    end
+    O.timers[#O.timers + 1] = {npc = npc, map = instance, x = x, y = y, killedAt = t, respawn = respawn}
+    while #O.timers > O.TIMER_MAX do table.remove(O.timers, 1) end
+    O:DrawTimers(); O:DrawMiniTimers()
+    return true
+end
+
+-- Timers still running: {timer, seconds left}; finished ones are dropped.
+function O.ActiveTimers(t)
+    t = t or (type(GetTime) == 'function' and GetTime() or 0)
+    local out = {}
+    for i = #O.timers, 1, -1 do
+        local tm = O.timers[i]
+        local left = tm.respawn - (t - tm.killedAt)
+        if left <= 0 then table.remove(O.timers, i) else table.insert(out, 1, {tm, left}) end
+    end
+    return out
+end
+function O.TimerText(left)
+    left = math.max(0, math.floor(left + .5))
+    return string.format('%d:%02d', math.floor(left / 60), left % 60)
+end
+
+local function timerLabel(list, parent, index)
+    local l = list[index]
+    if not l then
+        l = parent:CreateFontString(nil, 'OVERLAY', 'GameFontNormalSmall')
+        if type(l.SetFont) == 'function' then l:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11, 'OUTLINE') end
+        l:SetTextColor(1, .86, .45)
+        list[index] = l
+    end
+    if l:GetParent() ~= parent and type(l.SetParent) == 'function' then l:SetParent(parent) end
+    return l
+end
+
+O.timerLabels, O.miniTimerLabels = {}, {}
+function O:DrawTimers()
+    local active = O.TimersOn() and O.ActiveTimers() or {}
+    local map, child = canvas()
+    local shown = 0
+    if #active > 0 and map and child and map:IsShown() and type(map.GetMapID) == 'function' then
+        local mapID = map:GetMapID()
+        local byMap = {}
+        for _, a in ipairs(active) do
+            local m = a[1].map
+            byMap[m] = byMap[m] or {}
+            table.insert(byMap[m], a)
+        end
+        if not self.timerFrame then self.timerFrame = CreateFrame('Frame', nil, child) end
+        local f = self.timerFrame
+        if f:GetParent() ~= child then f:SetParent(child) end
+        f:ClearAllPoints(); f:SetAllPoints(child); f:SetFrameLevel(math.min(child:GetFrameLevel() + 60, 9000)); f:Show()
+        local w, h = child:GetWidth(), child:GetHeight()
+        local om = openMap()
+        for instance, list in pairs(byMap) do
+            local pts = {}
+            for i, a in ipairs(list) do pts[i] = {x = a[1].x, y = a[1].y} end
+            local conv = om and {place = function(x, y)
+                local ok, cx, cy = pcall(om.CanvasFromWorldPos, instance, x, y)
+                if ok and type(cx) == 'number' and type(cy) == 'number' then return cx, cy end
+            end} or O.Converter(instance, pts, mapID)
+            for _, a in ipairs(list) do
+                local nx, ny = toMap(instance, a[1].x, a[1].y, mapID, conv)
+                if nx then
+                    shown = shown + 1
+                    local l = timerLabel(O.timerLabels, f, shown)
+                    l:ClearAllPoints(); l:SetPoint('CENTER', f, 'TOPLEFT', nx * w, -ny * h)
+                    l:SetText(O.TimerText(a[2])); l:Show()
+                end
+            end
+        end
+    end
+    for i = shown + 1, #O.timerLabels do O.timerLabels[i]:Hide() end
+    O.drawnTimers = shown
+    return shown
+end
+
+function O:DrawMiniTimers()
+    local active = O.TimersOn() and O.ActiveTimers() or {}
+    local map = _G.Minimap
+    local shown = 0
+    local px, py, instance
+    if #active > 0 and map and map:IsShown() then px, py, instance = O.PlayerWorld() end
+    if px then
+        if not self.miniTimerFrame then self.miniTimerFrame = CreateFrame('Frame', nil, map) end
+        local f = self.miniTimerFrame
+        f:ClearAllPoints(); f:SetAllPoints(map); f:SetFrameLevel(map:GetFrameLevel() + 6); f:Show()
+        local rotate = type(GetCVar) == 'function' and GetCVar('rotateMinimap') == '1'
+        local facing = rotate and type(GetPlayerFacing) == 'function' and GetPlayerFacing() or 0
+        if secret(facing) or type(facing) ~= 'number' then facing = 0 end
+        local sin, cos = math.sin(facing), math.cos(facing)
+        local radius, half = minimapRadius(map), map:GetWidth() / 2
+        for _, a in ipairs(active) do
+            local tm = a[1]
+            if tm.map == instance then
+                local dx, dy = py - tm.y, px - tm.x
+                if rotate then dx, dy = dx * cos - dy * sin, dx * sin + dy * cos end
+                local nx, ny = dx / radius, dy / radius
+                if nx * nx + ny * ny <= .85 then
+                    shown = shown + 1
+                    local l = timerLabel(O.miniTimerLabels, f, shown)
+                    l:ClearAllPoints(); l:SetPoint('CENTER', f, 'CENTER', nx * half, -ny * half)
+                    l:SetText(O.TimerText(a[2])); l:Show()
+                end
+            end
+        end
+    end
+    for i = shown + 1, #O.miniTimerLabels do O.miniTimerLabels[i]:Hide() end
+    O.drawnMiniTimers = shown
+    return shown
+end
+
+local timerTicker = CreateFrame('Frame')
+local timerElapsed = 0
+timerTicker:SetScript('OnUpdate', function(_, dt)
+    timerElapsed = timerElapsed + (dt or 0)
+    if timerElapsed < .5 then return end
+    timerElapsed = 0
+    if #O.timers > 0 or (O.drawnTimers or 0) > 0 or (O.drawnMiniTimers or 0) > 0 then O:DrawTimers(); O:DrawMiniTimers() end
+end)
+O._timerTicker = timerTicker
+
 -- /ngc map: report each step so a missing drawing can be explained.
 function O:Diagnose(out)
     local function yes(v) return v and 'yes' or 'NO' end

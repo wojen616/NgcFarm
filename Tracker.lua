@@ -257,6 +257,10 @@ function T:CheckDeath(unit)
     end
     if call(UnitIsPlayer, unit) == true then return false end
     if not T.WasEngaged(unit) then return false end
+    -- Respawn timer on the map (Options -> Map).
+    local M = ns.MobMarkers
+    local npc = M and M.UnitNPCID and M:UnitNPCID(unit)
+    if npc and ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] then return false end
@@ -391,6 +395,7 @@ function T:OnLoot()
         local o = observedEntry(npc)
         if newKill then
             if o then o.kills = o.kills + 1 end
+            if ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
             if hidden then
                 s.kills = (s.kills or 0) + 1
                 s.hiddenLoot = (s.hiddenLoot or 0) + 1
