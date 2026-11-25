@@ -11,12 +11,13 @@ local _, ns = ...
 --   NgcFarmAPI.DB('mailer')     -> the module's saved table (NgcFarmDB.modules.mailer)
 --   NgcFarmAPI.Open('mailer')   -> opens the main window at that page
 --   NgcFarmAPI.UI               -> the NgcFarm look: THEME, label, button, toggle, edit, skin, tooltip, Money
+--   NgcFarmAPI.ItemValue(item, count) -> copper as NgcFarm values it (AH after the cut or vendor), or nil
 local M = {list = {}, byId = {}}
 ns.Modules = M
 
 local API = type(_G.NgcFarmAPI) == 'table' and _G.NgcFarmAPI or {}
 _G.NgcFarmAPI = API
-API.VERSION = 1
+API.VERSION = 2
 
 function M.List()
     local out = {}
@@ -56,3 +57,13 @@ function API.Open(id)
 end
 
 function API.Money(copper) return ns.Money and ns.Money(copper or 0) or tostring(copper) end
+
+-- The value NgcFarm gives item x count: the price source chosen in Options (with its fallback),
+-- AH after the auction cut or vendor, whichever the quote picks. nil when there is no price.
+function API.ItemValue(item, count)
+    local P = ns.Prices
+    if not (P and P.Quote) then return nil end
+    local fee = type(NgcFarmDB) == 'table' and type(NgcFarmDB.fee) == 'number' and NgcFarmDB.fee or .05
+    local q = P.Quote(item, count or 1, nil, fee)
+    return q and q.total or nil
+end

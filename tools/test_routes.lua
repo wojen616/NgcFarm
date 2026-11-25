@@ -916,7 +916,7 @@ test('modules: registered addons get a sidebar button and their own page', funct
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     function date(_, t) return 'D' .. t end
     local API = NgcFarmAPI
-    assert(API and API.VERSION == 1 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
+    assert(API and API.VERSION == 2 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
     ns.UI:Toggle()
     local panel = ns.UI.panel
     assert(panel.moduleEmpty:IsShown(), 'no modules yet')
@@ -944,6 +944,13 @@ test('modules: registered addons get a sidebar button and their own page', funct
     assert(API.Open('broken') and panel.modulePages.broken.error:GetText():find('boom', 1, true))
     panel.tabs.farming.scripts.OnClick()
     assert(panel.tab == 'farming' and not panel.modulePages.broken:IsShown())
+    -- Item values for modules: NgcFarm's own quote (with the fee from Options).
+    local quote, fees = ns.Prices.Quote, {}
+    ns.Prices.Quote = function(item, count, _, fee) fees[#fees + 1] = fee; if item == 2589 then return {total = 30 * count} end; return {route = 'quality-unknown'} end
+    NgcFarmDB.fee = .1
+    assert(API.ItemValue(2589, 20) == 600 and fees[1] == .1)
+    assert(API.ItemValue(1234, 1) == nil, 'no price: nil, not 0')
+    ns.Prices.Quote = quote
 end)
 
 test('drop/spawn data line reads the last source check in local time', function()
