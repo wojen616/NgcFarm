@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 2.5.7 (2026-11-25)
+- After Stop the farm just recorded becomes the chosen one (Extended Farm -> Custom, shown on
+  the map). Only when nothing was saved (no kills, sightings or loot) does the previous choice return.
+
 ## 2.5.6 (2026-11-25)
 - Recording deselects the chosen farm: no highlighted farm, the details say a custom farm
   is being recorded and farms cannot be picked until Stop, which brings the previous

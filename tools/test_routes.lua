@@ -741,7 +741,18 @@ test('recording deselects the chosen farm and brings it back after Stop', functi
     panel.rows[3].scripts.OnClick(panel.rows[3])
     assert(panel.selected == nil, 'a farm cannot be chosen while recording')
     ns.Recorder:Stop()
-    assert(not ns.Recorder.IsRecording() and panel.selected == chosen and panel.rows[2].selected:IsShown(), 'choice restored')
+    assert(not ns.Recorder.IsRecording() and panel.selected == chosen and panel.rows[2].selected:IsShown(), 'nothing saved: choice restored')
+    -- A recording with a kill is saved and becomes the chosen farm (Custom tab, on the map).
+    NgcFarmDB.customFarms, NgcFarmDB.customNextID = {}, 5
+    assert(ns.Recorder:Start())
+    local rec = ns.Recorder.Current()
+    rec.map, rec.zone, rec.seconds = 1, 'Tanaris', 600
+    rec.kills[1] = {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370, t = 1}
+    local farm = ns.Recorder:Stop()
+    assert(farm and farm.name == 'Scorpid Hunter' and farm.id == 5, tostring(farm and farm.name))
+    assert(NgcFarmDB.listTab == 'custom' and NgcFarmDB.mode == 'ultimate' and panel.selected == 'c5', tostring(panel.selected))
+    assert(panel.rows[1].row.custom == farm and panel.rows[1].selected:IsShown() and NgcFarmDB.mapSpot == 'c5')
+    NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, 'routes'
     NgcFarmDB.recording = nil
     if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
 end)

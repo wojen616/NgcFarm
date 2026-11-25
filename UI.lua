@@ -957,7 +957,9 @@ function UI:Refresh(background)
         self:Details(nil,'Recording a custom farm.\n\nNo farm is selected while recording: the session, the map and the nameplate marks follow only the mobs you kill now. Press Stop in the Session window to save the recording and choose a farm again.')
         return
     end
-    if panel.selectedBeforeRec then panel.selected,panel.selectedBeforeRec=panel.selectedBeforeRec,nil end
+    if UI.pendingSelect then
+        panel.selected,UI.pendingSelect,panel.selectedBeforeRec=UI.pendingSelect,nil,nil   -- the farm just recorded
+    elseif panel.selectedBeforeRec then panel.selected,panel.selectedBeforeRec=panel.selectedBeforeRec,nil end
     if not selected and panel.selected then
         for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
     end
@@ -973,6 +975,17 @@ function UI:Refresh(background)
     self:Details(selected,perLoop and 'No available farm areas.\n\nCheck your level and Skinning skill, or enable "Show unavailable" to see why a farm cannot be calculated.' or nil)
 end
 
+
+-- After Stop: show the farm that was just recorded (Extended Farm -> Custom) and draw it
+-- on the map. A recording that saved nothing leaves the previous choice in place.
+function UI:ShowRecorded(farm)
+    if type(farm)~='table' or not farm.id then return end
+    NgcFarmDB.mode,NgcFarmDB.listTab='ultimate','custom'
+    NgcFarmDB.mapSpot='c'..farm.id
+    UI.pendingSelect='c'..farm.id
+    if ns.MapOverlay then ns.MapOverlay.row=nil end      -- rebuilt from mapSpot until the window sets it
+    if panel then panel.listScroll:SetVerticalScroll(0) end
+end
 
 -- Average value of one kill on this farm (loot + Skinning), for the list.
 function UI.AverageValue(row)

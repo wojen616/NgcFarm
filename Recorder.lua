@@ -111,6 +111,8 @@ function R:Stop(keepSession)
     local farm = self:Save(current, s)
     current = nil
     if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+    -- The saved farm becomes the chosen one (nothing saved: the previous choice returns).
+    if farm and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, farm) end
     changed()
     R.RefreshViews()
     local S = ns.Session
