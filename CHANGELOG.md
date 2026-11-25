@@ -1,5 +1,10 @@
 # NgcFarm changelog
 
+## 2.6.1 (2026-11-25)
+- Session kills also come from nameplate deaths (your tagged mobs; not tap-denied), so kills
+  count without looting and with hidden GUIDs; each mob once (a looted corpse is not counted
+  again). Fixes the kill count on the session bar, card, report and History staying at 0.
+
 ## 2.6.0 (2026-11-25)
 - Stopping a recording (Stop on the Rec button, or the session Stop while recording) opens a
   summary window in the NgcFarm style: the addon's grade (gold / silver / bronze / poor) with

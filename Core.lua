@@ -148,7 +148,8 @@ function S.GetReport()
     result.lootValue = cached.total - result.skinValue - result.clothValue
     result.coins = session.copper or 0
     result.total = cached.total + result.coins
-    result.kills, result.skins = session.kills or 0, session.skins or 0
+    result.kills = ns.Tracker and ns.Tracker.SessionKills and ns.Tracker.SessionKills(session) or session.kills or 0
+    result.skins = session.skins or 0
     result.killsPerHour = result.kills * 3600 / math.max(elapsed, 1)
     result.busy = ns.Tracker and session.minutes == nil and ns.Tracker.Busy() or session.busy or 0
     result.perHour = result.total * 3600 / math.max(elapsed, 1)

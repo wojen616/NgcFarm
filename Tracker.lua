@@ -184,10 +184,45 @@ local function samples()
     return d.calibration.samples
 end
 
+local killed = {}        -- GUID -> true once counted as a kill (loot window or nameplate death)
+-- Kills of a session: corpses looted and nameplate deaths, each GUID once. With
+-- hidden GUIDs the two cannot be matched, so the larger of the two counts is used.
+function T.SessionKills(s)
+    if type(s) ~= 'table' then return 0 end
+    local hiddenLoot, hiddenDeaths = s.hiddenLoot or 0, s.hiddenDeaths or 0
+    return (s.kills or 0) - hiddenLoot + math.max(hiddenLoot, hiddenDeaths)
+end
+
+-- Kills from nameplates: a mob whose nameplate turns dead while tagged by you (not
+-- tap-denied) counts even if you never loot it. (The combat log is off limits to
+-- addons on this client.) Each GUID once; with hidden GUIDs each nameplate death once.
+local deadUnits = {}
+function T:CheckDeath(unit)
+    local s = session()
+    if not s or not running() or type(unit) ~= 'string' or deadUnits[unit] then return false end
+    local dead = call(UnitIsDead, unit)
+    if not public(dead) or dead ~= true then return false end
+    deadUnits[unit] = true
+    local denied = call(UnitIsTapDenied, unit)
+    if public(denied) and denied == true then return false end
+    if call(UnitIsPlayer, unit) == true then return false end
+    local guid = call(UnitGUID, unit)
+    if type(guid) == 'string' and public(guid) then
+        if killed[guid] then return false end
+        killed[guid] = true
+        s.kills = (s.kills or 0) + 1
+    else
+        s.hiddenDeaths = (s.hiddenDeaths or 0) + 1
+    end
+    return true
+end
+function T.ResetPlate(unit) deadUnits[unit] = nil end
+
 function T.AddSample(s, report)
-    if type(s) ~= 'table' or not number(s.kills) or s.kills < T.MIN_KILLS then return nil end
+    local kills = report and number(report.kills) and report.kills or T.SessionKills(s)
+    if type(s) ~= 'table' or not number(kills) or kills < T.MIN_KILLS then return nil end
     local list = samples()
-    local sample = {mode = s.mode, kills = s.kills, seconds = math.floor((report and report.elapsed or 0) + .5),
+    local sample = {mode = s.mode, kills = kills, seconds = math.floor((report and report.elapsed or 0) + .5),
         busy = math.floor((s.busy or 0) + .5), at = call(time) or 0}
     if sample.seconds < 60 then return nil end
     list[#list + 1] = sample
@@ -304,8 +339,14 @@ function T:OnLoot()
         skinned[guid] = skin
         local o = observedEntry(npc)
         if newKill then
-            s.kills = (s.kills or 0) + 1
             if o then o.kills = o.kills + 1 end
+            if hidden then
+                s.kills = (s.kills or 0) + 1
+                s.hiddenLoot = (s.hiddenLoot or 0) + 1
+            elseif not killed[guid] then
+                killed[guid] = true
+                s.kills = (s.kills or 0) + 1
+            end
         end
         if skin then
             s.skins = (s.skins or 0) + 1
@@ -342,7 +383,8 @@ end
 
 -- Events ---------------------------------------------------------------------
 local events = CreateFrame('Frame')
-for _, event in ipairs({'LOOT_OPENED', 'LOOT_CLOSED', 'PLAYER_REGEN_DISABLED', 'PLAYER_REGEN_ENABLED'}) do
+for _, event in ipairs({'LOOT_OPENED', 'LOOT_CLOSED', 'PLAYER_REGEN_DISABLED', 'PLAYER_REGEN_ENABLED',
+    'NAME_PLATE_UNIT_ADDED', 'NAME_PLATE_UNIT_REMOVED'}) do
     pcall(events.RegisterEvent, events, event)
 end
 -- Spell casts of the player only (all units' casts would fire constantly).
@@ -358,6 +400,10 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     elseif event == 'LOOT_CLOSED' then T.SetBusy('loot', false)
     elseif event == 'PLAYER_REGEN_DISABLED' then T.SetBusy('combat', true)
     elseif event == 'PLAYER_REGEN_ENABLED' then T.SetBusy('combat', false)
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then T.ResetPlate(unit)
+    elseif event == 'NAME_PLATE_UNIT_REMOVED' then T:CheckDeath(unit); T.ResetPlate(unit)
+    elseif event == 'UNIT_HEALTH' then
+        if type(unit) == 'string' and unit:find('^nameplate') then T:CheckDeath(unit) end
     elseif unit == 'player' and isSkinning(spellID) then
         if event == 'UNIT_SPELLCAST_START' then T.SetBusy('cast', true)
         else
@@ -367,7 +413,23 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     end
 end)
 
+-- UNIT_HEALTH fires constantly: listened to only while a session runs (checked each second).
+local healthOn, sinceCheck = false, 0
+function T.UpdateHealthEvents()
+    local want = running() and true or false
+    if want == healthOn then return end
+    healthOn = want
+    if want then pcall(events.RegisterEvent, events, 'UNIT_HEALTH')
+    elseif type(events.UnregisterEvent) == 'function' then pcall(events.UnregisterEvent, events, 'UNIT_HEALTH') end
+end
+events:SetScript('OnUpdate', function(_, dt)
+    sinceCheck = sinceCheck + (dt or 0)
+    if sinceCheck < 1 then return end
+    sinceCheck = 0
+    T.UpdateHealthEvents()
+end)
+
 -- Test hooks.
 T._events = events
-function T._Reset() seen, pending, lastSkinCast = {}, {}, -math.huge; busy = {combat = false, cast = false, loot = false} end
+function T._Reset() seen, pending, lastSkinCast, killed, deadUnits = {}, {}, -math.huge, {}, {}; busy = {combat = false, cast = false, loot = false} end
 function T._SkinCast(t) lastSkinCast = t or now() end
