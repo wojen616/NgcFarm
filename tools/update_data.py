@@ -178,21 +178,6 @@ def diff_tables(old, new, names=None, threshold=0.005):
     return lines
 
 
-def parse_spots(text):
-    """Anchor tables from Spots.lua: {npc: {'loot': [[id, chance, qty]], 'skin': [...]}}."""
-    tables = {}
-    for block in re.finditer(r"\{id=(\d+),\s*name='[^']*'.*?skin=\{(.*?)\}\}", text, re.S):
-        npc = int(block[1])
-        body = block[0]
-        loot_part = body[body.index('loot={'):body.index('skin={')]
-        loot = [[int(i), float(c), float(q) if q else 1.0]
-                for i, c, q in re.findall(r"item\((\d+),'(?:[^'\\]|\\.)*',\d,([\d.]+)(?:,([\d.]+))?\)", loot_part)]
-        skin = [[int(i), float(c), float(q) if q else 1.0]
-                for i, c, q in re.findall(r"leather\((\d+),([\d.]+)(?:,([\d.]+))?\)", block[2])]
-        tables[npc] = {'loot': loot, 'skin': skin}
-    return tables
-
-
 # ---------------------------------------------------------------- steps
 def refresh_spawns(npc_ids, fetch_npc, dry_run=False, log=print):
     """Re-download npc-data for each NPC; validate; report changes; write unless dry_run."""

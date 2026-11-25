@@ -99,11 +99,11 @@ class UpdateDataTest(unittest.TestCase):
         self.assertIn('+ 525 (525): new NPC', text)
         self.assertEqual(up.diff_tables(old, old), [])
 
-    def test_spots_lua_keeps_only_overrides(self):
-        text = (up.ROOT / 'Spots.lua').read_text(encoding='utf-8')
-        self.assertEqual(up.parse_spots(text), {}, 'no hand loot tables any more')
-        for npc in up.gen.HAND_ANCHORS:
-            self.assertIn('[%d] = {' % npc, text)
+    def test_no_hand_spots_file(self):
+        self.assertFalse((up.ROOT / 'Spots.lua').exists(), 'every farm is generated (SpotsExtra.lua)')
+        toc = (up.ROOT / 'NgcFarm.toc').read_text(encoding='utf-8')
+        self.assertNotIn('\nSpots.lua', toc)
+        self.assertIn('SpotsExtra.lua', toc)
 
     def test_spawn_refresh_writes_only_changes_and_validates(self):
         with tempfile.TemporaryDirectory() as tmp:

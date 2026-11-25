@@ -22,7 +22,7 @@ class PricesTest(unittest.TestCase):
             LOOT_ITEM_SELF = 'You receive loot: %s.'
             LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
         ''')
-        for name in ('ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua', 'Core.lua'):
+        for name in ('ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua', 'Core.lua'):
             source = (ROOT / name).read_text(encoding='utf-8')
             self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source)
         self.lua.execute("frame.event(frame, 'ADDON_LOADED', 'NgcFarm')")
@@ -153,7 +153,7 @@ class PricesTest(unittest.TestCase):
         self.lua.execute('''
             local ids,hand={},0
             for _,s in ipairs(ns.Spots) do
-                if s.handPicked then hand=hand+1;assert(ns.SpotOverrides[s.id] and s.note==ns.SpotOverrides[s.id].note) end
+                if ({[113]=1,[3099]=1,[547]=1,[3256]=1,[3824]=1,[2408]=1,[767]=1,[5425]=1,[2505]=1,[7458]=1})[s.id] then hand=hand+1 end
                 assert(not ids[s.id]);ids[s.id]=true
                 assert(s.min<=s.max and s.min>0 and s.max<=60)
                 assert(#s.loot>0 and (#s.skin>0 or s.cloth), s.name)
@@ -163,7 +163,7 @@ class PricesTest(unittest.TestCase):
                     end
                 end
             end
-            assert(hand==10, 'the ten hand-picked farms are generated too: '..hand)
+            assert(hand==10, 'the ten original farms are always generated: '..hand)
         ''')
 
     def test_spawn_weight_boundaries(self):
