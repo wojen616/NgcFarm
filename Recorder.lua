@@ -7,7 +7,7 @@ local _, ns = ...
 -- kill rate, recorded gold/h and the gold/h the database loot tables predict
 -- for the same mobs. The sample is graded gold / silver / bronze / poor by kills
 -- and recorded time; the better the sample, the more the estimate trusts it.
-local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, MAX_FARMS = 40, DUP_SECONDS = 60, DUP_YARDS = 8,
+local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
     SPAWN_MERGE = 15}
 ns.Recorder = R
 -- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
@@ -502,8 +502,36 @@ function R.Commit(farm, name)
     NgcFarmDB.customNextID = id + 1
     farm.id = id
     farms[#farms + 1] = farm
-    while #farms > R.MAX_FARMS do table.remove(farms, 1) end
+    -- No limit and nothing deleted automatically: past WARN_FARMS only a reminder that every farm
+    -- is loaded at login and /reload (delete the ones you do not need on the Custom tab).
+    if #farms > R.WARN_FARMS and DEFAULT_CHAT_FRAME then
+        local _, bytes = R.StoreStats()
+        DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06bNgcFarm|r: %d custom farms saved (about %s). Many farms make login and /reload slower; delete the ones you do not need on the Custom tab.')
+            :format(#farms, R.SizeText(bytes)))
+    end
     return farm
+end
+
+-- Rough size of a value as SavedVariables writes it (keys, values, punctuation): an estimate for
+-- the Options page, not an exact file size.
+local function approxSize(v, depth)
+    local t = type(v)
+    if t == 'string' then return #v + 4 end
+    if t ~= 'table' then return 8 end
+    if depth > 10 then return 0 end
+    local n = 4
+    for k, x in pairs(v) do n = n + approxSize(k, depth + 1) + approxSize(x, depth + 1) + 6 end
+    return n
+end
+function R.StoreStats()
+    local farms = store() or {}
+    local bytes = 0
+    for _, farm in ipairs(farms) do bytes = bytes + approxSize(farm, 0) end
+    return #farms, bytes
+end
+function R.SizeText(bytes)
+    if bytes >= 1024 * 1024 then return ('%.1f MB'):format(bytes / (1024 * 1024)) end
+    return ('%d KB'):format(math.max(1, math.floor(bytes / 1024 + .5)))
 end
 
 function R:Save(rec, s)

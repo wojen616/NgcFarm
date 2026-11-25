@@ -819,7 +819,7 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-560)
+    panel.recordingNote=note('',52,-560,940)
 
     o=panel.optionPages.session
     heading('SESSION WINDOW',-584)
@@ -904,6 +904,12 @@ end
 
 function UI:RefreshOptions()
     if not panel or not panel.options then return end
+    if panel.recordingNote and ns.Recorder and ns.Recorder.StoreStats then
+        local count,bytes=ns.Recorder.StoreStats()
+        local saved=('Saved: %d custom farm%s (about %s).'):format(count,count==1 and '' or 's',ns.Recorder.SizeText(bytes))
+        if count>ns.Recorder.WARN_FARMS then saved='|cffffd27a'..saved..' Many farms make login and /reload slower; delete the ones you do not need on the Custom tab.|r' end
+        panel.recordingNote:SetText('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. '..saved..' Nothing is deleted automatically.')
+    end
     local current=ns.Prices.Source()
     for source,b in pairs(panel.sourceButtons) do
         local available=ns.Prices.SourceAvailable(source)
