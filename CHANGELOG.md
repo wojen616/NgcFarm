@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 2.10.1 (2026-11-25, develop)
+- The "Farm area on map" switch is gone from the header (it is in Options -> Map); the Session
+  window button sits next to Window Scale.
+
 ## 2.10.0 (2026-11-25)
 - Options split into sub-pages: Prices & results, Map, Session, Your data (the last one opened is
   remembered). The session settings are full rows with descriptions again (While you farm:
