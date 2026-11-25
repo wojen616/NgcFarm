@@ -11,8 +11,10 @@ item-data/<item>.json (loot and Skinning chances, downloaded and cached) and the
 installed QuestieDB/Questie addons (spawns per zone and zone names), read only.
 A spot needs: Normal rank, level 1-60, Skinning loot or cloth drops (10%+ total
 cloth chance), 12+ spawns, 80%+ of them in one zone and 15+ spawns inside one
-300-yard cluster. Cloth spots are written with cloth=true (the addon's farm type). The 10 hand-made spots in
-Spots.lua stay as they are. Afterwards run tools/generate_route_data.py.
+300-yard cluster. Cloth spots are written with cloth=true (the addon's farm type). The 10 hand-picked
+farms (generate_route_data.HAND_ANCHORS) are always included, without those thresholds; Spots.lua
+only keeps their map point, zone, faction and note (ns.SpotOverrides, applied at load time).
+Afterwards run tools/generate_route_data.py.
 """
 import argparse
 import base64
@@ -167,7 +169,10 @@ def main(argv=None):
     npcs = json.loads((gen.CACHE / 'npcs.json').read_text(encoding='utf-8'))['records']
     items_list = json.loads((gen.CACHE / 'items.json').read_text(encoding='utf-8'))['items']
     items = {r['id']: r for r in items_list}
-    cands = candidates(npcs, items_list, set(gen.HAND_ANCHORS))
+    forced = set(gen.HAND_ANCHORS)
+    cands = candidates(npcs, items_list, set())
+    have = {r['id'] for r in cands}
+    cands += [r for r in npcs if r['id'] in forced and r['id'] not in have]
     print(f'{len(cands)} skinnable or cloth candidates')
     zones = zone_names(args.addons)
     spawns_by_zone = questie_spawns(args.addons, [r['id'] for r in cands])
@@ -179,7 +184,9 @@ def main(argv=None):
         if not total:
             continue
         zone_id, pts = max(z.items(), key=lambda kv: len(kv[1]))
-        if len(pts) < MIN_SPAWNS or len(pts) / total < MIN_SHARE or zone_id not in zones:
+        if zone_id not in zones:
+            continue
+        if r['id'] not in forced and (len(pts) < MIN_SPAWNS or len(pts) / total < MIN_SHARE):
             continue
         picked.append((r, zone_id, pts))
     print(f'{len(picked)} have 80%+ of {MIN_SPAWNS}+ spawns in one named zone')
@@ -195,7 +202,7 @@ def main(argv=None):
             continue
         world = gen.spawns(data)
         _, cluster = gen.densest_center(world)
-        if cluster < MIN_CLUSTER:
+        if cluster < MIN_CLUSTER and r['id'] not in forced:
             continue
         _, _, (zx, zy) = densest(pts, 6.0)
         spots.append({'id': r['id'], 'name': r['name'], 'zone': zones[zone_id], 'min': r['minLevel'], 'max': r['maxLevel'],
@@ -216,7 +223,10 @@ def main(argv=None):
     for s in spots:
         t = tables[s['id']]
         cloth = sum(r[1] for r in t['loot'] if r[0] in CLOTH)
-        if not t['loot'] or (not t['skin'] and cloth < MIN_CLOTH):
+        if s['id'] in forced:
+            if not t['loot'] and not t['skin']:
+                continue
+        elif not t['loot'] or (not t['skin'] and cloth < MIN_CLOTH):
             continue
         s['loot'], s['skin'], s['cloth'] = t['loot'], t['skin'], round(cloth, 4)
         final.append(s)
@@ -241,7 +251,18 @@ def main(argv=None):
         lines.append(f"        note='Generated from Classic-baseline data: {s['spawns']} spawns in {zone}, {s['cluster']} within 300 yards.',")
         lines.append(f'        loot={{{loot}}},')
         lines.append(f'        skin={{{skin}}}}},')
-    lines += ['}', 'for _, spot in ipairs(extra) do ns.Spots[#ns.Spots + 1] = spot end', '']
+    lines += ['}',
+              '-- Hand-picked farms: map point, zone, faction and note from Spots.lua (ns.SpotOverrides).',
+              '-- A spot Spots.lua already defines (an addon older than 2.9.1) is not added twice.',
+              'local overrides, have = ns.SpotOverrides or {}, {}',
+              'for _, spot in ipairs(ns.Spots) do have[spot.id] = true end',
+              'for _, spot in ipairs(extra) do',
+              '    if not have[spot.id] then',
+              '        local o = overrides[spot.id]',
+              '        if o then for k, v in pairs(o) do spot[k] = v end; spot.handPicked = true end',
+              '        ns.Spots[#ns.Spots + 1] = spot',
+              '    end',
+              'end', '']
     OUT_LUA.write_text('\n'.join(lines), encoding='utf-8', newline='\n')
     print(f'Wrote {OUT_LUA.name} and {OUT_JSON.name}. Next: python tools/generate_route_data.py')
 

@@ -82,7 +82,7 @@ class MobMarkersTest(unittest.TestCase):
                 assert(kind==2);tooltipHooks=tooltipHooks+1;tooltipCallback=fn
             end}
         ''')
-        for file in ('Spots.lua', 'MobMarkers.lua'):
+        for file in ('Spots.lua', 'SpotsExtra.lua', 'MobMarkers.lua'):
             self.lua.execute("assert(loadstring(...))('NgcFarm',ns)", (ROOT / file).read_text(encoding='utf-8'))
         self.lua.execute("for _,f in ipairs(frames) do if f.events.PLAYER_LOGIN then markerEvents=f end end")
 

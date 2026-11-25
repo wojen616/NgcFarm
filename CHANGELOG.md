@@ -1,5 +1,11 @@
 # NgcFarm changelog
 
+## 2.9.1 (2026-11-25, develop)
+- The ten original hand-picked farms are generated like all others (loot, Skinning, spawns from
+  the public data), so NgcFarm Downloader keeps them current too (500 farms). Spots.lua keeps only
+  what a generator cannot know: their map point, zone, faction and note (ns.SpotOverrides).
+- A newer SpotsExtra.lua never adds a farm twice when an older Spots.lua still defines it.
+
 ## 2.9.0 (2026-11-25, develop)
 - Recordings keep the loot per mob (when the corpse is readable): removing a mob from a custom
   farm takes exactly what it dropped (items and coins); other mobs fall back to the drop tables.

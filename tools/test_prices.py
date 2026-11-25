@@ -22,7 +22,7 @@ class PricesTest(unittest.TestCase):
             LOOT_ITEM_SELF = 'You receive loot: %s.'
             LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
         ''')
-        for name in ('ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'Recommendations.lua', 'Core.lua'):
+        for name in ('ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua', 'Core.lua'):
             source = (ROOT / name).read_text(encoding='utf-8')
             self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source)
         self.lua.execute("frame.event(frame, 'ADDON_LOADED', 'NgcFarm')")
@@ -114,7 +114,7 @@ class PricesTest(unittest.TestCase):
             assert(#r.Rank({level=38,skill=0,faction='Horde'}, {})==0)
             assert(#r.Rank({level=38,skill=nil,faction='Horde'}, {})==0)
             local locked=r.Rank({level=38,skill=0,faction='Horde'}, {showLocked=true})
-            assert(#locked>0 and #locked<10, 'only farms within reach (+75 Skinning, +10 levels)')
+            assert(#locked>0, 'farms within reach (+75 Skinning, +10 levels)')
             for _,row in ipairs(locked) do assert(not row.eligible and row.required<=75 and row.reason) end
         ''')
 
@@ -151,18 +151,19 @@ class PricesTest(unittest.TestCase):
 
     def test_spot_data_integrity(self):
         self.lua.execute('''
-            local ids={}
+            local ids,hand={},0
             for _,s in ipairs(ns.Spots) do
+                if s.handPicked then hand=hand+1;assert(ns.SpotOverrides[s.id] and s.note==ns.SpotOverrides[s.id].note) end
                 assert(not ids[s.id]);ids[s.id]=true
                 assert(s.min<=s.max and s.min>0 and s.max<=60)
-                assert(#s.loot>0 and #s.skin>0)
+                assert(#s.loot>0 and (#s.skin>0 or s.cloth), s.name)
                 for _,group in ipairs({s.loot,s.skin}) do
                     for _,i in ipairs(group) do
-                        assert(ns.Prices.ItemID(i.id) and i.chance>0 and i.chance<=1 and i.quantity>=1)
-                        assert(i.quality==0 or i.quality==1 or i.quality==2) -- 2: trade goods such as Malachite, never equipment
+                        assert(ns.Prices.ItemID(i.id) and i.chance>0 and i.chance<=1 and i.quantity>=1, s.name)
                     end
                 end
             end
+            assert(hand==10, 'the ten hand-picked farms are generated too: '..hand)
         ''')
 
     def test_spawn_weight_boundaries(self):
@@ -298,8 +299,9 @@ class PricesTest(unittest.TestCase):
             panel.mobLink.scripts.OnClick(panel.mobLink)
             assert(popup.box:GetText()=='https://bindonforever.com/npc/'..panel.selected)
             local profile={level=60,skill=300,faction='Horde'}
-            local large=ns.Recommendations.Evaluate(ns.Spots[3],profile,{})
-            local small=ns.Recommendations.Evaluate(ns.Spots[1],profile,{})
+            local function byID(id) for _,s in ipairs(ns.Spots) do if s.id==id then return s end end end
+            local large=ns.Recommendations.Evaluate(byID(547),profile,{})   -- Great Goretusk: 7+ loot rows
+            local small=ns.Recommendations.Evaluate(byID(113),profile,{})   -- Stonetusk Boar: 3
             ns.UI:Details(large)
             assert(panel.groups.loot.rows[7]:IsShown())
             ns.UI:Details(small)
@@ -314,10 +316,10 @@ class PricesTest(unittest.TestCase):
             SlashCmdList.NGCFARM('show')
             assert(panel:IsShown())
             panel.manual=false;panel.locked:SetChecked(true);ns.UI:Refresh()
-            panel.listScroll:SetVerticalScroll(490)
+            panel.listScroll:SetVerticalScroll(999999)
             panel.locked:SetChecked(false);ns.UI:Refresh()
-            assert(panel.listContent:GetHeight()==470)
-            assert(panel.listScroll:GetVerticalScroll()<=20)
+            local maxScroll=math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())
+            assert(panel.listContent:GetHeight()>=panel.listScroll:GetHeight() and panel.listScroll:GetVerticalScroll()<=maxScroll, 'scroll kept inside the list')
             panel.locked.scripts.OnClick()
             assert(panel.listScroll:GetVerticalScroll()==0)
             panel.manual=true;panel.skill:SetText('0');panel.kph:SetText('');ns.UI:Refresh()

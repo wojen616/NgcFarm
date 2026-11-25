@@ -522,7 +522,7 @@ test('the X survives hidden GUIDs and a hidden player position', function()
     units.target = units.nameplate5; guids.target = 'secret'
     function UnitExists(u) return units[u] ~= nil end
     local d = M:Describe()
-    assert(d:find('farm here: Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
+    assert(d:find('farm here: ', 1, true) and d:find('Starving Blisterpaw', 1, true) and d:find('GUID HIDDEN, recognised Scorpid Hunter by name, marker yes', 1, true), d)
     issecretvalue = nil
 end)
 

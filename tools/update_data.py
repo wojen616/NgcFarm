@@ -12,8 +12,8 @@ Sources (public, Classic baseline - not verified Forever data):
   loot:   https://www.wowforeverfriends.org/assets/library/item-data/<item>.json
           (sources.creature = corpse loot, sources.skinning = Skinning)
 Which items an NPC can drop comes from .route-cache/items.json (dropNpcIds /
-skinningNpcIds). Anchor loot stays hand-maintained in Spots.lua; this script
-only reports differences for it. Development tool: the WoW client never runs it.
+skinningNpcIds). All farm loot (also the 10 hand-picked farms) is generated into
+SpotsExtra.lua by generate_spots.py. Development tool: the WoW client never runs it.
 """
 import argparse
 import datetime
@@ -282,12 +282,6 @@ def main(argv=None):
                 new_neighbours[n] = old_neighbours[n]
         lines = diff_tables(old_neighbours, new_neighbours, names)
         print('\n'.join(lines) if lines else '  nearby NPC tables: no changes.')
-        spots = parse_spots((ROOT / 'Spots.lua').read_text(encoding='utf-8'))
-        anchor_new = {n: tables[n] for n in anchors if n in spots and (tables[n]['loot'] or tables[n]['skin'])}
-        anchor_lines = diff_tables({n: spots[n] for n in anchor_new if n in spots}, anchor_new, names)
-        if anchor_lines:
-            print('  Spots.lua (hand-maintained, not changed) differs from the source:')
-            print('\n'.join('    ' + l for l in anchor_lines))
         print(f'  {len(skipped)} rows left out (quest items, conditional drops, pools, equipment, <1%).')
         # The loot data is as fresh as the oldest item file it was built from.
         used = [ITEM_CACHE / f'{i}.json' for i in candidate_items(set(anchors) | set(neighbours), items)]
@@ -321,7 +315,7 @@ def main(argv=None):
         else:
             after = generate_spots.OUT_LUA.read_text(encoding='utf-8')
             print('  rebuilt.' if after != before else '  already up to date.')
-            gen.ANCHORS = gen.HAND_ANCHORS + gen.generated_anchors()
+            gen.ANCHORS = tuple(dict.fromkeys(gen.HAND_ANCHORS + gen.generated_anchors()))
 
     print('RouteData.lua:')
     text = gen.build(offline=True)
