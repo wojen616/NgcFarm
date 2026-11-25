@@ -1,6 +1,6 @@
 # NgcFarm changelog
 
-## 2.8.0 (2026-11-25)
+## 2.8.0 — milestone (2026-11-25)
 - Skinning and Tailoring are detected from your character: Skinning farms when Skinning is
   learned (or the client does not tell), cloth farms when Tailoring is learned.
 - Options "No Skinning (loot only)" and the sidebar "Farm type" section are gone. Instead two
