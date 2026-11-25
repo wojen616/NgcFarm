@@ -1401,8 +1401,11 @@ test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowdin
     ns.MapOverlay.PlayerWorld = function() return r.x + 5000, r.y, r.map end
     W.OnCombat(); assert(not S.IsRunning(), 'not outside it')
     NgcFarmDB.autoStart = nil; ns.MapOverlay = nil
-    -- Crowding: other players' nameplates (last minute) and mobs tapped by others (5 min).
+    -- Crowding: off by default (nothing tracked); on: other players' nameplates (last minute)
+    -- and mobs tapped by others (5 min).
     local saved = {UnitIsPlayer, UnitIsUnit, UnitGUID}
+    assert(not W.SeePlayer('nameplate1', 3000) and W.Crowd(3000).off and not W.Crowd(3000).crowded, 'off by default')
+    W.TappedByOthers(3000); NgcFarmDB.crowdCheck = true; assert(W.Crowd(3000).tapped == 0, 'nothing kept while off')
     function UnitIsPlayer(u) return u:find('^nameplate') ~= nil end
     function UnitIsUnit() return false end
     function UnitGUID(u) return 'Player-' .. u end
@@ -1412,6 +1415,7 @@ test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowdin
     assert(W.Crowd(3100).players == 0, 'players seen over a minute ago drop out')
     for i = 1, 5 do W.TappedByOthers(3100) end
     assert(W.Crowd(3200).crowded and W.Crowd(3500).tapped == 0)
+    NgcFarmDB.crowdCheck = nil
     UnitIsPlayer, UnitIsUnit, UnitGUID = unpack(saved)
     C_Container = nil
 end)

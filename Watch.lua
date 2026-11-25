@@ -125,7 +125,10 @@ end
 
 -- Crowding --------------------------------------------------------------------
 local players, tapped = {}, {}
+-- Options -> "Players nearby" (off by default): nothing is tracked or shown while off.
+function W.CrowdOn() return db().crowdCheck == true end
 function W.SeePlayer(unit, t)
+    if not W.CrowdOn() then return false end
     if call(UnitIsPlayer, unit) ~= true or call(UnitIsUnit, unit, 'player') == true then return false end
     local guid = call(UnitGUID, unit)
     local key = public(guid) and guid or call(UnitName, unit)
@@ -133,9 +136,10 @@ function W.SeePlayer(unit, t)
     players[key] = t or now()
     return true
 end
-function W.TappedByOthers(t) tapped[#tapped + 1] = t or now() end
+function W.TappedByOthers(t) if W.CrowdOn() then tapped[#tapped + 1] = t or now() end end
 -- {players, tapped, crowded}
 function W.Crowd(t)
+    if not W.CrowdOn() then return {players = 0, tapped = 0, crowded = false, off = true} end
     t = t or now()
     local n = 0
     for key, seen in pairs(players) do

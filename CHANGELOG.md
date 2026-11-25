@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 2.9.2 (2026-11-25, develop)
+- Options -> "Players nearby (crowding)": the players-nearby / crowded-farm check can be switched
+  off and is off by default (no players are detected or shown until you turn it on).
+
 ## 2.9.1 (2026-11-25, develop)
 - The ten original hand-picked farms are generated like all others (loot, Skinning, spawns from
   the public data), so NgcFarm Downloader keeps them current too (500 farms). Spots.lua keeps only

@@ -346,11 +346,14 @@ test('session window shows bags, crowding and auto-pause', function()
     f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     assert(f.watch:IsShown() and f.watch:GetText():find('Bags: 2 free', 1, true), tostring(f.watch:GetText()))
     assert(f.watch:GetText():find('ff8a7a', 1, true), 'two free slots: warning colour')
-    for i = 1, 3 do W.TappedByOthers() end
-    for i = 1, 3 do W.TappedByOthers() end
+    for i = 1, 6 do W.TappedByOthers() end
+    f.scripts.OnUpdate(f, 1)
+    assert(not f.watch:GetText():find('Crowded', 1, true), 'players-nearby check is off by default')
+    NgcFarmDB.crowdCheck = true
+    for i = 1, 6 do W.TappedByOthers() end
     f.scripts.OnUpdate(f, 1)
     assert(f.watch:GetText():find('Crowded', 1, true) and f.bar:GetText():find('crowded', 1, true))
-    W.ResetCrowd()
+    W.ResetCrowd(); NgcFarmDB.crowdCheck = nil
     clock = clock + 400; assert(W.CheckIdle(clock))
     f.scripts.OnUpdate(f, 1)
     assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight or loot', 1, true))
