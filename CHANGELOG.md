@@ -1,9 +1,15 @@
 # NgcFarm changelog
 
-## 2.11.0 (in development)
+## 2.11.0 — milestone (2026-11-25)
 - Modules: separate addons can add a page to NgcFarm. Sidebar -> Modules lists them; a module
-  registers through the global NgcFarmAPI (RegisterModule, DB, Open, UI with the NgcFarm look).
-  First module: NgcFarm Mailer (own repository).
+  registers through the global NgcFarmAPI (RegisterModule, DB, Open, UI with the NgcFarm look,
+  ItemValue: items valued the way NgcFarm values them; API version 2). A module that fails to
+  build shows its error on its page. First module: NgcFarm Mailer 0.5.0 (own repository).
+- Custom farms: no limit any more and nothing is deleted automatically (before: the oldest farm
+  was dropped past 40). Past 100 farms a chat reminder; Options -> Your data shows how many farms
+  are saved and their estimated size.
+- Data refreshed from wowforeverfriends.org on 2026-11-25 (spawns and loot item files downloaded
+  again): no changes at the source, the data-check dates in the main window are current.
 
 ## 2.10.1 — milestone (2026-11-25)
 - The "Farm area on map" switch is gone from the header (it is in Options -> Map); the Session

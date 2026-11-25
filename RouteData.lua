@@ -6,8 +6,8 @@ local _, ns = ...
 -- (densest 300 yd cluster of the spot NPC); Routes.lua picks nodes within
 -- candidateRadius of it.
 ns.RouteData = {
-    checked='2026-11-24', inputSha256='51c424f575f4b090b17d0c7d5e28de28a5942a0c19947a27190d40d545981a98',
-    spawnsChecked='2026-11-23 19:55Z', lootChecked='2026-11-24 21:08Z',
+    checked='2026-11-25', inputSha256='649db36e4e233cb813054ca2d9ed6a874309e22cd51303bcf8e8f9557fbd0948',
+    spawnsChecked='2026-11-25 19:42Z', lootChecked='2026-11-25 19:42Z',
     coreRadius=300, candidateRadius=800,
     source='Spawns: wowforeverfriends.org/assets/library/npc-data/<id>.json. Neighbour loot: https://www.wowforeverfriends.org/npcs/<id>/ (Classic baseline, Forever verification pending)',
     npcs={
