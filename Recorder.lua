@@ -513,6 +513,9 @@ end
 -- Saving a farm from the summary window: store it, select it, redraw.
 function R.SaveDraft(farm, name)
     local saved = R.Commit(farm, name)
+    -- The recorded session is already in the history: give it the farm's name.
+    local last = saved and ns.History and ns.History.List()[1]
+    if last and last.mode == 'custom' and not last.spot then last.spot = saved.name end
     if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
     changed()
     R.RefreshViews()
@@ -581,6 +584,143 @@ function R.RemoveNPC(farm, key)
     farm.removedNPCs[#farm.removedNPCs + 1] = name or tostring(key)
     if farm.id then changed() end                              -- a stored farm: lists and map redraw
     return true
+end
+
+-- Export / import of custom farms as a text code to paste (guild, friends).
+-- Format: "NGCF1:" + base64 of a small typed serialization; import rebuilds a clean
+-- farm from known fields only (no code is ever run).
+local B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+local function b64encode(data)
+    local out = {}
+    for i = 1, #data, 3 do
+        local a, b, c = data:byte(i, i + 2)
+        local n = a * 65536 + (b or 0) * 256 + (c or 0)
+        local c1, c2, c3, c4 = math.floor(n / 262144) % 64, math.floor(n / 4096) % 64, math.floor(n / 64) % 64, n % 64
+        out[#out + 1] = B64:sub(c1 + 1, c1 + 1) .. B64:sub(c2 + 1, c2 + 1) .. (b and B64:sub(c3 + 1, c3 + 1) or '=') .. (c and B64:sub(c4 + 1, c4 + 1) or '=')
+    end
+    return table.concat(out)
+end
+local function b64decode(text)
+    text = text:gsub('[^%w%+/=]', '')
+    local out = {}
+    for i = 1, #text - 3, 4 do
+        local n, pad = 0, 0
+        for j = 0, 3 do
+            local ch = text:sub(i + j, i + j)
+            local v = ch == '=' and 0 or B64:find(ch, 1, true)
+            if not v then return nil end
+            if ch == '=' then pad = pad + 1 else v = v - 1 end
+            n = n * 64 + v
+        end
+        local a, b, c = math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
+        out[#out + 1] = string.char(a) .. (pad < 2 and string.char(b) or '') .. (pad < 1 and string.char(c) or '')
+    end
+    return table.concat(out)
+end
+local function serialize(v, out)
+    local t = type(v)
+    if t == 'number' then out[#out + 1] = 'n' .. (v == math.floor(v) and string.format('%d', v) or string.format('%.6g', v)) .. ';'
+    elseif t == 'string' then out[#out + 1] = 's' .. #v .. ':' .. v
+    elseif t == 'boolean' then out[#out + 1] = v and 'T' or 'F'
+    elseif t == 'table' then
+        out[#out + 1] = '{'
+        for k, x in pairs(v) do
+            if (type(k) == 'number' or type(k) == 'string') and type(x) ~= 'function' then serialize(k, out); serialize(x, out) end
+        end
+        out[#out + 1] = '}'
+    end
+end
+local function parse(text, pos, depth)
+    if depth > 12 then return nil end
+    local tag = text:sub(pos, pos)
+    if tag == 'n' then
+        local num, nextPos = text:match('^n([%-%d%.eE%+]+);()', pos)
+        return tonumber(num), nextPos
+    elseif tag == 's' then
+        local len, start = text:match('^s(%d+):()', pos)
+        len = tonumber(len)
+        if not len or len > 200 then return nil end
+        return text:sub(start, start + len - 1), start + len
+    elseif tag == 'T' then return true, pos + 1
+    elseif tag == 'F' then return false, pos + 1
+    elseif tag == '{' then
+        local tbl, count = {}, 0
+        pos = pos + 1
+        while text:sub(pos, pos) ~= '}' do
+            if pos > #text then return nil end
+            local k, v
+            k, pos = parse(text, pos, depth + 1); if k == nil or not pos then return nil end
+            v, pos = parse(text, pos, depth + 1); if v == nil or not pos then return nil end
+            count = count + 1
+            if count > 5000 then return nil end
+            tbl[k] = v
+        end
+        return tbl, pos + 1
+    end
+    return nil
+end
+
+local EXPORT_FIELDS = {'name', 'zone', 'map', 'seconds', 'xp', 'coins', 'started', 'walked', 'sightingCount',
+    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs'}
+function R.Export(farm)
+    if type(farm) ~= 'table' then return nil end
+    local copy = {}
+    for _, k in ipairs(EXPORT_FIELDS) do copy[k] = farm[k] end
+    local out = {}
+    serialize(copy, out)
+    return 'NGCF1:' .. b64encode(table.concat(out))
+end
+
+-- A clean farm from an imported table: only known fields with the right types.
+local function num(v, lo, hi) return type(v) == 'number' and v == v and v >= lo and v <= hi and v or nil end
+local function str(v) return type(v) == 'string' and v:sub(1, 48) or nil end
+local function list(v, max, fn)
+    local out = {}
+    for i = 1, math.min(type(v) == 'table' and #v or 0, max) do
+        local x = fn(v[i]); if x then out[#out + 1] = x end
+    end
+    return out
+end
+local function npcEntry(n)
+    if type(n) ~= 'table' then return nil end
+    return {id = num(n.id, 0, 1e7) or 0, name = str(n.name) or '?', count = num(n.count, 0, 1e5), x = num(n.x, -1e6, 1e6), y = num(n.y, -1e6, 1e6),
+        kills = num(n.kills, 0, 1e5), seen = num(n.seen, 0, 1e5), sighting = n.sighting == true or nil}
+end
+function R.Import(text)
+    if type(text) ~= 'string' then return nil, 'Paste a farm code.' end
+    local body = text:match('NGCF1:([%w%+/=%s]+)')
+    if not body then return nil, 'Not an NgcFarm farm code (it starts with NGCF1:).' end
+    local raw = b64decode(body)
+    local data = raw and parse(raw, 1, 0)
+    if type(data) ~= 'table' or type(data.kills) ~= 'table' then return nil, 'The code is damaged or incomplete.' end
+    local items = {}
+    for id, n in pairs(type(data.items) == 'table' and data.items or {}) do
+        if num(id, 1, 1e7) and num(n, 0, 1e6) then items[id] = n end
+    end
+    local mobLoot
+    for key, e in pairs(type(data.mobLoot) == 'table' and data.mobLoot or {}) do
+        if (num(key, 1, 1e7) or str(key)) and type(e) == 'table' then
+            local its = {}
+            for id, n in pairs(type(e.items) == 'table' and e.items or {}) do if num(id, 1, 1e7) and num(n, 0, 1e6) then its[id] = n end end
+            mobLoot = mobLoot or {}
+            mobLoot[key] = {items = its, coins = num(e.coins, 0, 1e9) or 0}
+        end
+    end
+    local farm = {name = str(data.name) or 'Imported farm', zone = str(data.zone), map = num(data.map, 0, 1e5),
+        seconds = num(data.seconds, 1, 1e7) or 60, xp = num(data.xp, 0, 1e9) or 0, coins = num(data.coins, 0, 1e10) or 0,
+        started = num(data.started, 0, 4e9) or 0, created = call(time) or 0, walked = num(data.walked, 0, 1e8) or 0,
+        sightingCount = num(data.sightingCount, 0, 1e6) or 0, imported = true,
+        kills = list(data.kills, R.MAX_KILLS, npcEntry), npcs = list(data.npcs, 200, npcEntry), spawns = list(data.spawns, R.MAX_KILLS, npcEntry),
+        seen = list(data.seen, 200, npcEntry), items = items, mobLoot = mobLoot,
+        removedNPCs = list(data.removedNPCs, 50, str)}
+    if #farm.kills == 0 and #farm.spawns == 0 then return nil, 'The code has no kills or spawn points.' end
+    local taken = {}
+    for _, f in ipairs(store() or {}) do taken[f.name] = true end
+    local base, n = farm.name, 1
+    while taken[farm.name] do n = n + 1; farm.name = base .. ' ' .. n end
+    local saved = R.Commit(farm)
+    if saved then changed() end
+    return saved
 end
 
 -- Grade of a recording from its kills and recorded minutes.

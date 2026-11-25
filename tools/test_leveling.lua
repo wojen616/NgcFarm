@@ -669,6 +669,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     d.name:SetText('  Boars by the farm  ')
     d.save.scripts.OnClick()
     assert(not d:IsShown() and NgcFarmDB.recordDraft == nil)
+    assert(ns.History.List()[1].spot == 'Boars by the farm', 'the recorded session in History takes the farm name')
     local farms = Rec.List()
     assert(#farms == 1)
     local farm = farms[1]

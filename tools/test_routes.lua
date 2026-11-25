@@ -577,6 +577,23 @@ test('history tab lists sessions with totals and deletes a record', function()
     local summary = h.summary:GetText()
     assert(summary:find('Sessions: 2', 1, true) and summary:find('Time: 1:30 h', 1, true) and summary:find('Value: 12|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t', 1, true), summary)
     assert(summary:find('Average: 8|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true) and summary:find('Best: 10|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 0|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t/h', 1, true))
+    -- Chart and farm comparison views.
+    H.Add({started = 3, seconds = 1800, total = 80000, zone = 'Durotar', spot = 'Dire Mottled Boar', mode = 'ultimate', kills = 90})
+    h.views.chart.scripts.OnClick()
+    assert(h.chart:IsShown() and not h.scroll:IsShown() and not h.merge:IsShown() and h.views.chart:GetText():find('d9a06b', 1, true))
+    assert(h.chart.bars[1]:IsShown() and h.chart.bars[3]:IsShown() and not h.chart.bars[4], 'one bar per session')
+    assert(h.chart.bars[3].height > h.chart.bars[1].height, '16g/h is taller than 10g/h')
+    assert(h.chart.avgLabel:GetText():find('average', 1, true))
+    h.chart.bars[3].scripts.OnEnter(h.chart.bars[3])
+    local farms = H.ByFarm()
+    assert(farms[1].name == 'Dire Mottled Boar' and farms[1].count == 2 and math.floor(farms[1].perHour) == math.floor(180000 / 1.5))
+    assert(farms[2].name == 'Tanaris' and farms[1].killsPerHour == 60)
+    h.views.farms.scripts.OnClick()
+    assert(h.farms:IsShown() and not h.chart:IsShown() and h.farms.rows[1].name:GetText():find('Dire Mottled Boar', 1, true))
+    assert(h.farms.rows[1].count:GetText() == '2' and h.farms.rows[2].name:GetText() == 'Tanaris' and h.farms.rows[1].kph:GetText() == '60')
+    h.views.list.scripts.OnClick()
+    assert(h.scroll:IsShown() and not h.farms:IsShown())
+    H.Remove(H.List()[1].id)
     -- Merge: tick two rows, the button enables, one merged record remains.
     assert(not h.merge.enabledState and h.merge:GetText() == 'Merge selected (0)')
     h.rows[1].pick:SetChecked(true); h.rows[1].pick.scripts.OnClick(h.rows[1].pick)
@@ -808,6 +825,52 @@ test('right-click on a farm previews its area on the world map without choosing 
     assert(ns.MapOverlay.previewRow == b.row and ns.MapOverlay:CurrentRow() == b.row, 'drawn although the map setting is off')
     WorldMapFrame:Hide(); WorldMapFrame.hooks.OnHide(WorldMapFrame)
     assert(ns.MapOverlay.previewRow == nil and ns.MapOverlay:CurrentRow() ~= b.row, 'preview ends with the map')
+end)
+
+test('custom farms export and import as a text code; TomTom waypoint', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    local R = ns.Recorder
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.customFarms, NgcFarmDB.customNextID = 'ultimate', 'custom', {}, 1
+    local farm = R.Commit({name = 'Scorpids "east"', zone = 'Tanaris', map = 1, seconds = 1800, xp = 9000, coins = 1234, started = 5,
+        kills = {{id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}, {id = 5422, name = 'Scorpid Hunter', x = -7181.5, y = -3371}},
+        npcs = {{id = 5422, name = 'Scorpid Hunter', count = 2}}, items = {[8154] = 3, [4306] = 1.5},
+        spawns = {{id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370, kills = 2}}, seen = {}, sightingCount = 0, walked = 120,
+        mobLoot = {[5422] = {items = {[8154] = 3}, coins = 1234}}})
+    local code = R.Export(farm)
+    assert(code:sub(1, 6) == 'NGCF1:' and not code:find('[^%w%+/=:]'), 'paste-safe text')
+    local copy = R.Import('  ' .. code .. '  ')
+    assert(copy and copy.id == 2 and copy.name == 'Scorpids "east" 2' and copy.imported, tostring(copy and copy.name))
+    assert(copy.seconds == 1800 and copy.coins == 1234 and copy.items[8154] == 3 and copy.items[4306] == 1.5 and #copy.kills == 2)
+    assert(copy.kills[2].x == -7181.5 and copy.mobLoot[5422].coins == 1234 and copy.spawns[1].kills == 2)
+    assert(select(2, R.Import('hello')):find('NGCF1', 1, true) and select(2, R.Import('NGCF1:AAAA')))
+    assert(R.Import('NGCF1:' .. code:sub(7, 40)) == nil, 'cut code refused')
+    -- In the window: Export opens the code, Import on the Custom tab adds and selects it.
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    assert(panel.importButton:IsShown() and panel.customExport:IsShown())
+    panel.customExport.scripts.OnClick(panel.customExport)
+    local d = panel.textDialog
+    assert(d:IsShown() and d.edit:GetText():sub(1, 6) == 'NGCF1:' and not d.accept:IsShown())
+    panel.importButton.scripts.OnClick()
+    assert(d:IsShown() and d.accept:IsShown() and d.edit:GetText() == '')
+    d.edit:SetText('rubbish'); d.accept.scripts.OnClick()
+    assert(d:IsShown() and d.note:GetText():find('Not an NgcFarm farm code', 1, true))
+    d.edit:SetText(code); d.accept.scripts.OnClick()
+    assert(not d:IsShown() and #R.List() == 3 and panel.selected == 'c3' and NgcFarmDB.mapSpot == 'c3', tostring(panel.selected))
+    -- TomTom: the button shows only with TomTom and sets an arrow to the middle of the spawns.
+    assert(not panel.waypoint:IsShown())
+    local added
+    TomTom = {AddWaypoint = function(_, mapID, x, y, opts) added = {mapID, x, y, opts.title} end}
+    mockWorldMap(); mapCenter = {map = 1, x = -7180, y = -3370}
+    C_Map.GetMapChildrenInfo = function(c) return c == 1414 and {{mapID = 1446, name = 'Tanaris', mapType = 3}} or {} end
+    ns.UI:Refresh()
+    assert(panel.waypoint:IsShown())
+    panel.waypoint.scripts.OnClick(panel.waypoint)
+    assert(added and added[1] == 1446 and added[2] > 0 and added[2] < 1 and added[4]:find('Scorpids', 1, true), 'waypoint')
+    TomTom = nil
 end)
 
 test('drop/spawn data line reads the last source check in local time', function()

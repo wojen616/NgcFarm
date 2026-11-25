@@ -412,6 +412,32 @@ function O.ZoneMapID(name)
     return zoneIDs[name]
 end
 
+-- TomTom waypoint at the middle of a farm's spawns (zone map coordinates).
+function O.WaypointTarget(row)
+    local spot = type(row) == 'table' and row.spot
+    local mapID = spot and O.ZoneMapID(spot.zone)
+    if not mapID then return nil end
+    local list, instance = O.Points(row)
+    if list and #list > 0 then
+        local sx, sy = 0, 0
+        for _, p in ipairs(list) do sx, sy = sx + p.x, sy + p.y end
+        local conv = O.Converter(instance, list, mapID)
+        local nx, ny = toMap(instance, sx / #list, sy / #list, mapID, conv)
+        if nx then return mapID, nx, ny end
+    end
+    if type(spot.x) == 'number' and spot.x > 0 and type(spot.y) == 'number' then return mapID, spot.x / 100, spot.y / 100 end
+end
+function O.TomTom() local t = _G.TomTom; return type(t) == 'table' and type(t.AddWaypoint) == 'function' and t or nil end
+function O:Waypoint(row)
+    local tt = O.TomTom()
+    if not tt then return false, 'TomTom is not loaded.' end
+    local mapID, x, y = O.WaypointTarget(row)
+    if not mapID then return false, 'No map position for this farm.' end
+    local ok = pcall(tt.AddWaypoint, tt, mapID, x, y, {title = 'NgcFarm: ' .. tostring(row.spot.name), persistent = false,
+        minimap = true, world = true, from = 'NgcFarm'})
+    return ok, ok and string.format('%.1f, %.1f', x * 100, y * 100) or 'TomTom refused the waypoint.'
+end
+
 -- Right-click on a farm in the list: open the world map at its zone and draw its
 -- area (spawn circles / outline) without changing the chosen farm or the map setting.
 function O:Preview(row)

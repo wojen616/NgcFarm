@@ -111,6 +111,46 @@ function H.List()
     return out
 end
 
+-- Label of the farm a session was on: the spot / custom farm, else the zone.
+function H.FarmName(e)
+    if type(e.spot) == 'string' and e.spot ~= '' then return e.spot end
+    if e.mode == 'custom' then return 'Custom recording' end
+    return e.zone or '?'
+end
+
+-- Sessions grouped by farm, best average gold/h first: {name, count, seconds, total,
+-- perHour, best, kills, killsPerHour}. Sessions under a minute do not count.
+function H.ByFarm()
+    local groups, out = {}, {}
+    for _, e in ipairs(db() or {}) do
+        if e.seconds >= 60 then
+            local name = H.FarmName(e)
+            local g = groups[name]
+            if not g then g = {name = name, count = 0, seconds = 0, total = 0, best = 0, kills = 0}; groups[name] = g; out[#out + 1] = g end
+            g.count, g.seconds, g.total = g.count + 1, g.seconds + e.seconds, g.total + e.total
+            g.kills = g.kills + (number(e.kills) and e.kills or 0)
+            g.best = math.max(g.best, e.total * 3600 / e.seconds)
+        end
+    end
+    for _, g in ipairs(out) do
+        g.perHour = g.total * 3600 / g.seconds
+        g.killsPerHour = g.kills * 3600 / g.seconds
+    end
+    table.sort(out, function(a, b) if a.perHour ~= b.perHour then return a.perHour > b.perHour end return a.name < b.name end)
+    return out
+end
+
+-- The last n sessions (a minute or longer), oldest first, for the chart.
+function H.Recent(n)
+    local list, out = db() or {}, {}
+    for i = #list, 1, -1 do
+        local e = list[i]
+        if e.seconds >= 60 then table.insert(out, 1, e) end
+        if #out >= (n or 30) then break end
+    end
+    return out
+end
+
 function H.Summary()
     local s = {count = 0, seconds = 0, total = 0, xp = 0, best = 0, coins = 0}
     for _, e in ipairs(db() or {}) do

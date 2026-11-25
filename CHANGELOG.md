@@ -1,6 +1,6 @@
 # NgcFarm changelog
 
-## 2.9.0 (development)
+## 2.9.0 (2026-11-25, develop)
 - Recordings keep the loot per mob (when the corpse is readable): removing a mob from a custom
   farm takes exactly what it dropped (items and coins); other mobs fall back to the drop tables.
 - Kills count only mobs you fought (on your threat table, targeting you or your target, and not
@@ -17,6 +17,13 @@
   inside the chosen farm starts a session.
 - Crowding: other players' nameplates in the last minute and mobs tapped by others (5 min); 3+
   players or 5+ tapped mobs shows "Crowded" with a better-ranked farm to try.
+- History: Chart view (gold/hour of the last 30 sessions as bars, with the average; hover a bar)
+  and Farms view (your farms compared: sessions, time, average and best gold/h, kills/h).
+  Recorded sessions take the custom farm's name when it is saved.
+- Custom farms: Export (share) gives a text code; Import on the Custom tab adds a farm from a
+  code (checked field by field, never run as code).
+- TomTom: with TomTom loaded, a "TomTom arrow" button in the details sets a waypoint to the
+  middle of the farm's spawns.
 
 ## 2.8.0 — milestone (2026-11-25)
 - Skinning and Tailoring are detected from your character: Skinning farms when Skinning is
