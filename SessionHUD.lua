@@ -81,7 +81,9 @@ function HUD:Refresh()
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or ''))
     f.brand.grade = grade
     set(f.value, money(r.perHour) .. (warning and ' *' or ''))
-    set(f.state, (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
+    local current = ns.Session.Current()
+    local autoPaused = r.paused and current and current.autoPaused
+    set(f.state, (r.running and 'Running' or autoPaused and 'Auto-paused' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
     set(f.total, 'Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
@@ -98,8 +100,31 @@ function HUD:Refresh()
     local Rec = ns.Recorder
     local recButton = Rec and Rec.Enabled() and true or false
     local recording = Rec and Rec.IsRecording()
+    -- Bags, crowding and auto-pause (Watch.lua) while a session is on.
+    local W = ns.Watch
+    local watch, barWarn = {}, ''
+    if W and (r.running or r.paused) then
+        local b, c = W.Bags(), W.Crowd()
+        if b then
+            watch[#watch + 1] = (b.warn and '|cffff8a7a' or '|cff9a9aa0') .. 'Bags: ' .. b.free .. ' free'
+                .. (b.minutes and string.format(' (full in ~%d min)', math.floor(b.minutes + .5)) or '') .. '|r'
+            if b.warn then barWarn = barWarn .. '  |cffff8a7a• bags ' .. (b.minutes and (math.floor(b.minutes + .5) .. ' min') or b.free .. ' free') .. '|r' end
+        end
+        if c.players > 0 or c.tapped > 0 then
+            watch[#watch + 1] = (c.crowded and '|cffffc470' or '|cff9a9aa0') .. c.players .. ' player' .. (c.players == 1 and '' or 's') .. ' nearby'
+                .. (c.tapped > 0 and (', ' .. c.tapped .. ' mobs tapped by others') or '') .. '|r'
+        end
+        if c.crowded then
+            local alt = W.Alternative()
+            watch[#watch + 1] = '|cffffc470Crowded' .. (alt and (' - try ' .. alt.name) or ' - consider another farm') .. '|r'
+            barWarn = barWarn .. '  |cffffc470• crowded|r'
+        end
+        if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight or loot to go on.|r' end
+    end
+    f.watchRows = watch
+    set(f.watch, table.concat(watch, '\n'))
     set(f.bar, (recording and not recButton and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or '')
-        .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills')
+        .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills' .. barWarn)
     f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
         if recButton then
@@ -147,6 +172,15 @@ function HUD:ShowDetails(owner, r)
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
     end
     if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end
+    local W = ns.Watch
+    if W and (r.running or r.paused) then
+        local b, c = W.Bags(), W.Crowd()
+        if b then row('Bags', b.free .. ' free' .. (b.minutes and string.format(', full in ~%d min', math.floor(b.minutes + .5)) or ''),
+            b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8) end
+        if c.players > 0 or c.tapped > 0 then row('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
+            c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8) end
+        if c.crowded then local alt = W.Alternative(); if alt then row('Try', alt.name .. (alt.zone and (' (' .. alt.zone .. ')') or ''), 1, .77, .44) end end
+    end
     if ns.Recorder and ns.Recorder.IsRecording() then
         local rec = ns.Recorder.Current()
         row('Recording', elapsed(rec.seconds), 1, .36, .36)
@@ -204,7 +238,7 @@ function HUD:ApplyStyle()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
-        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1}
+        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1, watch = math.max(8, base - 1)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false)
     self:FitSplit()
@@ -231,7 +265,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
+local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -271,6 +305,7 @@ function HUD:Layout()
     put('title', 3); put('value', 7); put('state'); put('total')
     if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
+    if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
     put('note', 0)
     f:SetSize(250, math.floor(y + 46 + .5))
 end
@@ -348,6 +383,7 @@ function HUD:Create()
     f.total = label(f, '', -67, 11)
     f.split = label(f, '', -82, 10); f.split:SetTextColor(.75, .75, .77)
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
+    f.watch = label(f, '', -105, 10); f.watch:SetTextColor(.75, .75, .77)
     f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
     f.startStop = flatButton(f, 'Start', 74, true)
     f.startStop:SetPoint('BOTTOMLEFT', 10, 9)

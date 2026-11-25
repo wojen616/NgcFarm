@@ -251,7 +251,10 @@ function T:CheckDeath(unit)
     if not public(dead) or dead ~= true then return false end
     deadUnits[unit] = true
     local denied = call(UnitIsTapDenied, unit)
-    if public(denied) and denied == true then return false end
+    if public(denied) and denied == true then
+        if ns.Watch and ns.Watch.TappedByOthers then ns.Watch.TappedByOthers() end   -- someone else farms here
+        return false
+    end
     if call(UnitIsPlayer, unit) == true then return false end
     if not T.WasEngaged(unit) then return false end
     local guid = call(UnitGUID, unit)

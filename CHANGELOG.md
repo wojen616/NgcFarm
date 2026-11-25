@@ -10,6 +10,13 @@
 - Ice Thistle Yeti: Superior Mana Potion (<1%) removed to match the source.
 - Price fallback (Options, on by default): an item your price source has no price for takes the
   next source that has one - TSM, Auctionator, Blackthornes TS - then the vendor price.
+- Bags: free slots and when they will be full at the current loot rate (last 15 min), in the
+  session window, the collapsed bar (warning) and the hover card.
+- Auto-pause (Options, on, 3 min): no kills, loot or combat for that long pauses the session and
+  the idle minutes are not counted; fighting resumes it. Auto-start (Options, off): fighting
+  inside the chosen farm starts a session.
+- Crowding: other players' nameplates in the last minute and mobs tapped by others (5 min); 3+
+  players or 5+ tapped mobs shows "Crowded" with a better-ranked farm to try.
 
 ## 2.8.0 — milestone (2026-11-25)
 - Skinning and Tailoring are detected from your character: Skinning farms when Skinning is

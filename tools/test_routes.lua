@@ -79,7 +79,7 @@ local function fresh()
     function UnitLevel() return 60 end
     C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function(id) if id == 393 or id == 2947 then return {skillLevel = 300, maxSkillLevel = 300} end; return {skillLevel = 0, maxSkillLevel = 0} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua'}) do
+        'RouteData.lua', 'Routes.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua'}) do
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Core.lua' then coreFrame = frame end
     end
@@ -1306,10 +1306,57 @@ test('respawn timers learned from recordings shorten the route model', function(
     NgcFarmDB.observed = nil
 end)
 
+test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowding', function()
+    local W, S = ns.Watch, ns.Session
+    W.ResetBags(); W.ResetCrowd()
+    local free = {[0] = 10, 6, 0, 0, 4}
+    C_Container = {GetContainerNumFreeSlots = function(bag) return free[bag], bag == 4 and 512 or 0 end}  -- bag 4: herb bag
+    assert(W.FreeSlots() == 16, 'profession bags do not count')
+    clock = 1000; S.Start(true); W.Activity(clock)
+    W.SampleBags(1000); free[0] = 6; W.SampleBags(1300)            -- 4 slots in 5 min
+    local b = W.Bags()
+    assert(b.free == 12 and math.abs(b.perMinute - .8) < 1e-9 and math.abs(b.minutes - 15) < 1e-9 and not b.warn)
+    free[0] = 2; free[1] = 0; W.SampleBags(1600)                    -- 2 left, 8 slots in 10 min
+    b = W.Bags(); assert(b.warn and b.free == 2, 'warn near full')
+    -- Idle: 3 min without kills, loot or combat pauses and does not count the idle time.
+    clock = 1600; W.Activity(1600)
+    assert(not W.CheckIdle(1700))
+    clock = 1790
+    assert(W.CheckIdle(1790) and S.IsPaused() and S.Current().autoPaused)
+    assert(math.abs(S.Current().minutes * 60 - 600) < 1e-6, 'idle 190 s taken off: ' .. S.Current().minutes * 60)
+    clock = 2000; W.OnCombat(2000)
+    assert(S.IsRunning() and not S.Current().autoPaused, 'combat resumes')
+    NgcFarmDB.autoPause = false; W.Activity(0); assert(not W.CheckIdle(9999), 'off in Options')
+    NgcFarmDB.autoPause = nil
+    S.Finish()
+    -- Auto-start: only when on and fighting inside the chosen farm.
+    local r = ns.RouteData.routes[113]
+    NgcFarmDB.mapSpot, NgcFarmDB.autoStart = 113, true
+    ns.MapOverlay = {PlayerWorld = function() return r.x + 50, r.y, r.map end}
+    W.OnCombat(); assert(S.IsRunning(), 'started in the farm')
+    S.Finish()
+    ns.MapOverlay.PlayerWorld = function() return r.x + 5000, r.y, r.map end
+    W.OnCombat(); assert(not S.IsRunning(), 'not outside it')
+    NgcFarmDB.autoStart = nil; ns.MapOverlay = nil
+    -- Crowding: other players' nameplates (last minute) and mobs tapped by others (5 min).
+    local saved = {UnitIsPlayer, UnitIsUnit, UnitGUID}
+    function UnitIsPlayer(u) return u:find('^nameplate') ~= nil end
+    function UnitIsUnit() return false end
+    function UnitGUID(u) return 'Player-' .. u end
+    for i = 1, 3 do W.SeePlayer('nameplate' .. i, 3000) end
+    local c = W.Crowd(3010)
+    assert(c.players == 3 and c.crowded)
+    assert(W.Crowd(3100).players == 0, 'players seen over a minute ago drop out')
+    for i = 1, 5 do W.TappedByOthers(3100) end
+    assert(W.Crowd(3200).crowded and W.Crowd(3500).tapped == 0)
+    UnitIsPlayer, UnitIsUnit, UnitGUID = unpack(saved)
+    C_Container = nil
+end)
+
 test('no Blizzard-only actions: the combat log event is never registered', function()
     -- Registering COMBAT_LOG_EVENT_UNFILTERED is blocked for addons on this client
     -- ("NgcFarm has been blocked from an action only available to the Blizzard UI").
-    for _, name in ipairs({'Core.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
+    for _, name in ipairs({'Core.lua', 'Watch.lua', 'Tracker.lua', 'Recorder.lua', 'MobMarkers.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Routes.lua', 'Prices.lua'}) do
         assert(not read(name):find('COMBAT_LOG_EVENT', 1, true), name .. ' registers the combat log')
     end
 end)

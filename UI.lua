@@ -480,7 +480,7 @@ end
 
 -- Options tab: every setting in one place (saved in NgcFarmDB).
 function UI:CreateOptions()
-    local o=CreateFrame('Frame',nil,panel.body);o:SetPoint('TOPLEFT',8,-76);o:SetSize(1024,656)
+    local o=CreateFrame('Frame',nil,panel.body);o:SetPoint('TOPLEFT',8,-76);o:SetSize(1024,662)
     o:SetFrameLevel(panel:GetFrameLevel()+50);o:EnableMouse(true)
     local cover=o:CreateTexture(nil,'BACKGROUND');cover:SetAllPoints();cover:SetColorTexture(THEME.bg[1],THEME.bg[2],THEME.bg[3],1)
     panel.options=o
@@ -544,24 +544,24 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end)
     check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
 
-    heading('MAP DRAWING',-272)
-    check('map','World map / OpenMap',-298,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
+    heading('MAP DRAWING',-262)
+    check('map','World map / OpenMap',-288,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end)
-    check('minimap','Minimap',-328,'Shade the same farm area around you on the minimap while you move.',
+    check('minimap','Minimap',-318,'Shade the same farm area around you on the minimap while you move.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetMinimapEnabled(self:GetChecked()) end end)
-    label(o,'Circle radius',52,-362,170,14)
-    panel.areaYards=edit(o,230,-358,50);panel.areaYards:SetMaxLetters(3)
-    label(o,'yd',286,-362,30,14)
+    label(o,'Circle radius',52,-352,170,14)
+    panel.areaYards=edit(o,230,-348,50);panel.areaYards:SetMaxLetters(3)
+    label(o,'yd',286,-352,30,14)
     local function applyRadius(self)
         if ns.MapOverlay then ns.MapOverlay:SetRadius(self:GetText()) end
         self:SetText(tostring(ns.MapOverlay and ns.MapOverlay.Radius() or 25))
     end
     panel.areaYards:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyRadius(self) end)
     panel.areaYards:SetScript('OnEditFocusLost',applyRadius)
-    label(o,'Style',330,-362,50,14)
+    label(o,'Style',330,-352,50,14)
     panel.styleButtons={}
     for i,entry in ipairs({{'outline','Outline of the area'},{'circles','Circle per spawn'}}) do
-        local b=button(o,entry[2],382+(i-1)*170,-356,162,function()
+        local b=button(o,entry[2],382+(i-1)*170,-346,162,function()
             if ns.MapOverlay then ns.MapOverlay:SetStyle(entry[1]) end
             UI:RefreshOptions()
         end)
@@ -572,27 +572,27 @@ function UI:CreateOptions()
         panel.styleButtons[entry[1]]=b
     end
 
-    heading('YOUR DATA',-402)
-    check('measuredKPH','Use my kill rate',-428,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
+    heading('YOUR DATA',-390)
+    check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-458,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
+    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
         function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    panel.calibrationNote=note('',52,-490,940)
+    panel.calibrationNote=note('',52,-476,940)
 
-    heading('EXPERIMENTAL',-528)
-    check('recording','Record custom farms',-554,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
+    heading('EXPERIMENTAL',-510)
+    check('recording','Record custom farms',-536,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-580)
+    note('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. Up to 40 farms in SavedVariables.',52,-560)
 
-    heading('SESSION WINDOW',-606)
-    label(o,'Font size',22,-634,90,14)
-    panel.hudFont=slider(o,110,-638,150,8,20,1)
-    panel.hudFontValue=label(o,'11 pt',270,-634,50,12)
-    label(o,'Opacity',340,-634,80,14)
-    panel.hudOpacity=slider(o,420,-638,150,20,100,5)
-    panel.hudOpacityValue=label(o,'95%',580,-634,50,12)
+    heading('SESSION WINDOW',-584)
+    label(o,'Font size',22,-610,90,14)
+    panel.hudFont=slider(o,110,-614,150,8,20,1)
+    panel.hudFontValue=label(o,'11 pt',270,-610,50,12)
+    label(o,'Opacity',340,-610,80,14)
+    panel.hudOpacity=slider(o,420,-614,150,20,100,5)
+    panel.hudOpacityValue=label(o,'95%',580,-610,50,12)
     panel.hudFont:SetScript('OnValueChanged',function(self,value)
         value=math.floor((tonumber(value) or 11)+.5)
         panel.hudFontValue:SetText(value..' pt')
@@ -603,20 +603,39 @@ function UI:CreateOptions()
         panel.hudOpacityValue:SetText(value..'%')
         if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
     end)
-    panel.hudXP=toggle(o,650,-632)
+    panel.hudXP=toggle(o,650,-608)
     panel.hudXP:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
     end)
-    label(o,'Show XP/h',698,-634,110,14)
-    panel.hudTotal=toggle(o,810,-632)
+    label(o,'Show XP/h',698,-610,110,14)
+    panel.hudTotal=toggle(o,810,-608)
     panel.hudTotal:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
-    label(o,'Total only',858,-634,120,14)
+    label(o,'Total only',858,-610,120,14)
+    -- Session automation: pause when idle (the idle minutes are not counted), start in the chosen farm.
+    panel.autoPause=toggle(o,22,-638)
+    panel.autoPause:SetScript('OnClick',function(self) self:Paint();NgcFarmDB.autoPause=self:GetChecked() and true or false end)
+    label(o,'Auto-pause after',70,-640,130,14)
+    panel.autoPauseMinutes=edit(o,200,-636,40);panel.autoPauseMinutes:SetMaxLetters(2)
+    local function applyIdle(self)
+        local m=tonumber(self:GetText())
+        if m and m>=1 and m<=30 then NgcFarmDB.autoPauseMinutes=math.floor(m) end
+        self:SetText(tostring(ns.Watch and ns.Watch.IdleMinutes() or 3))
+    end
+    panel.autoPauseMinutes:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyIdle(self) end)
+    panel.autoPauseMinutes:SetScript('OnEditFocusLost',applyIdle)
+    label(o,'min without kills or loot',248,-640,190,14)
+    panel.autoStart=toggle(o,450,-638)
+    panel.autoStart:SetScript('OnClick',function(self) self:Paint();NgcFarmDB.autoStart=self:GetChecked() and true or false end)
+    label(o,'Auto-start when you fight in the chosen farm',498,-640,330,14)
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
     panel.fallback:SetChecked(NgcFarmDB.priceFallback~=false)
+    panel.autoPause:SetChecked(NgcFarmDB.autoPause~=false)
+    panel.autoStart:SetChecked(NgcFarmDB.autoStart==true)
+    panel.autoPauseMinutes:SetText(tostring(ns.Watch and ns.Watch.IdleMinutes() or 3))
     panel.map:SetChecked(NgcFarmDB.mapOverlay==true)
     panel.minimap:SetChecked(NgcFarmDB.minimapRoute==true)
     panel.recording:SetChecked(NgcFarmDB.recording==true)

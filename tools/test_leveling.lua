@@ -80,7 +80,7 @@ local function fresh()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'Spots.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
+        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -334,6 +334,28 @@ test('removing a mob shares the loot by the database drop tables', function()
     assert(exact.items[2318] == 3 and exact.items[5469] == nil and exact.coins == 50 and exact.xp == 200, 'exact loot removed')
     assert(exact.mobLoot[525] == nil and exact.mobLoot[113])
     assert(R.RemoveNPC(exact, 113) and exact.items[2318] == nil and exact.coins == 20)
+end)
+
+test('session window shows bags, crowding and auto-pause', function()
+    local W = ns.Watch
+    W.ResetBags(); W.ResetCrowd()
+    local free = {[0] = 2, 0, 0, 0, 0}
+    C_Container = {GetContainerNumFreeSlots = function(bag) return free[bag], 0 end}
+    SlashCmdList.NGCFARM('hud')
+    local f = ns.SessionHUD.frame
+    f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(f.watch:IsShown() and f.watch:GetText():find('Bags: 2 free', 1, true), tostring(f.watch:GetText()))
+    assert(f.watch:GetText():find('ff8a7a', 1, true), 'two free slots: warning colour')
+    for i = 1, 3 do W.TappedByOthers() end
+    for i = 1, 3 do W.TappedByOthers() end
+    f.scripts.OnUpdate(f, 1)
+    assert(f.watch:GetText():find('Crowded', 1, true) and f.bar:GetText():find('crowded', 1, true))
+    W.ResetCrowd()
+    clock = clock + 400; assert(W.CheckIdle(clock))
+    f.scripts.OnUpdate(f, 1)
+    assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight or loot', 1, true))
+    SlashCmdList.NGCFARM('stop')
+    C_Container = nil
 end)
 
 test('HUD pause, resume, stop and XP line', function()
