@@ -770,6 +770,74 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     panel.tabs.farming.scripts.OnClick()
 end)
 
+test('custom farm details: red X takes an item off the list, Removed items restores it, saved at once', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.customNextID = 'ultimate', 'custom', 10
+    NgcFarmDB.customFarms = {
+        {id = 7, name = 'Tanaris D1', zone = 'Tanaris', started = 1, map = 1, seconds = 1800, xp = 9000, killCount = 2,
+            kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}, {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}},
+            items = {[4304] = 12, [8170] = 2}, npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}, {id = 5422, name = 'Scorpid Hunter', count = 1}},
+            drop = {v = 1, since = 1, kills = {[5425] = 1, [5422] = 1}, loot = {obs = {[5425] = 1, [5422] = 1}, empty = {}, hits = {[5425] = {[4304] = {1, 12}}, [5422] = {[8170] = {1, 2}}}},
+                skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}},
+        {id = 8, name = 'Other', zone = 'Tanaris', started = 1, map = 1, seconds = 600, killCount = 1,
+            kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}}, items = {[4304] = 3},
+            npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}}}}
+    NgcFarmDB.customSchema = nil
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    for _, b in ipairs(panel.rows) do if b.row and b.row.custom and b.row.custom.id == 7 then b.scripts.OnClick(b) end end
+    assert(panel.selected == 'c7')
+    local group = panel.groups.loot
+    local function cell(id) for _, c in ipairs(group.rows) do if c:IsShown() and c.data and c.data.item.id == id then return c end end end
+    local hide, leather = cell(4304), cell(8170)
+    assert(hide and leather and hide.remove:IsShown() and hide.remove.farmID == 7 and hide.remove.itemID == 4304, 'red X per item')
+    assert(group.title:GetText():find('2 items listed', 1, true) and not panel.removed:IsShown(), group.title:GetText())
+    local farm = NgcFarmDB.customFarms[1]
+    local before = {est = panel.cards[1].value:GetText(), kills = farm.killCount, obs = farm.drop.loot.obs[5422], hits = farm.drop.loot.hits[5422][8170][1]}
+    -- The X has its own tooltip (the item tooltip stops following that row).
+    hide.scripts.OnEnter(hide)
+    assert(ns.UI.tooltipCell == hide)
+    hide.remove.scripts.OnEnter(hide.remove)
+    assert(ns.UI.tooltipCell == nil)
+    panel.scroll.height = 100; panel.scroll:SetVerticalScroll(80)
+    hide.remove.scripts.OnClick(hide.remove)
+    assert(farm.excluded and farm.excluded[4304] and farm.items[4304] == 12, 'saved by item id in the farm, pieces kept')
+    assert(farm.killCount == before.kills and farm.drop.loot.obs[5422] == before.obs and farm.drop.loot.hits[5422][8170][1] == before.hits, 'statistics kept')
+    assert(not cell(4304) and cell(8170) and group.title:GetText():find('1 item listed  •  1 removed', 1, true), group.title:GetText())
+    assert(panel.removed:IsShown() and panel.removed.rows[1]:IsShown() and panel.removed.rows[1].restore.itemID == 4304)
+    assert(panel.removed.rows[1].count:GetText() == '×12 received', panel.removed.rows[1].count:GetText())
+    assert(panel.cards[1].value:GetText() ~= before.est and panel.availability:GetText():find('Listed items only', 1, true), 'estimate of the listed items')
+    assert(panel.scroll:GetVerticalScroll() == 80, 'scroll position kept: ' .. panel.scroll:GetVerticalScroll())
+    assert(NgcFarmDB.customFarms[2].excluded == nil, 'the other farm keeps the item')
+    -- Every item off the list: an empty list that says so.
+    leather = cell(8170); leather.remove.scripts.OnClick(leather.remove)
+    assert(not cell(8170) and group.empty:IsShown() and group.empty:GetText():find('every item was removed', 1, true))
+    assert(panel.removed.rows[2]:IsShown())
+    -- Restore both.
+    for i = 2, 1, -1 do local r = panel.removed.rows[i]; r.restore.scripts.OnClick(r.restore) end
+    assert(farm.excluded == nil and cell(4304) and cell(8170) and not panel.removed:IsShown() and not group.empty:IsShown())
+    assert(panel.cards[1].value:GetText() == before.est, 'estimate back')
+    -- Built-in farm areas: no X.
+    panel.listTabs.routes.scripts.OnClick()
+    for _, c in ipairs(group.rows) do if c:IsShown() then assert(not c.remove:IsShown(), 'no X on built-in farms') end end
+    assert(group.title:GetText() == 'Loot')
+    -- Options: the notice switch (on by default), off hides the notice at once.
+    assert(loadchunk(read('SampleToast.lua'), '@SampleToast.lua'))('NgcFarm', ns)
+    panel.tabs.options.scripts.OnClick()
+    ns.SampleToast:Show(ns.Recorder.GRADES[3], 30, 600)
+    assert(ns.SampleToast:IsShown())
+    panel.sampleToast:SetChecked(false); panel.sampleToast.scripts.OnClick(panel.sampleToast)
+    assert(NgcFarmDB.sampleToast == false and not ns.SampleToast:IsShown())
+    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 1200) and not ns.SampleToast:IsShown())
+    panel.sampleToast:SetChecked(true); panel.sampleToast.scripts.OnClick(panel.sampleToast)
+    assert(NgcFarmDB.sampleToast == true and not ns.SampleToast:IsShown())
+    panel.tabs.farming.scripts.OnClick()
+    NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, nil
+end)
+
 test('recording deselects the chosen farm and brings it back after Stop', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
     assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)

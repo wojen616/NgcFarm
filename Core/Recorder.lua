@@ -16,8 +16,16 @@ local _, ns = ...
 -- Skinning windows, items without a verified source), mergedSessions (ids already merged,
 -- the latest MERGED_SESSIONS), recentGUIDs (corpses of the last RECENT_SECONDS, so a corpse
 -- opened again right after continuing is not a second kill) and uiMap (zone map id).
+--
+-- 2.15: schema 3 adds excluded = {[itemID] = time} per farm: items taken off the farm's item
+-- list (the X beside an item). An exclusion hides the item from the list and from the estimate
+-- of that one farm only; the raw data stays (items = pieces received, drop = loot observations,
+-- mobLoot = loot per mob), so drop chances, kills and the totals you earned do not change and
+-- a restored item comes back with every statistic, including what was collected while hidden.
+-- A draft (an unsaved recording) keeps its changes apart in excludeAdd / excludeDel and they
+-- reach the farm only on Save / Save changes; Discard leaves the saved farm as it was.
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15, SCHEMA = 2, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    SPAWN_MERGE = 15, SCHEMA = 3, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
@@ -47,10 +55,25 @@ end
 -- Schema 2 for a farm saved by an older version: nothing is removed. Its kills stay its
 -- kills (killCount = the recorded kill list); loot observations did not exist, so it gets
 -- no drop statistics (unknown) until a continued session collects them.
+-- Schema 3: excluded is checked (item ids and times only); farms without it have no exclusions.
+local function cleanExcluded(t)
+    local out
+    for id, v in pairs(type(t) == 'table' and t or {}) do
+        id = tonumber(id)
+        if id and id > 0 and id < 1e7 and id == math.floor(id) and v then
+            out = out or {}
+            out[id] = type(v) == 'number' and v or 0
+        end
+    end
+    return out
+end
+R.CleanExcluded = cleanExcluded
+
 function R.Upgrade(f)
     if type(f) ~= 'table' then return f end
     if f.id == nil then f.id = nextID() end
     if f.killCount == nil then f.killCount = #(type(f.kills) == 'table' and f.kills or {}) end
+    f.excluded = cleanExcluded(f.excluded)
     f.schema = R.SCHEMA
     return f
 end
@@ -98,6 +121,80 @@ function R.Remove(id)
         if f.id == id then table.remove(farms, i); changed(); return true end
     end
     return false
+end
+
+-- ------------------------------------------------------------------ items taken off a farm's list
+-- Excluded items of a farm: {[itemID] = time}. A stored farm (or the preview of a merge) has
+-- them in excluded; a draft (no id yet) has the saved farm's set (continued farm) with its own
+-- changes applied: excludeAdd (taken off in the save window) and excludeDel (brought back).
+function R.Excluded(farm)
+    if type(farm) ~= 'table' then return {} end
+    if farm.id ~= nil then return type(farm.excluded) == 'table' and farm.excluded or {} end
+    local out = {}
+    local base = farm.continues and R.Get(farm.continues)
+    for id, t in pairs(base and base.excluded or {}) do out[id] = t end
+    for id in pairs(farm.excludeDel or {}) do out[id] = nil end
+    for id, t in pairs(farm.excludeAdd or {}) do out[id] = t end
+    return out
+end
+function R.IsExcluded(farm, itemID) return R.Excluded(farm)[itemID] ~= nil end
+-- Excluded item ids in a fixed order (oldest exclusion first, then by id).
+function R.ExcludedList(farm)
+    local set, out = R.Excluded(farm), {}
+    for id in pairs(set) do out[#out + 1] = id end
+    table.sort(out, function(a, b) if set[a] ~= set[b] then return set[a] < set[b] end return a < b end)
+    return out
+end
+
+-- Save window: take an item off the list of a draft (on) or bring it back. Nothing stored
+-- changes until Save / Save changes. Returns true when the list changed.
+function R.DraftExclude(draft, itemID, on)
+    itemID = tonumber(itemID)
+    if type(draft) ~= 'table' or draft.id ~= nil or not itemID then return false end
+    on = on and true or false
+    if (R.Excluded(draft)[itemID] ~= nil) == on then return false end
+    local base = draft.continues and R.Get(draft.continues)
+    local inBase = base and type(base.excluded) == 'table' and base.excluded[itemID] ~= nil
+    local add, del = draft.excludeAdd or {}, draft.excludeDel or {}
+    if on then
+        if inBase then del[itemID] = nil else add[itemID] = call(time) or 0 end
+    else
+        add[itemID] = nil
+        if inBase then del[itemID] = true end
+    end
+    draft.excludeAdd, draft.excludeDel = next(add) and add or nil, next(del) and del or nil
+    return true
+end
+
+-- Main window: take an item off a stored farm's list (on) or bring it back, saved at once.
+-- Kills, drop statistics and pieces received are not touched. Returns true when it changed.
+function R.SetExcluded(farmID, itemID, on)
+    local farm = R.Get(farmID)
+    itemID = tonumber(itemID)
+    if not farm or not itemID then return false end
+    local ex = type(farm.excluded) == 'table' and farm.excluded or nil
+    if on then
+        if ex and ex[itemID] then return false end
+        ex = ex or {}
+        ex[itemID] = call(time) or 0
+        farm.excluded = ex
+    else
+        if not (ex and ex[itemID]) then return false end
+        ex[itemID] = nil
+        farm.excluded = next(ex) and ex or nil
+    end
+    changed()
+    if ns.UI and ns.UI.Refresh then pcall(ns.UI.Refresh, ns.UI) end
+    return true
+end
+
+-- The exclusions of a saved farm after a draft's changes (Save changes).
+local function applyExclusions(base, draft)
+    local out = {}
+    for id, t in pairs(type(base) == 'table' and base or {}) do out[id] = t end
+    for id in pairs(type(draft) == 'table' and draft.excludeDel or {}) do out[id] = nil end
+    for id, t in pairs(type(draft) == 'table' and draft.excludeAdd or {}) do out[id] = t end
+    return cleanExcluded(out)
 end
 
 local function session() return ns.Session and ns.Session.Current and ns.Session.Current() end
@@ -168,6 +265,9 @@ function R:Start(farmID)
     end
     -- The session is now a custom farm: no chosen farm is attached to it.
     s.spot, s.mode = nil, 'custom'
+    -- The grade the farm has now (a continued farm: its saved kills and time): only a higher
+    -- one reached while recording shows the sample notice.
+    current.gradeRank = R.GradeRank((R.LiveGrade()))
     self:Sample()
     self:ScanPlates()
     if R.events then pcall(R.events.RegisterEvent, R.events, 'UNIT_HEALTH') end
@@ -318,6 +418,7 @@ function R:RecordKill(key, id, name, byGUID)
     if byGUID and rec.seenAt and type(key) == 'string' and (key:find('^Creature%-') or key:find('^Vehicle%-')) then rec.seenAt[key] = call(time) or 0 end
     rec.kills[#rec.kills + 1] = {id = id or 0, name = name, t = now,
         x = onMap and round(x) or nil, y = onMap and round(y) or nil}
+    R.CheckGrade()
     return true
 end
 
@@ -949,6 +1050,8 @@ function R.Merged(base, delta)
     while #merged > R.MERGED_SESSIONS do table.remove(merged, 1) end
     out.mergedSessions = merged
     out.recentGUIDs = R.RecentGUIDs(delta.recentGUIDs, base.recentGUIDs)
+    out.excluded = applyExclusions(base.excluded, delta)          -- the save window's changes to the list
+    out.excludeAdd, out.excludeDel = nil, nil
     out.schema = R.SCHEMA
     return out
 end
@@ -968,7 +1071,7 @@ function R.CommitChanges(delta, name)
     if not base then
         local farm = {}
         for k, v in pairs(delta) do farm[k] = v end
-        farm.continues = nil
+        farm.continues, farm.excludeDel = nil, nil              -- no saved list to bring items back to
         return R.Commit(farm, name), 'new'
     end
     if R.WasMerged(base, delta.sessionID) then return base, 'already' end
@@ -994,6 +1097,9 @@ function R.Commit(farm, name)
         name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
         if name ~= '' then farm.name = name end
     end
+    -- A draft's own list changes become the farm's exclusions (an import brings its own, checked).
+    local excluded = farm.id == nil and (farm.excludeAdd or farm.excludeDel) and R.Excluded(farm) or farm.excluded
+    farm.excluded, farm.excludeAdd, farm.excludeDel = cleanExcluded(excluded), nil, nil
     farm.id = nextID()
     farm.continues, farm.recovered = nil, nil
     if farm.sessionID then farm.mergedSessions = {farm.sessionID} end
@@ -1210,7 +1316,7 @@ local function parse(text, pos, depth)
 end
 
 local EXPORT_FIELDS = {'name', 'zone', 'map', 'seconds', 'xp', 'coins', 'started', 'walked', 'sightingCount',
-    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs', 'killCount', 'uiMap', 'drop', 'sessions'}
+    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs', 'killCount', 'uiMap', 'drop', 'sessions', 'excluded'}
 function R.Export(farm)
     if type(farm) ~= 'table' then return nil end
     local copy = {}
@@ -1294,7 +1400,7 @@ function R.Import(text)
         sightingCount = num(data.sightingCount, 0, 1e6) or 0, imported = true,
         kills = list(data.kills, R.MAX_KILLS, npcEntry), npcs = list(data.npcs, 200, npcEntry), spawns = list(data.spawns, R.MAX_KILLS, npcEntry),
         seen = list(data.seen, 200, npcEntry), items = items, mobLoot = mobLoot,
-        removedNPCs = list(data.removedNPCs, 50, str)}
+        removedNPCs = list(data.removedNPCs, 50, str), excluded = cleanExcluded(data.excluded)}
     if #farm.kills == 0 and #farm.spawns == 0 then return nil, 'The code has no kills or spawn points.' end
     farm.killCount = math.max(#farm.kills, num(data.killCount, 0, 1e7) or 0)
     local taken = {}
@@ -1317,6 +1423,42 @@ end
 function R.GradeIcon(grade, size)
     return '|TInterface\\AddOns\\NgcFarm\\Media\\grade_' .. grade.key .. '.tga:' .. (size or 14) .. ':' .. (size or 14) .. '|t'
 end
+-- Higher is better: poor 1 ... gold 4 (0: not a grade).
+function R.GradeRank(grade)
+    for i, g in ipairs(R.GRADES) do if g == grade then return #R.GRADES - i + 1 end end
+    return 0
+end
+-- The next grade above this one (nil for the best).
+function R.NextGrade(grade)
+    for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then return R.GRADES[i - 1] end end
+end
+
+-- Grade of the recording in progress as the farm will have it after saving: a continued farm
+-- counts its saved kills and time plus this session (the same sums Save changes stores).
+-- Returns grade, kills, seconds (nil while not recording).
+function R.LiveGrade()
+    if not current then return nil end
+    local base = current.continues and R.Get(current.continues)
+    local kills = (base and (base.killCount or #(base.kills or {})) or 0) + #current.kills
+    local seconds = (base and base.seconds or 0) + (current.seconds or 0)
+    return R.Grade(kills, seconds), kills, seconds
+end
+
+-- Sample notice: called after each new kill and with the 2 s sample of the recording timer
+-- (no timer of its own). Only a grade higher than the best one of this recording shows it
+-- (several grades at once: the highest); opening windows, saving, a /reload, removing mobs
+-- or items never do. The notice option only hides it: the grade is followed either way, so
+-- turning it back on replays nothing.
+function R.CheckGrade()
+    if not current then return nil end
+    local grade, kills, seconds = R.LiveGrade()
+    local rank = R.GradeRank(grade)
+    if current.gradeRank == nil then current.gradeRank = rank; return nil end
+    if rank <= current.gradeRank then return nil end
+    current.gradeRank = rank
+    if ns.SampleToast then pcall(ns.SampleToast.Show, ns.SampleToast, grade, kills, seconds) end
+    return grade
+end
 
 -- A list/detail row for the UI, valued with current prices (loot per hour).
 function R.Evaluate(farm, options)
@@ -1324,7 +1466,11 @@ function R.Evaluate(farm, options)
     local hours = math.max(farm.seconds or 0, 60) / 3600
     local row = {custom = farm, mode = 'ultimate', eligible = true, members = {}, details = {},
         spot = {id = 'c' .. farm.id, name = farm.name, zone = farm.zone or '?', x = 0, y = 0},
-        loot = 0, skin = 0, vendor = 0, auction = 0, missing = 0, stale = 0}
+        loot = 0, skin = 0, vendor = 0, auction = 0, missing = 0, stale = 0,
+        -- Items taken off the list: listed apart (hidden), left out of loot / the estimate;
+        -- allLoot keeps every item received (what the recording really brought in).
+        hidden = {}, allLoot = 0, hiddenLoot = 0}
+    local excluded = R.Excluded(farm)
     for itemID, count in pairs(farm.items or {}) do
         local q = ns.Prices.Quote(itemID, 1, nil, options.fee or .05)
         local price = q and q.total
@@ -1336,19 +1482,37 @@ function R.Evaluate(farm, options)
         local d = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = quality},
             section = 'loot', price = price, route = route, quote = q, expectedQuantity = perHour,
             stale = q and route == 'auction' and type(q.marketMeta) == 'table' and q.marketMeta.stale or false}
-        if price then
-            d.expected = price * perHour
-            row.loot = row.loot + d.expected
-            row[route] = (row[route] or 0) + d.expected
-        else row.missing = row.missing + 1 end
-        if d.stale then row.stale = row.stale + 1 end
-        row.details[#row.details + 1] = d
+        if price then d.expected = price * perHour; row.allLoot = row.allLoot + d.expected end
+        if excluded[itemID] then
+            d.excluded = true
+            row.hidden[#row.hidden + 1] = d
+            if price then row.hiddenLoot = row.hiddenLoot + d.expected end
+        else
+            if price then
+                row.loot = row.loot + d.expected
+                row[route] = (row[route] or 0) + d.expected
+            else row.missing = row.missing + 1 end
+            if d.stale then row.stale = row.stale + 1 end
+            row.details[#row.details + 1] = d
+        end
     end
-    table.sort(row.details, function(a, b)
+    -- Excluded items with no pieces left (their mob was removed): still listed, to bring back.
+    for itemID in pairs(excluded) do
+        if not (farm.items and farm.items[itemID]) then
+            local info = C_Item and C_Item.GetItemInfo or GetItemInfo
+            local name, _, quality = call(info, itemID)
+            row.hidden[#row.hidden + 1] = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = quality},
+                section = 'loot', expectedQuantity = 0, excluded = true}
+        end
+    end
+    local function byValue(a, b)
         local ea, eb = a.expected or -1, b.expected or -1
         if ea ~= eb then return ea > eb end
         return a.item.id < b.item.id
-    end)
+    end
+    table.sort(row.details, byValue)
+    table.sort(row.hidden, byValue)
+    row.listedCount, row.excludedCount = #row.details, #row.hidden
     local seenBy = {}
     for _, n in ipairs(farm.seen or {}) do seenBy[n.id ~= 0 and n.id or n.name] = n.count end
     local listed = {}
@@ -1374,13 +1538,15 @@ function R.Evaluate(farm, options)
     row.distanceYards = distance
     row.cycleSeconds = farm.seconds
     row.coinsPerHour = (farm.coins or 0) / hours
-    -- Recorded: loot at current prices (+ coins) per recorded hour.
+    -- Recorded: loot at current prices (+ coins) per recorded hour, listed items only; with every
+    -- item (also the excluded ones) in allRecordedPerHour.
     row.recordedPerHour = row.loot
+    row.allRecordedPerHour = row.allLoot
     -- Model: the database loot tables of the same mobs, in the recorded kill mix,
     -- at the recorded kill rate (fills in for luck on short recordings).
     local valued, weighted = 0, 0
     for _, n in ipairs(farm.npcs or {}) do
-        local v = n.id and n.id ~= 0 and ns.Routes and ns.Routes.NpcValue and ns.Routes.NpcValue(n.id, options)
+        local v = n.id and n.id ~= 0 and ns.Routes and ns.Routes.NpcValue and ns.Routes.NpcValue(n.id, options, next(excluded) and excluded or nil)
         if v then valued = valued + n.count; weighted = weighted + v * n.count end
     end
     row.modelPerKill = valued > 0 and weighted / valued or nil
@@ -1511,4 +1677,5 @@ events:SetScript('OnUpdate', function(_, dt)
     if elapsed < R.SAMPLE then return end
     elapsed = 0
     R:Sample()
+    R.CheckGrade()          -- a grade reached by recorded time alone (no new kill)
 end)

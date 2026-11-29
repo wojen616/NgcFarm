@@ -1,5 +1,52 @@
 # NgcFarm changelog
 
+## 2.15.0 — remove items from custom farms, sample notice (2026-11-29)
+- **Remove an item from a custom farm's list**: a small red **X** beside each item, with the
+  tooltip *Remove the item from this farm's list*.
+  - In the save window after Stop (new farm or Save changes of a continued farm): the item leaves
+    the list at once; **Undo** (last removal) or **Removed items → Restore** brings it back. Only
+    the unsaved recording changes; Save / Save changes stores the list together with the session in
+    one step (never twice), Discard leaves the saved farm exactly as it was. A recording waiting
+    over /reload keeps its removals.
+  - In the details of a saved custom farm (main window): saved at once in SavedVariables, every
+    open view redraws (main window, an open save window continuing that farm), no /reload. The
+    scroll position stays; **Removed items** lists them with **Restore**.
+  - Built-in farm areas have no X; their definitions are never changed.
+- **What removing means**: the item is excluded from that one farm's list, by item id and the
+  farm's id - the same item can be removed on one farm and listed on another; there is no global
+  ignore list. Nothing is deleted: pieces received, loot observations (corpses, occurrences, per
+  NPC), loot per mob and kills are kept, so drop chances of other items (same corpses as the
+  denominator) and kill counts do not change. An item dropped by several mobs of the farm is
+  removed for the whole farm.
+- Continuing a farm: removed items stay removed; when they drop again their raw statistics are
+  recorded but they are not put back on the list. Restore shows them with everything collected,
+  also while hidden.
+- **Values**: what you received does not change (save window: Coins / Items / Total, the farm's
+  *Loot + coins* in Saved / This session / After save). The estimate (EST. / HOUR, gold/h in the
+  list, the database model of the same mobs) counts the listed items only; the save window and the
+  details say so ("Listed items", "estimate (listed items)"). Sorting by value and the item counts
+  ("2 items listed • 1 removed") follow the list; a list with every item removed says so.
+- **Sample notice** (Options → Session → *Show sample grade-up notice*, on by default): while
+  recording a custom farm, when its sample reaches a higher grade a notice appears at the top
+  centre of the screen: *SAMPLE*, the grade icon and name, "Now: 44 kills • 31 min recorded" and
+  "Bronze needs 30+ kills and 10+ min". The grades, icons and thresholds are the existing ones
+  (gold 150 kills & 45 min, silver 75 & 20, bronze 30 & 10; both needed, a value equal to the
+  threshold counts). Fade in 0.2 s, 3 s, fade out 0.8 s, then hidden; one reused frame anchored to
+  the screen, takes no clicks, moves nothing, no sound.
+  - When: a real step up of the recording - after a kill, or by recorded time alone (checked with
+    the recorder's existing 2 s timer; no timer of its own). A continued farm is graded on its saved
+    kills and time plus this session (the session window's grade icon and *Sample* line now use the
+    same sums), so starting it shows nothing. Several grades at once: only the highest; a second
+    step while the notice is visible updates the same frame.
+  - Never: on opening windows or choosing a farm, after /reload or login, on Save / Save changes
+    (nothing is added again), on Discard or a recovered recording, on removing or restoring items or
+    mobs, for a lower grade.
+  - Off hides a notice at once and the next ones; grades are followed either way, so turning it on
+    again replays nothing. Saved in `NgcFarmDB.sampleToast`.
+- Saved variables: custom farm schema 3 adds `excluded = {[itemID] = time}` per farm (farms without
+  it have no exclusions; broken entries are dropped once on login). An unsaved recording keeps its
+  window changes in `excludeAdd` / `excludeDel` until saved. Export / Import carry the list.
+
 ## 2.14.0 — respawn timers removed (2026-11-29)
 - **Removed (obsolete): respawn timers.** Dynamic respawns on the server make respawn forecasts
   unreliable, so the feature is gone rather than left as an option:

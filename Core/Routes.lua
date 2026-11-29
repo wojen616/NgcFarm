@@ -281,9 +281,17 @@ function Routes.NpcDrops(id)
 end
 
 -- Value of one kill of this NPC (loot + Skinning per the farm settings), or nil.
-function Routes.NpcValue(id, options)
+-- excluded: {[itemID] = true} items left out (taken off a custom farm's list).
+function Routes.NpcValue(id, options, excluded)
     local v = npcValue(id, 60, 300, options or {}, {})
-    return v and v.total or nil
+    if not v then return nil end
+    local total = v.total
+    if type(excluded) == 'table' then
+        for _, d in ipairs(v.items) do
+            if excluded[d.item.id] and d.price then total = total - d.price * d.perKill end
+        end
+    end
+    return math.max(0, total)
 end
 
 local function summarize(row, selected, values, secondsPerKill)

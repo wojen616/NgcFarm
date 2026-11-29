@@ -78,6 +78,16 @@ you are really making while you farm.
   & 10, poor), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
   farm marks only its own mobs. Estimates blend the recording with the database loot tables at
   your kill rate, weighted by the grade.
+- **Remove items from a farm's list**: a red **X** beside each item, in the save window before
+  saving and in the farm's details later. The item leaves only that farm's list and its estimate:
+  not your bags, not other farms; kills, drop chances, pieces received and the totals you earned
+  stay. **Undo** / **Removed items** → **Restore** brings it back with all its statistics. In the
+  save window the change is stored with Save / Save changes (Discard keeps the saved farm); in the
+  details it is saved at once. Removed items stay removed when they drop again while continuing.
+- **Sample notice** (Options → Session → *Show sample grade-up notice*, on by default): while
+  recording, a short notice at the top of the screen when the farm reaches Bronze, Silver or Gold,
+  with the kills and minutes that grade needs and the farm's values now (a continued farm counts
+  its saved kills and time). No sound; it takes no clicks.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
 
@@ -171,6 +181,7 @@ Main modules:
 | `Core/History.lua`, `Core/Recorder.lua` | saved sessions and recorded custom farms |
 | `Core/Modules.lua` | module registry and the global `NgcFarmAPI` |
 | `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, TomTom), main window |
+| `UI/SampleToast.lua` | the sample grade-up notice |
 
 ## Development
 
