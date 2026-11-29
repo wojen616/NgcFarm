@@ -85,6 +85,7 @@ function W.CheckIdle(t)
     s.autoPaused = true
     -- The farm / recording time follows the session's: the idle minutes are not counted there either.
     if ns.Recorder and ns.Recorder.TakeIdle then ns.Recorder.TakeIdle(idle) end
+    if Session.TakeIdle then Session.TakeIdle(idle) end          -- passive locations (2.19)
     if Session.Invalidate then Session.Invalidate() end
     -- Passive tracking pauses quietly (no chat line every time you stand in town).
     if not s.passive then

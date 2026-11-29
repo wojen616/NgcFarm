@@ -315,16 +315,37 @@ function T:CheckDeath(unit)
     if not T.WasEngaged(unit) then return false end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
-        if killed[guid] then return false end
+        if killed[guid] or T.OldCorpse(guid, s.startedMark) then return false end   -- (a kill of an earlier session)
         remember(killed, guid)
         s.kills = (s.kills or 0) + 1
-        creditNPC(s, T.NPCOf(guid))
+        local npc = T.NPCOf(guid)
+        creditNPC(s, npc)
+        if s.passive then T.PassiveKill(s, guid, npc, call(UnitName, unit)) end
     else
         s.hiddenDeaths = (s.hiddenDeaths or 0) + 1
     end
     return true
 end
 function T.ResetPlate(unit) deadUnits[unit] = nil; engaged[unit] = nil; engageCheckedAt[unit] = nil end
+
+-- 2.19: a passive kill also counts in its location (Passive.lua). Alone, a corpse the client says
+-- has nothing to loot is an observation without items, checked EMPTY_CHECK seconds later for the
+-- same session and location only (a reset or an open summary in between leaves it out).
+local function grouped()
+    local R = ns.Recorder
+    if R and R.InGroup then return R.InGroup() end
+    local g = call(IsInGroup)
+    return public(g) and g == true
+end
+function T.PassiveKill(s, guid, npc, name)
+    local P = ns.Passive
+    if not (P and npc) then return end
+    local seg = P.Kill(s, guid, npc, public(name) and name or nil)
+    if seg and not grouped() and type(CanLootUnit) == 'function' and C_Timer and type(C_Timer.After) == 'function' then
+        local id = seg.id
+        pcall(C_Timer.After, P.EMPTY_CHECK, function() P.Empty(s, guid, npc, id) end)
+    end
+end
 
 function T.AddSample(s, report)
     local kills = report and number(report.kills) and report.kills or T.SessionKills(s)
@@ -427,6 +448,7 @@ function T:OnLoot()
         end
     end
     -- Hidden GUIDs: fall back to the dead target.
+    local hiddenWindow = count > 0 and not next(corpses)
     if not next(corpses) then
         local name = call(UnitName, 'target')
         if public(name) and type(name) == 'string' and call(UnitIsDead, 'target') == true then
@@ -460,6 +482,7 @@ function T:OnLoot()
                 remember(killed, guid)
                 s.kills = (s.kills or 0) + 1
                 creditNPC(s, npc)
+                if s.passive and ns.Passive then ns.Passive.Kill(s, guid, npc) end
             end
         end
         if skin then
@@ -470,6 +493,23 @@ function T:OnLoot()
     end
     local t = now()
     local counted = {}
+    -- Passive locations (2.19): each corpse's window once - loot (alone), group, or Skinning (only
+    -- right after a Skinning cast; opening a corpse again adds nothing). Corpses of an earlier
+    -- session and hidden sources are not observations (their items stay without a source).
+    if s.passive and ns.Passive then
+        local P, by, group = ns.Passive, {}, grouped()
+        for _, slot in ipairs(slots) do
+            local guid = slot.guid
+            if guid and corpses[guid] and not guid:find('^t:') and not old[guid] then
+                local c = by[guid] or {items = {}, coins = 0}
+                by[guid] = c
+                if slot.money then c.coins = c.coins + (slot.quantity or 0)
+                elseif slot.id then c.items[slot.id] = (c.items[slot.id] or 0) + (slot.quantity or 1) end
+            end
+        end
+        for guid, c in pairs(by) do P.Observe(s, guid, corpses[guid], c.items, c.coins, skinCast and 'skin' or (group and 'group' or 'loot')) end
+        if hiddenWindow then P.Hidden(s) end
+    end
     for _, slot in ipairs(slots) do
         local npc = slot.guid and corpses[slot.guid]
         local skin = slot.guid and skinned[slot.guid] or skinCast

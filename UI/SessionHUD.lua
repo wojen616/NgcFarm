@@ -151,6 +151,16 @@ function HUD:Refresh()
     end
     -- Rec stopped being a start (recording began elsewhere, recording turned off): no choice left open.
     if self.choice and self.choice:IsShown() and (recording or not recButton) then self:HideStartChoice() end
+    -- R (2.19): passive mode only; blocked while a recent location's summary is open.
+    if f.passiveReset then
+        if r.context == 'passive' then
+            f.passiveReset:Show()
+            f.passiveReset:SetEnabled(not ns.Session.SnapshotPending())
+        else f.passiveReset:Hide() end
+    end
+    -- The reset confirmation belongs to one passive session: another mode closes it.
+    local confirm = self.confirm
+    if confirm and confirm:IsShown() and not (r.context == 'passive' and r.id == confirm.sessionID) then self:HideResetConfirm() end
     f.stop:SetEnabled((r.running or r.paused) and not r.passive and true or false)
     -- Recording status (new farm / continued farm) or an unsaved recording: two fixed lines (no wrapping).
     if f.farm1 then
@@ -191,6 +201,7 @@ function HUD:ShowDetails(owner, r)
     if r.showSkins then row('Skins', money(r.skinValue)) end
     if r.showCloth then row('Cloth', money(r.clothValue)) end
     row('Kills', string.format('%d  (%.0f/h)', r.kills or 0, r.killsPerHour or 0), .8, .9, .8)
+    if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
     if r.xp and r.xp > 0 then
         local eta = r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 and ('  (level in ' .. elapsed(r.secondsToLevel) .. ')') or ''
@@ -222,6 +233,8 @@ function HUD:ShowDetails(owner, r)
     end
     -- The session that ended last (kept while passive tracking runs).
     local last = (r.passive or not r.active) and ns.Session.LastFinished and ns.Session.LastFinished()
+    local lifetime = ns.Kills and ns.Kills.Summary and ns.Kills.Summary()
+    if r.passive and lifetime and lifetime > 0 then row('Lifetime kills', thousands(lifetime), .75, .75, .77) end
     if last and last.report then
         row('Last session', elapsed(last.report.elapsed) .. '  ' .. money(last.report.total) .. '  (' .. money(last.report.perHour) .. '/h)', .75, .75, .77)
     end
@@ -286,7 +299,7 @@ function HUD:ApplyStyle()
         total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
         farm1 = base, farm2 = math.max(8, base - 1)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
-    try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false)
+    try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false)
     self:FitSplit()
     self:Layout()
@@ -329,7 +342,7 @@ function HUD:Layout()
     end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
-        try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9)
+        try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
         local top = 9 + math.max(f.sizes.brand, 14) + 7
         try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
         local h = math.floor(top + f.sizes.bar + 10 + .5)
@@ -340,6 +353,7 @@ function HUD:Layout()
         return
     end
     if f.accent then f.accent:SetSize(248, 2) end
+    f.brand:SetWidth(HUD.BrandWidth(false))
     local y = 8
     local function put(key, gap)
         local line, size = f[key], f.sizes[key]
@@ -369,6 +383,14 @@ end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
 HUD.BAR_WIDTH = 250         -- collapsed: title + buttons, then total and kills
+-- The title never runs under the header buttons (R starts at 86 px, collapsed at 114 px).
+-- Without R (other modes) it may reach the resume pictogram's spot.
+function HUD.BrandWidth(collapsed)
+    local f = HUD.frame
+    local r = f and f.passiveReset and f.passiveReset:IsShown()
+    if collapsed then return r and 100 or 118 end
+    return r and 74 or 100
+end
 function HUD.Collapsed() return settings().collapsed == true end
 function HUD:SetCollapsed(on)
     settings().collapsed = on and true or false
@@ -409,7 +431,8 @@ end
 -- ---------------------------------------------------------------- tooltips
 -- Title + one or two short sentences. Colours: the title, plain text, a warning.
 HUD.TIP_TEXT, HUD.TIP_WARN = {1, 1, 1}, {1, .77, .44}
-HUD.HEAD_WIDTH = 100            -- the header's hover area: left of the Rec / resume buttons
+HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / resume / Rec buttons
+HUD.R_OFFSET = 20               -- R: left of the resume pictogram's spot (3 + 14 + 3 px from Rec)
 function HUD.Tip(owner, title, lines)
     GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title)
@@ -444,7 +467,7 @@ function HUD.HoverArea(f, line, onEnter)
     return h
 end
 local MODE_TIPS = {
-    passive = {'Passive', 'Tracks activity without an active farm or recording.'},
+    passive = {'Passive', 'Tracks your activity in every location while no farm or recording is active.'},
     session = {'Session', 'Statistics of this session only. No farm is changed.'},
     farm = {'Active farm', 'Kills and loot of this farm\'s mobs are added to the farm.'},
     recording = {'Recording', 'Your kills, loot and time go into the recording until you stop it.'},
@@ -452,6 +475,13 @@ local MODE_TIPS = {
 HUD.LINE_TIPS = {
     context = function(self, r)
         local t = MODE_TIPS[r.context]
+        if t and r.context == 'passive' then
+            local lines = {t[2]}
+            if r.segment and ns.Passive then lines[#lines + 1] = 'Here: ' .. ns.Passive.Label(r.segment) end
+            local lifetime = ns.Kills and ns.Kills.Summary and ns.Kills.Summary()
+            if lifetime and lifetime > 0 then lines[#lines + 1] = 'Lifetime kills: ' .. thousands(lifetime) .. ' (kept by R).' end
+            return HUD.Tip(self, t[1], lines)
+        end
         if t then return HUD.Tip(self, t[1], {t[2]}) end
         local S = ns.Session
         if S and S.PassiveEnabled and not S.PassiveEnabled() then
@@ -478,7 +508,10 @@ HUD.BUTTON_TIPS = {
         elseif (r.running or r.paused) and not r.passive then HUD.Tip(self, 'Stop', {'End the session and print its summary in chat.'})
         else HUD.Tip(self, 'Stop', {{'No session to end: passive tracking runs on its own.', warn = true}}) end
     end,
-    reset = function(self) HUD.Tip(self, 'Reset', {'Clear current session statistics.'}) end,
+    reset = function(self, r)
+        if r.passive then return HUD:PassiveResetTooltip(self) end
+        HUD.Tip(self, 'Reset', {'Clear current session statistics.'})
+    end,
 }
 
 function HUD:Create()
@@ -539,7 +572,11 @@ function HUD:Create()
     end)
     f.reset = flatButton(f, 'Reset', 74)
     f.reset:SetPoint('BOTTOMLEFT', 166, 9)
-    f.reset:SetScript('OnClick', function() ns.Session.Reset(); HUD:Refresh() end)
+    -- Passive: the same as R (asks first).
+    f.reset:SetScript('OnClick', function()
+        if ns.Session.IsPassive() then HUD:PassiveResetClick() else ns.Session.Reset() end
+        HUD:Refresh()
+    end)
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
@@ -564,6 +601,20 @@ function HUD:Create()
     f.resume:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
     f.resume:SetScript('OnLeave', function() GameTooltip:Hide() end)
     f.resume:Hide()
+    -- 2.19: R resets the passive session (passive mode only, asks first). A fixed spot of its own
+    -- left of the pictogram's, anchored to Rec like it: showing or hiding it moves nothing.
+    local r = flatButton(f, 'R', 16)
+    r:SetSize(16, 18); r:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.R_OFFSET, 0)
+    try(r, 'SetMotionScriptsWhileDisabled', true)
+    local rhl = try(r, 'GetHighlightTexture'); if rhl then try(rhl, 'SetVertexColor', .85, .63, .42, .3) end
+    r:SetScript('OnClick', function() HUD:PassiveResetClick() end)
+    r:SetScript('OnEnter', function(self)
+        if self.IsEnabled == nil or self:IsEnabled() then try(self, 'SetBackdropBorderColor', .85, .63, .42, 1) end
+        HUD:PassiveResetTooltip(self)
+    end)
+    r:SetScript('OnLeave', function(self) try(self, 'SetBackdropBorderColor', .27, .27, .29, 1); GameTooltip:Hide() end)
+    r:Hide()
+    f.passiveReset = r
     -- Opens the main window (small window pictogram instead of text).
     f.main = flatButton(f, nil, 20)
     f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)
@@ -677,6 +728,7 @@ function HUD:Create()
     f:SetScript('OnHide', function(self)
         self:SetScript('OnUpdate', nil)
         HUD:HideStartChoice()           -- like Cancel: nothing changes
+        HUD:HideResetConfirm()
         GameTooltip:Hide()
     end)
     return f
@@ -740,8 +792,10 @@ function HUD.SummaryTexts(farm)
     local grade = result.grade
     local nextGrade
     for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
-    local t = {continued = base ~= nil, base = base, merged = merged}
-    t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"') or 'Recording finished') .. '|r'
+    local passive = farm.fromPassive ~= nil
+    local t = {continued = base ~= nil, base = base, merged = merged, passive = passive}
+    t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"')
+        or passive and 'Save recent location' or 'Recording finished') .. '|r'
     t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r' .. (base and ' |cff8f8f94after saving|r' or '')
         .. '   |cff8f8f94estimate' .. ((result.excludedCount or 0) > 0 and ' (listed items)' or '') .. '|r  |cffffdb87'
         .. money(result.perHour) .. '/h|r' .. (result.missing > 0 and ' *' or '')
@@ -752,6 +806,13 @@ function HUD.SummaryTexts(farm)
     local totals = R.DropTotals(farm.drop)
     t.stats = string.format('%s  •  %s h  •  %d kills (%.0f/h)  •  %d spawn point%s  •  %d corpses observed', farm.zone or '?', elapsed(farm.seconds),
         farm.killCount or #(farm.kills or {}), row.killsPerHour or 0, row.spawnCount or 0, (row.spawnCount or 0) == 1 and '' or 's', totals.obs)
+    if passive then
+        -- Where and when: the location, its time range and active time (a recent location).
+        local where = farm.subzone and farm.zone and (farm.subzone .. ', ' .. farm.zone) or farm.subzone or farm.zone or '?'
+        t.stats = string.format('%s  •  %s–%s  •  %s active\n%d kills (%.0f/h)  •  %d spawn point%s  •  %d corpses observed', where,
+            HUD.Clock(farm.started), HUD.Clock(farm.ended), elapsed(farm.seconds), farm.killCount or 0, row.killsPerHour or 0,
+            row.spawnCount or 0, (row.spawnCount or 0) == 1 and '' or 's', totals.obs)
+    end
     t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
         .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
         .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
@@ -844,8 +905,11 @@ function HUD.SummaryTexts(farm)
         .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
         .. (t.removedCount > 0 and ('\nRemoved items stay in your bags and in the raw statistics (pieces, observed corpses, kills); they are only left off this farm\'s list and estimate.'
             .. (base and ' The change is stored with Save changes; Discard keeps the saved list.' or '')) or '')
-    t.question = base and ('Add this session to "' .. base.name .. '"?') or 'Save this recording as a custom farm?'
-    t.save = base and 'Save changes' or 'Save farm'
+    if passive then
+        t.note = t.note .. '\nOnly this location: its kills, corpse loot, active time and XP. Removing a mob or an item changes only this farm.'
+    end
+    t.question = base and ('Add this session to "' .. base.name .. '"?') or passive and 'Save this location as a custom farm?' or 'Save this recording as a custom farm?'
+    t.save = base and 'Save changes' or passive and 'Save' or 'Save farm'
     return t, row
 end
 
@@ -930,14 +994,21 @@ function HUD:SummaryFrame()
     d.discard:SetPoint('BOTTOMLEFT', 14, 12)
     d.discard:SetScript('OnClick', function() HUD:SummaryChoice(false) end)
     d.discard:SetScript('OnEnter', function(self)
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Discard this session')
-        GameTooltip:AddLine('Throws away what this recording collected. Saved farms are not changed. Click twice to confirm.', 1, 1, 1, true)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        if d.farm and d.farm.fromPassive then
+            GameTooltip:SetText('Cancel'); GameTooltip:AddLine('Closes without saving. Your session data stay.', 1, 1, 1, true)
+        else
+            GameTooltip:SetText('Discard this session')
+            GameTooltip:AddLine('Throws away what this recording collected. Saved farms are not changed. Click twice to confirm.', 1, 1, 1, true)
+        end
         GameTooltip:Show()
     end)
     d.discard:SetScript('OnLeave', function() GameTooltip:Hide() end)
     d.close = flatButton(d, 'X', 20)
     d.close:SetPoint('TOPRIGHT', -6, -6); d.close:SetSize(20, 18)
-    d.close:SetScript('OnClick', function() HUD:SummaryLater() end)
+    d.close:SetScript('OnClick', function()
+        if d.farm and d.farm.fromPassive then HUD:SummaryChoice(false) else HUD:SummaryLater() end
+    end)
     d:Hide()
     self.summary = d
     return d
@@ -1056,7 +1127,7 @@ local function mobRow(d, i)
     r.remove:SetScript('OnClick', function(self) HUD:SummaryRemove(self.key) end)
     r.remove:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove this mob')
-        GameTooltip:AddLine('Takes its kills, spawn points, loot observations and its share of loot, coins and XP out of this recording.', 1, 1, 1, true)
+        GameTooltip:AddLine('Takes its kills, spawn points, loot observations and its loot, coins and share of XP out of this farm. The time stays.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1163,7 +1234,10 @@ function HUD:SummaryRender()
     d.brand:SetText(t.brand); d.grade:SetText(t.grade); d.gradeNote:SetText(t.gradeNote); d.stats:SetText(t.stats); d.money:SetText(t.money)
     d.mobs:SetText(t.mobs); d.loot:SetText(t.loot); d.note:SetText(t.note); d.question:SetText(t.question); d.save:SetText(t.save)
     d.lootLabel:SetText(t.lootLabel)
-    d.statsLabel:SetText(t.continued and 'THIS SESSION' or 'RECORDING')
+    d.statsLabel:SetText(t.continued and 'THIS SESSION' or t.passive and 'RECENT LOCATION' or 'RECORDING')
+    -- A recent location: Save / Cancel (Cancel and X keep nothing open, the source data stay).
+    if t.passive then d.later:Hide(); d.discard:SetText('Cancel')
+    else d.later:Show(); if not d.confirmDiscard then d.discard:SetText('Discard') end end
     d.cmpShown = t.cmp ~= nil
     if t.cmp then
         for i = 1, 4 do
@@ -1248,7 +1322,7 @@ function HUD:SummaryChoice(save)
     local d = self.summary
     local farm = d and d.farm
     if not farm then return end
-    if not save then
+    if not save and not farm.fromPassive then
         local now = GetTime and GetTime() or 0
         if not d.confirmDiscard or now - d.confirmDiscard > HUD.DISCARD_CONFIRM or now < d.confirmDiscard then
             d.confirmDiscard = now
@@ -1275,6 +1349,10 @@ function HUD:SummaryChoice(save)
                 out:AddMessage('|cffd9a06bNgcFarm|r: the continued farm no longer exists; the session was saved as "' .. saved.name .. '".')
             else out:AddMessage('|cffd9a06bNgcFarm|r: saved custom farm "' .. saved.name .. '".') end
         end
+    elseif farm.fromPassive then
+        -- Cancel: nothing saved; the location can be chosen again (its source data never changed).
+        if type(NgcFarmDB) == 'table' and NgcFarmDB.recordDraft == farm then NgcFarmDB.recordDraft = nil end
+        ns.Session.ReleaseSnapshot(farm.fromPassive, nil)
     else
         if type(NgcFarmDB) == 'table' and NgcFarmDB.recordDraft == farm then NgcFarmDB.recordDraft = nil end
         if out then out:AddMessage('|cffd9a06bNgcFarm|r: recording discarded' .. (farm.continues and ' - the saved farm is unchanged.' or '.')) end
@@ -1341,16 +1419,19 @@ end
 function HUD:RecTooltip(owner)
     local Rec = ns.Recorder
     if Rec and Rec.IsRecording() then return HUD.Tip(owner, 'Stop recording', {'End the recording and open its save window.'}) end
-    if Rec and Rec.PendingDraft() then return HUD.Tip(owner, 'Rec', {{'An unsaved recording is waiting: Rec opens its save window.', warn = true}}) end
-    local ctx = Rec and Rec.Enabled() and self:RecContext() or nil
-    if ctx and ctx.available then
-        HUD.Tip(owner, 'Rec', {'Record a new farm or continue a saved one.', HUD.ContextText(ctx)})
-    else
-        HUD.Tip(owner, 'Rec', {'Record a custom farm.'})
+    if Rec and Rec.PendingDraft() then
+        local passive = ns.Session.SnapshotPending()
+        return HUD.Tip(owner, 'Rec', {{passive and 'A farm summary is open: Rec shows it again.' or 'An unsaved recording is waiting: Rec opens its save window.', warn = true}})
     end
+    local ctx = Rec and Rec.Enabled() and self:RecContext() or nil
+    local lines = {'Record a new farm or save recent activity.'}
+    if ctx and ctx.available then lines[2] = HUD.ContextText(ctx) end
+    HUD.Tip(owner, 'Rec', lines)
 end
 
--- Rec (and the resume pictogram): stop, open the waiting recording, start, or ask first.
+-- Rec (and the resume pictogram): stop, open the waiting recording or summary, or ask. 2.19: in
+-- passive mode Rec always asks (Record a farm: start a new recording, save the recent location,
+-- continue a saved farm here, cancel); in the other modes it asks only when a saved farm is here.
 function HUD:RecClick()
     local Rec = ns.Recorder
     if not Rec then return end
@@ -1358,7 +1439,7 @@ function HUD:RecClick()
     elseif Rec.PendingDraft() then self:HideStartChoice(); self:ShowRecordSummary(Rec.PendingDraft())
     elseif Rec.Enabled() then
         local ctx = self:RecContext(true)
-        if #ctx.list > 0 then self:ShowStartChoice(ctx.list)
+        if #ctx.list > 0 or ns.Session.IsPassive() then self:ShowStartChoice(ctx.list)
         else self:HideStartChoice(); Rec:Start() end
     end
     self:Refresh()
@@ -1383,6 +1464,16 @@ local function choiceRowSkin(b, selected)
     if b.mark then b.mark:SetText(selected and '|cffd9a06b>|r' or '') end
 end
 
+local function tip(b, title, line)
+    b:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(title)
+        local text = type(line) == 'function' and line() or line
+        if text then GameTooltip:AddLine(text, 1, 1, 1, true) end
+        GameTooltip:Show()
+    end)
+    b:SetScript('OnLeave', function() GameTooltip:Hide() end)
+end
+
 function HUD:CreateStartChoice()
     if self.choice then return self.choice end
     local W = HUD.CHOICE_WIDTH
@@ -1397,31 +1488,35 @@ function HUD:CreateStartChoice()
         local fs = label(p, '', -10, size); fs:SetWidth(W - 20); fs:SetTextColor(r, g, b)
         return fs
     end
-    p.title = text(12, GOLD[1], GOLD[2], GOLD[3]); p.title:SetText('Start recording')
-    p.sub = text(10, .78, .78, .8)
-    p.target = text(10, .92, .92, .92)
-    p.helpNew = text(9, .58, .58, .6)
-    p.helpNew:SetText('New session: a separate recording, saved as a new farm. Saved farms are not changed.')
-    p.helpCont = text(9, .58, .58, .6)
-    p.helpCont:SetText('Continue farm: this session is added to the chosen farm when you save it after Stop.')
+    p.title = text(12, GOLD[1], GOLD[2], GOLD[3]); p.title:SetText('Record a farm')
     p.close = flatButton(p, 'X', 20); p.close:SetPoint('TOPRIGHT', -6, -6); p.close:SetSize(20, 18)
     p.close:SetScript('OnClick', function() HUD:HideStartChoice() end)
-    p.rows = {}
-    p.new = flatButton(p, 'New session', 104)
+    -- Start new recording: from now on, nothing from before.
+    p.new = flatButton(p, 'Start new recording', W - 20, true)
     p.new:SetScript('OnClick', function() HUD:ChooseNewSession() end)
-    p.new:SetScript('OnEnter', function(self)
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('New session')
-        GameTooltip:AddLine('Starts a separate recording. Stop saves it as a new custom farm; the saved farms here stay as they are.', 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    p.new:SetScript('OnLeave', function() GameTooltip:Hide() end)
-    p.cont = flatButton(p, 'Continue farm', 112, true)
+    tip(p.new, 'Start new recording', 'Records from now on. Earlier activity is not included.')
+    p.helpNew = text(9, .58, .58, .6)
+    p.helpNew:SetText('Records from now on. Earlier activity is not included.')
+    -- Save recent location: the newest place with kills of this passive session.
+    p.recent = flatButton(p, 'Save recent location', W - 20)
+    p.recent:SetScript('OnClick', function() HUD:ChooseRecent() end)
+    try(p.recent, 'SetMotionScriptsWhileDisabled', true)
+    tip(p.recent, 'Save recent location', function() return p.recentNote or 'Saves where you just farmed as a custom farm.' end)
+    p.recentInfo = text(10, .92, .92, .92)
+    p.recentSub = text(9, .58, .58, .6)
+    -- Continue a saved farm here (only when there is one).
+    p.sub = text(10, .78, .78, .8)
+    p.target = text(10, .92, .92, .92)
+    p.helpCont = text(9, .58, .58, .6)
+    p.helpCont:SetText('Continue farm: this session is added to the chosen farm when you save it after Stop.')
+    p.rows = {}
+    p.cont = flatButton(p, 'Continue farm', 112)
     p.cont:SetScript('OnClick', function() HUD:ChooseContinue() end)
     p.cont:SetScript('OnEnter', function(self)
         local farm = p.selected and ns.Recorder.Get(p.selected)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Continue farm')
         GameTooltip:AddLine(farm and ('Continues "' .. tostring(farm.name) .. '".') or 'Choose a farm in the list first.', GOLD[1], GOLD[2], GOLD[3], true)
-        GameTooltip:AddLine('A new session of this farm: its kills, loot, statistics and removed items are kept. Save changes after Stop adds the session once.', 1, 1, 1, true)
+        GameTooltip:AddLine('A new session of this farm, added to it once when you save after Stop.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     p.cont:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1433,8 +1528,8 @@ function HUD:CreateStartChoice()
     return p
 end
 
--- Open the choice for the matches of Recorder.Nearby. One farm: it is the one to continue;
--- several: none is chosen until you click one.
+-- Open the choice. list: Recorder.Nearby matches (farms to continue). One farm: it is the one to
+-- continue; several: none is chosen until you click one.
 function HUD:ShowStartChoice(list)
     local p = self:CreateStartChoice()
     local keep = p:IsShown() and p.selected
@@ -1467,8 +1562,25 @@ function HUD:HideStartChoice()
     if p:IsShown() then p:Hide(); GameTooltip:Hide() end
 end
 
--- Lay the choice out from the farms that still exist (one removed meanwhile leaves the list,
--- its selection with it) and the state of Rec.
+local function clock(t) return type(date) == 'function' and date('%H:%M', t or 0) or tostring(t) end
+HUD.Clock = clock
+-- Save recent location in the choice: the location, its time, kills and active time; or why not.
+function HUD.RecentTexts()
+    local S, P = ns.Session, ns.Passive
+    local g, s = S.RecentLocation()
+    if not g then
+        if not (S.PassiveSession() and P) then return nil, 'Passive tracking is off: no recent locations.' end
+        return nil, 'No recent kills to save yet.'
+    end
+    local current = s and s.curSeg == g.id
+    local when = current and ('since ' .. clock(g.startedAt)) or (clock(g.startedAt) .. '–' .. clock(g.endedAt))
+    local kills = P.Kills(g)
+    return P.Label(g), string.format('%s  •  %d kill%s  •  %s active', when, kills, kills == 1 and '' or 's', elapsed(P.Seconds(g))), g
+end
+
+-- Lay the choice out: Start new recording, Save recent location (with what it would save),
+-- the farms that can be continued here (one removed meanwhile leaves the list, its selection
+-- with it) and Continue farm / Cancel.
 function HUD:RenderStartChoice()
     local p = self.choice
     if not p then return end
@@ -1481,10 +1593,11 @@ function HUD:RenderStartChoice()
             if e.kind == 'area' then areas = areas + 1 end
         elseif p.selected == e.id then
             p.selected = nil
-            p.notice = 'That farm no longer exists. Choose another one or start a new session.'
+            p.notice = 'That farm no longer exists. Choose another one or start a new recording.'
         end
     end
     p.shownRows = rows
+    local continuing = #(p.list or {}) > 0
     local where = areas > 0 and 'here' or 'in this zone'
     if #rows == 0 then p.sub:SetText('|cffffc470The saved farm is no longer available.|r')
     elseif #rows == 1 then p.sub:SetText('A saved custom farm is available ' .. where .. '.')
@@ -1492,46 +1605,63 @@ function HUD:RenderStartChoice()
     local selected = p.selected and Rec.Get(p.selected)
     if p.notice and not selected then p.target:SetText('|cffffc470' .. p.notice .. '|r')
     elseif selected then p.target:SetText('Continue farm adds to: |cffffdb87' .. tostring(selected.name) .. '|r')
-    else p.target:SetText('Choose the farm to continue, or start a new session.') end
+    else p.target:SetText('Choose the farm to continue, or start a new recording.') end
+    local place, detail = HUD.RecentTexts()
+    local ready = Rec and Rec.Enabled() and not Rec.IsRecording() and not Rec.PendingDraft()
+    p.recentReady = place ~= nil
+    p.recentNote = place and 'Saves this location as a custom farm. You can remove mobs and items first.' or detail
+    p.recentInfo:SetText(place and ('|cffececec' .. place .. '|r') or ('|cff8f8f94' .. tostring(detail) .. '|r'))
+    p.recentSub:SetText(place and detail or '')
     local W, y = HUD.CHOICE_WIDTH, 10
     local function put(fs, gap)
         try(fs, 'ClearAllPoints'); fs:SetPoint('TOPLEFT', 10, -y)
         local h = try(fs, 'GetStringHeight')
         y = y + ((type(h) == 'number' and h > 0) and h or 12) + (gap or 4)
     end
-    put(p.title, 3); put(p.sub, 8)
-    for i, m in ipairs(rows) do
-        local b = p.rows[i]
-        if not b then
-            b = flatButton(p, nil, W - 20)
-            b.name = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-            b.name:SetPoint('LEFT', b, 'LEFT', 18, 0); b.name:SetWidth(W - 170); b.name:SetJustifyH('LEFT')
-            b.name:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11); b.name:SetTextColor(.92, .92, .92)
-            try(b.name, 'SetWordWrap', false)
-            b.mark = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-            b.mark:SetPoint('LEFT', b, 'LEFT', 6, 0); b.mark:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11)
-            b.right = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-            b.right:SetPoint('RIGHT', b, 'RIGHT', -8, 0); b.right:SetWidth(118); b.right:SetJustifyH('RIGHT')
-            b.right:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 10); b.right:SetTextColor(.58, .58, .6)
-            b:SetScript('OnClick', function(self) HUD:SelectStartFarm(self.farmID) end)
-            p.rows[i] = b
-        end
-        b.farmID = m.farm.id
-        b.name:SetText(tostring(m.farm.name))
-        b.right:SetText(killsOf(m.farm) .. ' kills  •  ' .. ((m.kind == 'area' and m.distance) and (math.floor(m.distance + .5) .. ' yd') or 'in this zone'))
-        choiceRowSkin(b, p.selected == m.farm.id)
-        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -y); b:SetSize(W - 20, 22)
-        b:Show()
-        y = y + 26
+    local function button(b, gap)
+        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -y); y = y + 22 + (gap or 4)
     end
-    for i = #rows + 1, #p.rows do p.rows[i]:Hide(); p.rows[i].farmID = nil end
-    y = y + 2
-    put(p.target, 6); put(p.helpNew, 2); put(p.helpCont, 10)
-    p.new:ClearAllPoints(); p.new:SetPoint('TOPLEFT', 10, -y)
-    p.cont:ClearAllPoints(); p.cont:SetPoint('TOPLEFT', 118, -y)
-    p.cancel:ClearAllPoints(); p.cancel:SetPoint('TOPLEFT', 234, -y)
-    local ready = Rec and Rec.Enabled() and not Rec.IsRecording() and not Rec.PendingDraft()
+    put(p.title, 10)
+    button(p.new, 3); put(p.helpNew, 10)
+    button(p.recent, 3); put(p.recentInfo, 1)
+    if place then p.recentSub:Show(); put(p.recentSub, 10) else p.recentSub:Hide(); y = y + 8 end
+    for _, key in ipairs({'sub', 'target', 'helpCont'}) do if continuing then p[key]:Show() else p[key]:Hide() end end
+    if continuing then
+        put(p.sub, 6)
+        for i, m in ipairs(rows) do
+            local b = p.rows[i]
+            if not b then
+                b = flatButton(p, nil, W - 20)
+                b.name = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+                b.name:SetPoint('LEFT', b, 'LEFT', 18, 0); b.name:SetWidth(W - 170); b.name:SetJustifyH('LEFT')
+                b.name:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11); b.name:SetTextColor(.92, .92, .92)
+                try(b.name, 'SetWordWrap', false)
+                b.mark = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+                b.mark:SetPoint('LEFT', b, 'LEFT', 6, 0); b.mark:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11)
+                b.right = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+                b.right:SetPoint('RIGHT', b, 'RIGHT', -8, 0); b.right:SetWidth(118); b.right:SetJustifyH('RIGHT')
+                b.right:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 10); b.right:SetTextColor(.58, .58, .6)
+                b:SetScript('OnClick', function(self) HUD:SelectStartFarm(self.farmID) end)
+                p.rows[i] = b
+            end
+            b.farmID = m.farm.id
+            b.name:SetText(tostring(m.farm.name))
+            b.right:SetText(killsOf(m.farm) .. ' kills  •  ' .. ((m.kind == 'area' and m.distance) and (math.floor(m.distance + .5) .. ' yd') or 'in this zone'))
+            choiceRowSkin(b, p.selected == m.farm.id)
+            b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -y); b:SetSize(W - 20, 22)
+            b:Show()
+            y = y + 26
+        end
+        y = y + 2
+        put(p.target, 4); put(p.helpCont, 8)
+    end
+    for i = (continuing and #rows or 0) + 1, #p.rows do p.rows[i]:Hide(); p.rows[i].farmID = nil end
+    -- Bottom row: Continue farm (when possible) and Cancel.
+    p.cont:ClearAllPoints(); p.cancel:ClearAllPoints()
+    if continuing then p.cont:Show(); p.cont:SetPoint('TOPLEFT', 10, -y) else p.cont:Hide() end
+    p.cancel:SetPoint('TOPLEFT', W - 86, -y)
     p.new:SetEnabled(ready and true or false)
+    p.recent:SetEnabled((ready and place) and true or false)
     p.cont:SetEnabled((ready and selected) and true or false)
     p:SetSize(W, math.floor(y + 22 + 10 + .5))
 end
@@ -1576,6 +1706,98 @@ function HUD:ChooseContinue()
     end
     local ok = Rec:Start(id)
     if ok then self:HideStartChoice() else self:RenderStartChoice() end
+    self:Refresh()
+    return ok
+end
+
+-- Save recent location: a stable snapshot of the newest location with kills opens in the summary
+-- (Save / Cancel). Its segment waits frozen until then; what happens meanwhile is counted apart.
+function HUD:ChooseRecent()
+    local Rec = choiceReady(self)
+    if not Rec then return false end
+    local farm = ns.Session.SnapshotRecent()
+    if not farm then self:RenderStartChoice(); return false end
+    self:HideStartChoice()
+    self:ShowRecordSummary(farm)
+    self:Refresh()
+    return true
+end
+
+-- ---------------------------------------------------------------- R: reset the passive session
+-- A short confirmation for one passive session (its id): Reset checks again that the same passive
+-- session is still on and no summary of a recent location is open; a mode change closes it.
+function HUD:PassiveResetTooltip(owner)
+    if ns.Session.SnapshotPending() then
+        return HUD.Tip(owner, 'Reset passive session.', {{'Finish or close the farm summary first.', warn = true}})
+    end
+    HUD.Tip(owner, 'Reset passive session.', {'Clear current counters and recent locations. Saved farms and lifetime kills remain.'})
+end
+
+local function say(text) if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: ' .. text) end end
+
+function HUD:PassiveResetClick()
+    local S = ns.Session
+    if not S.IsPassive() then return false end
+    if S.SnapshotPending() then say('Finish or close the farm summary first.'); return false end
+    self:ShowResetConfirm(S.Current().id)
+    return true
+end
+
+function HUD:CreateResetConfirm()
+    if self.confirm then return self.confirm end
+    local W = 280
+    local p = CreateFrame('Frame', 'NgcFarmResetConfirm', UIParent, 'BackdropTemplate')
+    p:SetFrameStrata('DIALOG'); try(p, 'SetFrameLevel', 70); try(p, 'SetToplevel', true); p:SetClampedToScreen(true)
+    skin(p, {.055, .055, .06, .97}, {.22, .22, .24, 1})
+    p:EnableMouse(true); p:SetMovable(true); p:RegisterForDrag('LeftButton')
+    p:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    p:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+    p:Hide()
+    p.title = label(p, 'Reset passive session?', -12, 12); p.title:SetWidth(W - 20); p.title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    p.text = label(p, 'Current counters and recent-location data will be cleared.', -32, 10); p.text:SetWidth(W - 20)
+    p.text:SetTextColor(.85, .85, .87)
+    p.reset = flatButton(p, 'Reset', 96, true)
+    p.reset:SetPoint('BOTTOMRIGHT', -10, 10)
+    p.reset:SetScript('OnClick', function() HUD:ConfirmResetPassive() end)
+    p.cancel = flatButton(p, 'Cancel', 76)
+    p.cancel:SetPoint('RIGHT', p.reset, 'LEFT', -8, 0)
+    p.cancel:SetScript('OnClick', function() HUD:HideResetConfirm() end)
+    p:SetSize(W, 92)
+    UISpecialFrames = UISpecialFrames or {}
+    table.insert(UISpecialFrames, 'NgcFarmResetConfirm')      -- Escape = Cancel
+    self.confirm = p
+    return p
+end
+
+function HUD:ShowResetConfirm(sessionID)
+    local p = self:CreateResetConfirm()
+    p.sessionID = sessionID
+    local f = self.frame
+    p:SetScale(f and f:GetScale() or 1)
+    p:ClearAllPoints()
+    if f and f:IsShown() then p:SetPoint('TOP', f, 'BOTTOM', 0, -6) else p:SetPoint('CENTER', UIParent, 'CENTER', 0, 80) end
+    p:Show(); try(p, 'Raise')
+    return p
+end
+
+function HUD:HideResetConfirm()
+    local p = self.confirm
+    if not p then return end
+    p.sessionID = nil
+    if p:IsShown() then p:Hide(); GameTooltip:Hide() end
+end
+
+-- Reset: only the passive session the confirmation was opened for (a second click finds none).
+function HUD:ConfirmResetPassive()
+    local p = self.confirm
+    if not (p and p:IsShown() and p.sessionID) then return false end
+    local id = p.sessionID
+    self:HideResetConfirm()
+    local ok, why = ns.Session.ResetPassive(id)
+    if ok then say('passive session reset.')
+    elseif why == 'summary' then say('Finish or close the farm summary first.')
+    else say('passive session not reset: the mode changed meanwhile.') end
+    self:MarkRecContext()
     self:Refresh()
     return ok
 end
@@ -1633,7 +1855,8 @@ function HUD.ModeText(r)
         local farm = r and r.farm or (S and S.ActiveFarm and S.ActiveFarm())
         return '|cffd9a06bActive farm:|r ' .. tostring(farm and farm.name or '?')
     elseif context == 'passive' then
-        return '|cff9fd3a8Passive|r  |cff8f8f94no farm or recording active|r'
+        local g = r and r.segment
+        return '|cff9fd3a8Passive|r  |cff8f8f94' .. (g and ns.Passive and ns.Passive.Label(g) or 'no farm or recording active') .. '|r'
     elseif context == 'session' then
         return '|cffecececSession|r  |cff8f8f94no farm active|r'
     end

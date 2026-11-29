@@ -1129,7 +1129,7 @@ function UI:CreateOptions()
         {'While recording or farming a custom farm. No sound.'})
     -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
     -- a recording and the kill counts on nameplates go on.
-    check('passive','Passive tracking','Track activity without an active farm or recording.',
+    check('passive','Passive tracking','Track your activity in every location while no farm or recording is active.',
         function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
             else NgcFarmDB.passive=self:GetChecked() and true or false end
             refreshHUD() end,

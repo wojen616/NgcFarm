@@ -188,13 +188,19 @@ local function hud()
     ns.SessionHUD:SetVisible(true)
     return ns.SessionHUD.frame
 end
+-- 2.19: in passive mode Rec asks first (Record a farm); Start new recording is the plain start.
+function startRec(f)
+    f.rec.scripts.OnClick()
+    local p = ns.SessionHUD.choice
+    if p and p:IsShown() and not ns.Recorder.IsRecording() then p.new.scripts.OnClick() end
+end
 local function refresh() clock = clock + 3; ns.Recorder.ClearNearby(); ns.SessionHUD:Refresh() end
 
 -- New farm (21 kills) saved; away and back: Continue recording; 9 more kills; Save changes = 30.
 local function recordFirst(kills)
     local f = hud()
     local Rec = ns.Recorder
-    f.rec.scripts.OnClick()
+    startRec(f)
     assert(Rec.IsRecording(), 'recording')
     for i = 1, kills do corpse(113, (i % 3 == 0) and {{769, i == 3 and 2 or 1}} or nil) end
     f.rec.scripts.OnClick()
@@ -211,7 +217,7 @@ local MEAT, LEATHER, PELT = 769, 2318, 4865
 local function record(corpses, continueID)
     local f = hud()
     local Rec = ns.Recorder
-    if continueID then assert(Rec:Start(continueID), 'continue') else f.rec.scripts.OnClick() end
+    if continueID then assert(Rec:Start(continueID), 'continue') else startRec(f) end
     assert(Rec.IsRecording(), 'recording')
     for _, c in ipairs(corpses) do corpse(c[1], c[2]) end
     f.rec.scripts.OnClick()
@@ -393,7 +399,7 @@ end
 test('notice on a kill: exactly at the threshold, with the grade, its thresholds and the current values', function()
     countShows()
     local f = hud()
-    f.rec.scripts.OnClick()
+    startRec(f)
     local rec = ns.Recorder.Current()
     rec.seconds = 600                                          -- 10 min recorded (Bronze needs 10)
     for _ = 1, 29 do corpse(113) end
@@ -421,7 +427,7 @@ end)
 test('notice by recorded time alone, at exactly the minute threshold, with no new kill', function()
     countShows()
     local f = hud()
-    f.rec.scripts.OnClick()
+    startRec(f)
     for _ = 1, 30 do corpse(113) end
     assert(#shows == 0)
     tick(598)
@@ -458,7 +464,7 @@ end)
 test('several grades at once: one notice with the highest; a second step updates the same frame', function()
     countShows()
     local f = hud()
-    f.rec.scripts.OnClick()
+    startRec(f)
     local rec = ns.Recorder.Current()
     rec.seconds = 45 * 60
     for i = 1, 149 do rec.kills[i] = {id = 113, name = 'Boar', t = 0} end   -- (a bulk change, no checks yet)
@@ -477,7 +483,7 @@ end)
 test('option off during the notice hides it at once; on again replays nothing; grades still followed', function()
     countShows()
     local f = hud()
-    f.rec.scripts.OnClick()
+    startRec(f)
     local rec = ns.Recorder.Current()
     rec.seconds = 600
     for _ = 1, 30 do corpse(113) end
