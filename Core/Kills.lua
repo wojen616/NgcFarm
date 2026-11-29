@@ -1,5 +1,5 @@
 local addonName, ns = ...
--- Kill counts per character and NPC id (2.13), shown on nameplates ("K: 127", UI/KillPlates.lua).
+-- Kill counts per character and NPC id (2.13), shown on nameplates ("K: 5", UI/KillPlates.lua).
 -- Counted always, with or without a session or a recording, with the same definition of a kill
 -- of yours as the session and the custom farms (Tracker / Recorder):
 --   * a nameplate turns dead while the mob is tagged by you or your group (not tap-denied), it is
@@ -79,8 +79,10 @@ function K.OnChange(fn) listeners[#listeners + 1] = fn end
 -- Kills of one NPC id by this character (0 when none were recorded).
 function K.Count(npc)
     local s = store()
-    local n = s and type(npc) == 'number' and s.npc[npc]
-    return type(n) == 'number' and n or 0
+    if not s or type(npc) ~= 'number' then return 0 end
+    -- Saved as a number key; a string key (an edited or older file) is read too.
+    local n = tonumber(s.npc[npc]) or tonumber(s.npc[tostring(npc)])
+    return n or 0
 end
 
 -- All counts: total kills, NPC types and the time counting started.
@@ -103,7 +105,12 @@ function K.Credit(guid, npc)
     s.recent[guid] = stamp()
     recentCount = recentCount + 1
     if recentCount > K.RECENT_MAX then recentCount = 0; K.Prune(s) end
+    local key = tostring(npc)
+    if s.npc[key] ~= nil then                     -- a string key from an edited file: merged into the number key
+        s.npc[npc] = (tonumber(s.npc[npc]) or 0) + (tonumber(s.npc[key]) or 0); s.npc[key] = nil
+    end
     s.npc[npc] = (tonumber(s.npc[npc]) or 0) + 1
+    if ns.KillPlates and ns.KillPlates.Log then ns.KillPlates.Log(string.format('kill counted: npc %d, K: %d', npc, s.npc[npc])) end
     for _, fn in ipairs(listeners) do pcall(fn, npc, s.npc[npc]) end
     return true
 end

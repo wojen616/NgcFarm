@@ -1,4 +1,4 @@
--- Kill counts per character and NPC id on nameplates ("K: 127", 2.13).
+-- Kill counts per character and NPC id on nameplates ("K: 5", 2.13; secret positions 2.15.2).
 -- Run with any Lua 5.1-compatible interpreter (texlua) or via test_kill_counts.py.
 -- Mocked WoW APIs only: nothing here was run in the game client.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
@@ -76,7 +76,7 @@ local function fresh(db, chardb)
     function F:SetEnabled(v) self.enabled = v end
     function F:AddLine(t) self.lines = self.lines or {}; self.lines[#self.lines + 1] = t end
     local noop = function() end
-    for _, k in ipairs({'SetFont', 'SetTextColor', 'SetJustifyH', 'SetFrameStrata',
+    for _, k in ipairs({'SetFont', 'SetTextColor', 'SetJustifyH', 'SetFrameStrata', 'SetAlpha',
         'SetClampedToScreen', 'SetMovable', 'RegisterForDrag', 'SetBackdrop', 'SetBackdropColor',
         'SetBackdropBorderColor', 'SetOwner', 'StartMoving', 'StopMovingOrSizing', 'SetNormalTexture', 'SetPushedTexture',
         'SetHighlightTexture', 'RegisterForClicks'}) do F[k] = noop end
@@ -366,6 +366,130 @@ test('the label clears the level box right of the bar; Ellesmere plates use thei
     local m = labelOf(q)
     assert(m.point[2] == custom.health and m.point[4] == 4 + 33, 'Ellesmere bar: ' .. tostring(m.point[4]))
     EllesmereNameplates_NS = nil
+end)
+
+-- A secret number: type 'number' for type(), but comparing or computing with it raises an error
+-- (like the 12.x client's secret values in tainted code).
+local function secretNumber()
+    local mt = {}
+    local function deny() error('attempt to compare or compute a secret value') end
+    mt.__lt, mt.__le, mt.__eq, mt.__add, mt.__sub, mt.__unm = deny, deny, deny, deny, deny, deny
+    return setmetatable({secret = true}, mt)
+end
+
+test('secret positions on the plate: the label is still shown (the cause of the missing labels)', function()
+    setup()
+    local realType = type
+    type = function(v) if realType(v) == 'table' and rawget(v, 'secret') then return 'number' end return realType(v) end
+    issecretvalue = function(v) return realType(v) == 'table' and rawget(v, 'secret') == true end
+    local ok, err = pcall(function()
+        -- Ellesmere: its health bar reports a secret right edge, one of its children a secret rect.
+        local q = newPlate('nameplate2')
+        local custom = CreateFrame('Frame', nil, q); custom.unit = 'nameplate2'
+        custom.health = CreateFrame('StatusBar', nil, custom)
+        function custom.health:GetRight() return secretNumber() end
+        function custom.health:GetTop() return 10 end
+        function custom.health:GetBottom() return 0 end
+        local aura = CreateFrame('Frame', nil, custom)
+        function aura:GetLeft() return secretNumber() end
+        function aura:GetRight() return secretNumber() end
+        function aura:GetTop() return secretNumber() end
+        function aura:GetBottom() return secretNumber() end
+        function custom:GetChildren() return custom.health, aura end
+        EllesmereNameplates_NS = {plates = {nameplate2 = custom}, NP_ClassicBarReserve = function() return 0, 33 end}
+        show('nameplate2', 113, 2, nil, q)
+        local m = labelOf(q)
+        assert(labelText(q) == 'K: 0' and m.point[2] == custom.health and m.point[4] == 4 + 33, 'Ellesmere, secret rects: ' .. tostring(labelText(q)))
+        -- Blizzard's plate with a readable bar but a child whose rect is secret: the child is skipped.
+        local p = newPlate('nameplate1')
+        local bar = p.UnitFrame.healthBar
+        function bar:GetRight() return 100 end
+        function bar:GetTop() return 10 end
+        function bar:GetBottom() return 0 end
+        function p.UnitFrame:GetChildren() return bar, aura end
+        show('nameplate1', 524, 1, nil, p)
+        assert(labelText(p) == 'K: 0' and labelOf(p).point[4] == 4, 'readable bar, secret child: ' .. tostring(labelOf(p).point[4]))
+        -- Bar position unreadable on Blizzard's plate: past the WoW Forever level box.
+        function bar:GetRight() return secretNumber() end
+        hide('nameplate1'); show('nameplate1', 524, 1, nil, p)
+        assert(labelText(p) == 'K: 0' and labelOf(p).point[4] == 4 + 33, 'unreadable bar: ' .. tostring(labelOf(p).point[4]))
+        -- A placement that errors outright still shows the label, beside the nameplate.
+        local r = newPlate('nameplate3')
+        function r.UnitFrame.healthBar:GetFrameLevel() error('refused') end
+        show('nameplate3', 524, 3, nil, r)
+        assert(labelText(r) == 'K: 0' and labelOf(r).point[2] == r, 'fallback anchor: ' .. tostring(labelOf(r).point[2]))
+    end)
+    type = realType; issecretvalue = nil; EllesmereNameplates_NS = nil
+    assert(ok, err)
+end)
+
+test('counts read number and string NPC id keys; nothing is reset', function()
+    setup()
+    local s = K.Store()
+    s.npc[5300] = 3
+    assert(K.Count(5300) == 3)
+    s.npc['524'] = 2                                            -- a hand-edited file
+    assert(K.Count(524) == 2)
+    local p = show('nameplate1', 524, 9)
+    assert(labelText(p) == 'K: 2', tostring(labelText(p)))
+    kill('nameplate1')
+    assert(K.Count(524) == 3 and s.npc[524] == 3 and s.npc['524'] == nil and labelText(p) == 'K: 3', 'merged into the number key')
+    assert(K.Count(5300) == 3, 'other counts kept')
+end)
+
+test('turning the option on labels the plates already on screen; Scan adds them once', function()
+    setup()
+    local a, b = newPlate('nameplate1'), newPlate('nameplate2')
+    NgcFarmDB.killPlates = false
+    show('nameplate1', 113, 1, nil, a); show('nameplate2', 113, 2, nil, b)
+    assert(labelText(a) == nil and labelText(b) == nil)
+    C_NamePlate.GetNamePlates = function() return {a, b} end
+    ns.KillPlates:SetEnabled(true)
+    assert(labelText(a) == 'K: 0' and labelText(b) == 'K: 0', 'at once')
+    local before = #frames
+    ns.KillPlates:SetEnabled(false)
+    assert(labelText(a) == nil and labelText(b) == nil, 'hidden at once')
+    ns.KillPlates:SetEnabled(true); runTimers()
+    local labelsMade = 0
+    for i = before + 1, #frames do if frames[i].parent == a or frames[i].parent == b then labelsMade = labelsMade + 1 end end
+    assert(labelsMade == 0, 'no second label: ' .. labelsMade)
+    -- A plate whose NPC id is hidden now shows nothing of the unit it had before.
+    hide('nameplate1')
+    show('nameplate5', 524, 7, nil, a)
+    assert(labelText(a) == 'K: 0')
+    guids.nameplate6 = nil
+    plates.nameplate6 = a; a.namePlateUnitToken = 'nameplate6'; units.nameplate6 = {name = 'x'}
+    hide('nameplate5'); plates.nameplate6 = a
+    events('NAME_PLATE_UNIT_ADDED', 'nameplate6')
+    assert(labelText(a) == nil, 'no guess from the last unit')
+    ns.KillPlates:Resolve('nameplate6')
+    assert(labelText(a) == nil)
+end)
+
+test('/ngc debug: one line per placement and per kill, none per refresh', function()
+    setup()
+    NgcFarmDB.debug = nil
+    SlashCmdList.NGCFARM('debug')
+    assert(NgcFarmDB.debug == true)
+    local n0 = #messages
+    local p = show('nameplate1', 113, 1)
+    local placed = #messages - n0
+    assert(placed >= 1 and placed <= 2 and messages[#messages]:find('npc 113, K: 0', 1, true), messages[#messages])
+    local n1 = #messages
+    ns.KillPlates:Refresh(); ns.KillPlates:Refresh()
+    assert(#messages == n1, 'no spam on refresh')
+    kill('nameplate1')
+    local found = false
+    for i = n1 + 1, #messages do if messages[i]:find('kill counted: npc 113, K: 1', 1, true) then found = true end end
+    assert(found and labelText(p) == 'K: 1')
+    local n2 = #messages
+    SlashCmdList.NGCFARM('plates')
+    assert(#messages > n2 and messages[n2 + 1]:find('Kill labels: on', 1, true), messages[n2 + 1])
+    SlashCmdList.NGCFARM('debug')
+    assert(NgcFarmDB.debug == nil)
+    local n3 = #messages
+    show('nameplate2', 113, 2)
+    assert(#messages == n3, 'quiet when off')
 end)
 
 test('session and farm statistics are unchanged by the kill counts', function()

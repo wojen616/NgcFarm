@@ -322,6 +322,11 @@ SlashCmdList.NGCFARM = function(text)
     command = command:lower()
     if command == '' or command == 'show' then
         if ns.UI then ns.UI:Toggle() end
+    elseif command == 'plates' then
+        if ns.KillPlates then ns.KillPlates:Report(printLine) end
+    elseif command == 'debug' then
+        NgcFarmDB.debug = not (NgcFarmDB.debug == true) or nil
+        printLine('Debug messages ' .. (NgcFarmDB.debug and 'on (kill labels on nameplates: placement and kills). /ngc debug again turns them off.' or 'off.'))
     elseif command == 'map' then
         if ns.MapOverlay then ns.MapOverlay:Diagnose(printLine) end
     elseif command == 'hud' then
@@ -373,7 +378,7 @@ SlashCmdList.NGCFARM = function(text)
             printLine('Auction House cut: ' .. percent .. '%')
         else printLine('/ngc fee PERCENT (0-100)') end
     else
-        printLine('/ngc hud [reset] | map | skins | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT')
+        printLine('/ngc hud [reset] | map | plates | debug | skins | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT')
         printLine('Market: ' .. (P.RealmKey() or 'realm/faction unavailable') .. '. Auction House cut: ' .. NgcFarmDB.fee * 100 .. '%.')
     end
 end

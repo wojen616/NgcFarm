@@ -1009,6 +1009,34 @@ test('options pages; respawn timers are gone and the Map page has no empty row',
     end
     assert(lowest >= -370 and lowest <= -346, 'lowest widget on the Map page at ' .. lowest)
     for _, text in ipairs(texts) do assert(not text:lower():find('respawn'), 'respawn text left on the Map page: ' .. text) end
+    -- Nameplate kill counts: short description, tooltip on the switch, summary as its own line.
+    local dataTexts = {}
+    for _, f in ipairs(made) do
+        if f.parent == pages.data and f.text then dataTexts[#dataTexts + 1] = f.text end
+    end
+    local hasDesc = false
+    for _, text in ipairs(dataTexts) do
+        if text == 'Show your recorded kills beside enemy nameplates.' then hasDesc = true end
+        assert(not text:find('K: 127', 1, true) and not text:find('NPC id', 1, true) and not text:find('2.13', 1, true), 'old kill text left: ' .. text)
+    end
+    assert(hasDesc, 'short description of the nameplate switch')
+    GameTooltip.lines = nil
+    panel.killPlates.scripts.OnEnter(panel.killPlates)
+    assert(GameTooltip.text == 'Show kill counts on nameplates' and #GameTooltip.lines == 1
+        and GameTooltip.lines[1] == 'Counts are saved per character. Hiding the labels does not stop tracking.', 'tooltip')
+    GameTooltip.lines = nil
+    panel.killPlatesHover.scripts.OnEnter(panel.killPlatesHover)
+    assert(GameTooltip.lines and GameTooltip.lines[1]:find('per character', 1, true), 'tooltip over the name too')
+    assert(panel.killNote.point[3] == -656, 'summary right under the switch: ' .. tostring(panel.killNote.point[3]))
+    local kills = ns.Kills
+    ns.Kills = {Summary = function() return 5, 1, 1795959850 end}
+    ns.UI:RefreshOptions()
+    assert(panel.killNote:GetText() == 'Recorded: 5 kills • 1 NPC type', panel.killNote:GetText())
+    ns.Kills.Summary = function() return 1, 2 end; ns.UI:RefreshOptions()
+    assert(panel.killNote:GetText() == 'Recorded: 1 kill • 2 NPC types', panel.killNote:GetText())
+    ns.Kills.Summary = function() return 0, 0 end; ns.UI:RefreshOptions()
+    assert(panel.killNote:GetText() == 'Recorded: 0 kills • 0 NPC types', panel.killNote:GetText())
+    ns.Kills = kills
     ns.UI:RefreshOptions()
     local saved = panel.recordingNote:GetText()
     assert(saved:find('Saved: %d+ custom farm') and saved:find('Nothing is deleted automatically', 1, true), saved)
