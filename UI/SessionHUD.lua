@@ -43,6 +43,12 @@ function HUD.ShortTime(seconds)
     if minutes < 60 then return minutes .. 'm' end
     return math.floor(minutes / 60) .. 'h ' .. (minutes % 60) .. 'm'
 end
+-- Time to level as H:MM, no seconds ("level in 1:24" on the XP line and the bar's hover card).
+function HUD.ClockTime(seconds)
+    if seconds < 60 then return '<0:01' end
+    local minutes = math.floor(seconds / 60)
+    return string.format('%d:%02d', math.floor(minutes / 60), minutes % 60)
+end
 
 HUD.MIN_SCALE, HUD.MAX_SCALE = .6, 2
 
@@ -113,7 +119,7 @@ function HUD:Refresh()
     if splitChanged then self:FitSplit() end
     if r.leveling then
         local seconds = HUD.LevelETA(r)
-        local eta = seconds and ('  |  level in ' .. elapsed(seconds)) or ''
+        local eta = seconds and ('  |  level in ' .. HUD.ClockTime(seconds)) or ''
         set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
@@ -267,7 +273,7 @@ function HUD:ShowDetails(owner, r)
     if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
     if r.xp and r.xp > 0 then
         local seconds = HUD.LevelETA(r)
-        local eta = seconds and ('  (level in ' .. elapsed(seconds) .. ')') or ''
+        local eta = seconds and ('  (level in ' .. HUD.ClockTime(seconds) .. ')') or ''
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
     end
     if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end

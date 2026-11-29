@@ -9,6 +9,8 @@
   session XP/h), through the same filter (`SessionHUD.LevelETA`) as the full window's XP line and
   the bar's hover card. Pause freezes it with the session, Reset clears it, a level-up starts on
   the next level. It refreshes with the window's existing one-second update (no new OnUpdate).
+- **Time to level without seconds.** The full window's XP line and the bar's hover card show
+  "level in 1:24" (H:MM) instead of H:MM:SS.
 - **Tooltip only over TTL:** "Time to next level" and the XP/h it comes from, or "Not enough XP
   data." The total keeps its session card; TTL's area also drags the window.
 - **Option:** Options -> Session -> *Show time to level when collapsed* (on by default, saved in

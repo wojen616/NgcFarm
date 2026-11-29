@@ -317,6 +317,12 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     xp(400); clock = clock + 1800; f.scripts.OnUpdate(f, 1)        -- +300 in 30 min: 600 XP/h, 600 to go
     local r = S.GetReport()
     assert(r.secondsToLevel == 3600 and plain(f.ttl:GetText()) == 'TTL: 1h 0m', plain(f.ttl:GetText()))
+    -- The full window and the hover card: H:MM, no seconds.
+    assert(HUD.ClockTime(5079) == '1:24' and HUD.ClockTime(1440) == '0:24' and HUD.ClockTime(59) == '<0:01' and HUD.ClockTime(359999) == '99:59')
+    assert(f.xp:GetText():find('level in 1:00$'), f.xp:GetText())
+    title, lines = tip(f.barHit)
+    assert(table.concat(lines, '\n'):find('(level in 1:00)', 1, true), table.concat(lines, '\n'))
+    f.barHit.scripts.OnLeave(f.barHit)
     title, lines = tip(f.ttlHit)
     assert(title == 'Time to next level' and #lines == 1 and lines[1] == 'XP/h: 600', tostring(lines[1]))
     GameTooltip.lines = nil; f.scripts.OnUpdate(f, 1)
