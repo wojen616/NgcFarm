@@ -138,6 +138,16 @@ function HUD:Refresh()
         else f.rec:Hide() end
     end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
+    -- Saved farm here / recording status: two fixed lines (no wrapping) and the Continue button.
+    if f.farm1 then
+        local okRow, fr = pcall(HUD.FarmRow)
+        if not okRow then fr = nil end
+        f.farmRow = fr
+        local shown, contShown = fr ~= nil, (fr and fr[3] ~= nil) and true or false
+        if f.farmShown ~= shown or f.contShown ~= contShown then f.farmShown, f.contShown = shown, contShown; dirty = true end
+        set(f.farm1, fr and fr[1] or ''); set(f.farm2, fr and fr[2] or '')
+        if contShown and f.cont.shownText ~= fr[3] then f.cont:SetText(fr[3]); f.cont.shownText = fr[3] end
+    end
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
     if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
 end
@@ -180,6 +190,12 @@ function HUD:ShowDetails(owner, r)
         if c.players > 0 or c.tapped > 0 then row('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
             c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8) end
         if c.crowded then local alt = W.Alternative(); if alt then row('Try', alt.name .. (alt.zone and (' (' .. alt.zone .. ')') or ''), 1, .77, .44) end end
+    end
+    local okRow, fr = pcall(HUD.FarmRow)
+    if okRow and fr then
+        row(fr[4] and 'Saved farm' or 'Farm', (fr[1]:gsub('|T.-|t%s*', '')), .85, .63, .42)
+        row('', (fr[2]:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')))
+        if fr[4] == 'continue' or fr[4] == 'pick' then row('', 'Expand the window to continue recording.', .6, .6, .62) end
     end
     if ns.Recorder and ns.Recorder.IsRecording() then
         local rec = ns.Recorder.Current()
@@ -238,9 +254,11 @@ function HUD:ApplyStyle()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
-        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1, watch = math.max(8, base - 1)}
+        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1, watch = math.max(8, base - 1),
+        farm1 = base, farm2 = math.max(8, base - 1)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false)
+    try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false)
     self:FitSplit()
     self:Layout()
 end
@@ -265,7 +283,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}
+local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2', 'cont'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -306,6 +324,15 @@ function HUD:Layout()
     if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
+    if f.farm1 then
+        if f.farmShown then
+            y = y + 2
+            f.farm1:Show(); f.farm2:Show(); put('farm1', 2); put('farm2', 4)
+            if f.contShown then
+                f.cont:Show(); try(f.cont, 'ClearAllPoints'); f.cont:SetPoint('TOPLEFT', 10, -y); y = y + 26
+            else f.cont:Hide() end
+        else f.farm1:Hide(); f.farm2:Hide(); f.cont:Hide() end
+    end
     put('note', 0)
     f:SetSize(250, math.floor(y + 46 + .5))
 end
@@ -385,6 +412,26 @@ function HUD:Create()
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
     f.watch = label(f, '', -105, 10); f.watch:SetTextColor(.75, .75, .77)
     f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
+    -- Saved farm here (Continue recording) / what the recording adds to.
+    f.farm1 = label(f, '', -120, 11); f.farm1:SetTextColor(.92, .92, .92)
+    f.farm2 = label(f, '', -134, 10); f.farm2:SetTextColor(.75, .75, .77)
+    f.cont = flatButton(f, 'Continue recording', 230, true)
+    f.cont:SetSize(230, 22); f.cont:Hide()
+    f.cont:SetScript('OnClick', function() HUD:FarmAction() end)
+    f.cont:SetScript('OnEnter', function(self)
+        local fr = f.farmRow
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        if fr and fr[4] == 'draft' then
+            GameTooltip:SetText('Unsaved recording'); GameTooltip:AddLine('Opens the save window: save it, keep it for later or discard it.', 1, 1, 1, true)
+        else
+            GameTooltip:SetText('Continue recording')
+            GameTooltip:AddLine('Records a new session for this saved farm. Its kills, mobs, loot and statistics are kept; Save changes adds the new session to it once (Stop first).', 1, 1, 1, true)
+            if fr and fr[4] == 'pick' then GameTooltip:AddLine('More than one saved farm is here: choose it in the list.', 1, .86, .53, true) end
+            GameTooltip:AddLine('Being in a farm never starts recording by itself.', .7, .8, .7, true)
+        end
+        GameTooltip:Show()
+    end)
+    f.cont:SetScript('OnLeave', function() GameTooltip:Hide() end)
     f.startStop = flatButton(f, 'Start', 74, true)
     f.startStop:SetPoint('BOTTOMLEFT', 10, 9)
     f.startStop:SetScript('OnClick', function()
@@ -412,7 +459,10 @@ function HUD:Create()
     f.rec:SetScript('OnClick', function()
         local Rec = ns.Recorder
         if not Rec then return end
-        if Rec.IsRecording() then Rec:Stop(false, true) else Rec:Start() end   -- Stop asks to save
+        -- Stop asks to save; while a recording waits to be saved, Rec opens it instead of starting another.
+        if Rec.IsRecording() then Rec:Stop(false, true)
+        elseif Rec.PendingDraft() then HUD:ShowRecordSummary(Rec.PendingDraft())
+        else Rec:Start() end
         HUD:Refresh()
     end)
     f.rec:SetScript('OnEnter', function(self)
@@ -534,103 +584,181 @@ function HUD:Create()
 end
 
 -- ---------------------------------------------------------------- recording summary
--- After your own Stop: what was recorded (mobs, kills, gold, loot, the addon's grade
--- and estimate) with an editable farm name, and Save / Discard. Until you choose, the
--- draft is kept in NgcFarmDB.recordDraft (it survives a /reload).
+-- After Stop: what was recorded (mobs, kills, gold, loot with your own drop chances, the
+-- addon's grade and estimate) with an editable farm name. A continued farm shows the farm
+-- so far, this session and the result after saving. Save farm / Save changes stores it
+-- (once: the session id is remembered), Later closes the window and keeps the draft,
+-- Discard (click twice) throws the session away. Until then the draft is kept in
+-- NgcFarmDB.recordDraft (it survives a /reload and logging out).
 local GOLD = {.85, .63, .42}
-HUD.SUMMARY_WIDTH, HUD.SUMMARY_LIST = 380, 8
+HUD.SUMMARY_WIDTH, HUD.SUMMARY_LIST, HUD.LOOT_ROW = 440, 8, 30
+HUD.DISCARD_CONFIRM = 5
 
 local function listText(lines, more)
     if #lines == 0 then return '|cff8f8f94—|r' end
     return table.concat(lines, '\n') .. (more > 0 and ('\n|cff8f8f94+' .. more .. ' more|r') or '')
 end
 
--- Texts of the summary window for a built (not yet stored) farm.
-function HUD.SummaryTexts(farm)
-    local R = ns.Recorder
+local function pct(rate) return string.format('%.1f%%', rate * 100) end
+local function count(n) return (n % 1 == 0) and tostring(n) or string.format('%.1f', n) end
+
+-- The farm a draft continues (nil for a new farm or when that farm is gone).
+function HUD.DraftBase(farm)
+    return type(farm) == 'table' and farm.continues and ns.Recorder.Get(farm.continues) or nil
+end
+
+HUD.DropTexts = function(...) return ns.Recorder.DropTexts(...) end
+
+local function evaluate(farm)
     local probe = {}
     for k, v in pairs(farm) do probe[k] = v end
     probe.id = probe.id or 0                                   -- Evaluate wants an id
     local db = NgcFarmDB or {}
-    local row = R.Evaluate(probe, {fee = db.fee or .05, vendorOnly = db.vendorOnly})
+    return ns.Recorder.Evaluate(probe, {fee = db.fee or .05, vendorOnly = db.vendorOnly})
+end
+local function valueOf(farm, row)
+    local hours = math.max(farm.seconds or 0, 60) / 3600
+    return (row.loot or 0) * hours + (farm.coins or 0)
+end
+
+-- Texts of the summary window for a built (not yet stored) farm.
+function HUD.SummaryTexts(farm)
+    local R = ns.Recorder
+    local base = HUD.DraftBase(farm)
+    local merged = base and R.Merged(base, farm) or nil
+    local row = evaluate(farm)
+    local result = merged and evaluate(merged) or row
     local hours = math.max(farm.seconds or 0, 60) / 3600
     local items = (row.loot or 0) * hours
     local total = items + (farm.coins or 0)
-    local grade = row.grade
+    local grade = result.grade
     local nextGrade
     for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
-    local t = {}
-    t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r   ' .. '|cff8f8f94estimate|r  |cffffdb87'
-        .. money(row.perHour) .. '/h|r' .. (row.missing > 0 and ' *' or '')
+    local t = {continued = base ~= nil, base = base, merged = merged}
+    t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"') or 'Recording finished') .. '|r'
+    t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r' .. (base and ' |cff8f8f94after saving|r' or '') .. '   |cff8f8f94estimate|r  |cffffdb87'
+        .. money(result.perHour) .. '/h|r' .. (result.missing > 0 and ' *' or '')
     t.gradeNote = (nextGrade and string.format('%s needs %d kills and %d min.  ', nextGrade.name, nextGrade.kills, nextGrade.minutes) or '')
-        .. (row.modelPerHour and string.format('Recorded %s/h, database loot %s/h.', money(row.recordedPerHour), money(row.modelPerHour))
+        .. (result.modelPerHour and string.format('Recorded %s/h, database loot %s/h.', money(result.recordedPerHour), money(result.modelPerHour))
             or 'Recorded loot only (no database loot for these mobs).')
-    t.stats = string.format('%s  •  %s h  •  %d kills (%.0f/h)  •  %d spawn point%s', farm.zone or '?', elapsed(farm.seconds),
-        #(farm.kills or {}), row.killsPerHour or 0, row.spawnCount or 0, (row.spawnCount or 0) == 1 and '' or 's')
+        .. (farm.recovered and '\n|cffffc470Recovered after a /reload or logout: not saved yet.|r' or '')
+    local totals = R.DropTotals(farm.drop)
+    t.stats = string.format('%s  •  %s h  •  %d kills (%.0f/h)  •  %d spawn point%s  •  %d corpses observed', farm.zone or '?', elapsed(farm.seconds),
+        farm.killCount or #(farm.kills or {}), row.killsPerHour or 0, row.spawnCount or 0, (row.spawnCount or 0) == 1 and '' or 's', totals.obs)
     t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
         .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
         .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
-    -- Mobs: one row each (with a remove button in the window).
+    -- Saved / this session / after saving (continued farm only).
+    if base then
+        local baseRow = evaluate(base)
+        local bt, mt = R.DropTotals(base.drop), R.DropTotals(merged.drop)
+        local function kills(f) return tostring(f.killCount or #(f.kills or {})) end
+        t.cmp = {
+            {'', 'SAVED', 'THIS SESSION', 'AFTER SAVE'},
+            {'Kills', kills(base), '+' .. kills(farm), kills(merged)},
+            {'Time', elapsed(base.seconds), '+' .. elapsed(farm.seconds), elapsed(merged.seconds)},
+            {'Loot + coins', money(valueOf(base, baseRow)), '+' .. money(total), money(valueOf(merged, result))},
+            {'Corpses observed', base.drop and tostring(bt.obs) or '|cff8f8f94unknown|r', '+' .. totals.obs, tostring(mt.obs)},
+        }
+        if not base.drop then
+            t.scope = string.format('Earlier kills of this farm (%d) have no loot observations: drop chances count only sessions recorded since NgcFarm 2.12.', base.killCount or #(base.kills or {}))
+        elseif base.drop.since and base.drop.since > (base.started or 0) + 60 then
+            t.scope = 'Drop chances count sessions since ' .. (type(date) == 'function' and date('%d.%m.%Y', base.drop.since) or tostring(base.drop.since)) .. ' (older kills have no loot observations).'
+        end
+    end
+    -- Mobs: one row each (with a remove button in the window); kills by NPC id.
     t.mobRows, t.mobMore = {}, 0
+    local names = {}
+    for _, m in ipairs(row.members or {}) do names[m.name] = (names[m.name] or 0) + 1 end
     for _, m in ipairs(row.members or {}) do
         if #t.mobRows >= HUD.SUMMARY_LIST then t.mobMore = t.mobMore + 1 else
-            t.mobRows[#t.mobRows + 1] = {key = m.id and m.id ~= 0 and m.id or m.name,
-                text = (m.kills or 0) > 0 and string.format('%s  |cffd9a06b×%d|r', m.name or '?', m.kills)
-                    or ('|cff8f8f94' .. (m.name or '?') .. '  (seen)|r')}
+            local key = m.id and m.id ~= 0 and m.id or m.name
+            local name = (m.name or '?') .. ((names[m.name] or 0) > 1 and m.id and m.id ~= 0 and (' |cff8f8f94#' .. m.id .. '|r') or '')
+            local saved = 0
+            if base then for _, n in ipairs(base.npcs or {}) do if (n.id ~= 0 and n.id or n.name) == key then saved = n.count or 0 end end end
+            local text
+            if (m.kills or 0) > 0 or saved > 0 then
+                text = base and string.format('%s  |cff8f8f94my kills|r  %d saved + %d this session = |cffd9a06b%d|r', name, saved, m.kills or 0, saved + (m.kills or 0))
+                    or string.format('%s  |cff8f8f94my kills:|r |cffd9a06b%d|r', name, m.kills)
+            else text = '|cff8f8f94' .. name .. '  (seen)|r' end
+            t.mobRows[#t.mobRows + 1] = {key = key, text = text}
         end
     end
     t.mobs = #t.mobRows == 0 and '|cff8f8f94—|r' or (t.mobMore > 0 and ('|cff8f8f94+' .. t.mobMore .. ' more|r') or '')
-    local loot, moreLoot = {}, 0
+    -- Loot: icon, name, pieces received, my drop chance (after saving for a continued farm).
+    local drop = merged and merged.drop or farm.drop
+    local parts = base and {{label = 'Saved', drop = base.drop}, {label = 'This session', drop = farm.drop}, {label = 'After save', drop = merged.drop}} or nil
+    t.lootRows, t.lootMore = {}, 0
+    local small = false
     for _, d in ipairs(row.details or {}) do
-        if #loot >= HUD.SUMMARY_LIST then moreLoot = moreLoot + 1 else
-            local count = farm.items and farm.items[d.item.id] or 0
+        if #t.lootRows >= HUD.SUMMARY_LIST then t.lootMore = t.lootMore + 1 else
+            local n = farm.items and farm.items[d.item.id] or 0
             local color = ITEM_QUALITY_COLORS and d.item.quality and ITEM_QUALITY_COLORS[d.item.quality]
-            local name = (color and color.hex or '|cffececec') .. d.item.name .. '|r'
-            loot[#loot + 1] = string.format('%s  ×%s   %s', name, (count % 1 == 0) and tostring(count) or string.format('%.1f', count),
-                d.price and money(d.price * count) or '|cff8f8f94no price|r')
+            local dt = HUD.DropTexts(d.item.id, drop, merged or farm, n, parts)
+            small = small or dt.small
+            t.lootRows[#t.lootRows + 1] = {id = d.item.id, name = (color and color.hex or '|cffececec') .. d.item.name .. '|r', title = d.item.name,
+                count = '×' .. count(n), rate = dt.rate, sub = dt.sub, lines = dt.lines,
+                value = d.price and money(d.price * n) or '|cff8f8f94no price|r'}
         end
     end
-    t.loot = listText(loot, moreLoot)
+    t.loot = #t.lootRows == 0 and '|cff8f8f94—|r' or (t.lootMore > 0 and ('|cff8f8f94+' .. t.lootMore .. ' more|r') or '')
+    t.lootLabel = 'LOOT  |cff8f8f94this session  •  my drop chance' .. (base and ' after saving' or '') .. '|r'
     t.note = (row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.')
+        .. '  My drop chance: your own observed corpses, not the official rate' .. (small and '; under ' .. R.SMALL_SAMPLE .. ' observations it is a small sample.' or '.')
+        .. (t.scope and ('\n' .. t.scope) or '')
         .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
+    t.question = base and ('Add this session to "' .. base.name .. '"?') or 'Save this recording as a custom farm?'
+    t.save = base and 'Save changes' or 'Save farm'
     return t, row
 end
 
 function HUD:SummaryFrame()
     if self.summary then return self.summary end
+    local W = HUD.SUMMARY_WIDTH
     local d = CreateFrame('Frame', 'NgcFarmRecordSummary', UIParent, 'BackdropTemplate')
-    d:SetSize(HUD.SUMMARY_WIDTH, 420); d:SetPoint('CENTER', UIParent, 'CENTER', 0, 60)
+    d:SetSize(W, 420); d:SetPoint('CENTER', UIParent, 'CENTER', 0, 60)
     d:SetFrameStrata('DIALOG'); try(d, 'SetFrameLevel', 50); try(d, 'SetToplevel', true); d:SetClampedToScreen(true)
     skin(d, {.055, .055, .06, .97}, {.22, .22, .24, 1})
     d:SetMovable(true); d:EnableMouse(true); d:RegisterForDrag('LeftButton')
     d:SetScript('OnDragStart', function(self) self:StartMoving() end)
     d:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
     if type(d.CreateTexture) == 'function' then
-        local bar = d:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(HUD.SUMMARY_WIDTH - 2, 2)
+        local bar = d:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(W - 2, 2)
         bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-        d.rule = d:CreateTexture(nil, 'ARTWORK'); d.rule:SetColorTexture(.2, .2, .22, 1); d.rule:SetSize(HUD.SUMMARY_WIDTH, 1)
+        d.rule = d:CreateTexture(nil, 'ARTWORK'); d.rule:SetColorTexture(.2, .2, .22, 1); d.rule:SetSize(W, 1)
     end
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
-    local function text(size, r, g, b)
+    local function text(size, r, g, b, width)
         local fs = d:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-        fs:SetWidth(HUD.SUMMARY_WIDTH - 28); fs:SetJustifyH('LEFT'); try(fs, 'SetJustifyV', 'TOP')
+        fs:SetWidth(width or (W - 28)); fs:SetJustifyH('LEFT'); try(fs, 'SetJustifyV', 'TOP')
         fs:SetFont(font, size); fs:SetTextColor(r or .92, g or .92, b or .92)
         return fs
     end
-    d.brand = text(13, GOLD[1], GOLD[2], GOLD[3]); d.brand:SetText('NgcFarm  |cff8f8f94•|r  |cffecececRecording finished|r')
+    d.brand = text(13, GOLD[1], GOLD[2], GOLD[3], W - 60); d.brand:SetText('NgcFarm  |cff8f8f94•|r  |cffecececRecording finished|r')
+    try(d.brand, 'SetWordWrap', false)
     d.grade = text(13)
     d.gradeNote = text(10, .58, .58, .6)
     d.nameLabel = text(10, .58, .58, .6); d.nameLabel:SetText('FARM NAME')
     local e = CreateFrame('EditBox', nil, d, 'BackdropTemplate')
     skin(e, {.08, .08, .09, 1}, {.27, .27, .29, 1})
     try(e, 'SetFontObject', 'ChatFontNormal'); try(e, 'SetTextInsets', 7, 7, 0, 0)
-    e:SetSize(HUD.SUMMARY_WIDTH - 28, 24); try(e, 'SetAutoFocus', false); try(e, 'SetMaxLetters', 48)
+    e:SetSize(W - 28, 24); try(e, 'SetAutoFocus', false); try(e, 'SetMaxLetters', 48)
     e:SetScript('OnEscapePressed', function(self) self:ClearFocus() end)
     e:SetScript('OnEnterPressed', function(self) self:ClearFocus(); HUD:SummaryChoice(true) end)
     d.name = e
-    d.statsLabel = text(10, .58, .58, .6); d.statsLabel:SetText('RECORDING')
+    d.statsLabel = text(10, .58, .58, .6); d.statsLabel:SetText('THIS SESSION')
     d.stats = text(11)
     d.money = text(11)
+    -- Saved / this session / after save: four fixed columns (numbers never move the layout).
+    d.cmpLabel = text(10, .58, .58, .6); d.cmpLabel:SetText('THE FARM')
+    d.cmp = {}
+    local cw = {124, 90, 100, 90}
+    for i = 1, 4 do
+        local fs = text(11, i == 4 and 1 or .92, i == 4 and .86 or .92, i == 4 and .53 or .92, cw[i])
+        if i > 1 then fs:SetJustifyH('RIGHT') end
+        d.cmp[i] = fs
+    end
+    d.cmpWidths = cw
     d.mobsLabel = text(10, .58, .58, .6); d.mobsLabel:SetText('MOBS')
     d.mobs = text(11)
     d.lootLabel = text(10, .58, .58, .6); d.lootLabel:SetText('LOOT')
@@ -640,9 +768,27 @@ function HUD:SummaryFrame()
     d.save = flatButton(d, 'Save farm', 120, true)
     d.save:SetPoint('BOTTOMRIGHT', -14, 12)
     d.save:SetScript('OnClick', function() HUD:SummaryChoice(true) end)
-    d.discard = flatButton(d, 'Discard', 100)
-    d.discard:SetPoint('RIGHT', d.save, 'LEFT', -8, 0)
+    d.later = flatButton(d, 'Later', 80)
+    d.later:SetPoint('RIGHT', d.save, 'LEFT', -8, 0)
+    d.later:SetScript('OnClick', function() HUD:SummaryLater() end)
+    d.later:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Decide later')
+        GameTooltip:AddLine('Closes this window and keeps the recording unsaved (also over /reload). The session window can open it again.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    d.later:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.discard = flatButton(d, 'Discard', 130)
+    d.discard:SetPoint('BOTTOMLEFT', 14, 12)
     d.discard:SetScript('OnClick', function() HUD:SummaryChoice(false) end)
+    d.discard:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Discard this session')
+        GameTooltip:AddLine('Throws away what this recording collected. Saved farms are not changed. Click twice to confirm.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    d.discard:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.close = flatButton(d, 'X', 20)
+    d.close:SetPoint('TOPRIGHT', -6, -6); d.close:SetSize(20, 18)
+    d.close:SetScript('OnClick', function() HUD:SummaryLater() end)
     d:Hide()
     self.summary = d
     return d
@@ -651,9 +797,9 @@ end
 -- Stack the summary by real text heights (wrapped lines never overlap).
 function HUD:SummaryLayout()
     local d = self.summary
+    local W = HUD.SUMMARY_WIDTH
     local y = 12
-    local function put(widget, gap, size)
-        try(widget, 'ClearAllPoints'); widget:SetPoint('TOPLEFT', 14, -y)
+    local function height(widget, size)
         local h = try(widget, 'GetStringHeight')
         if type(h) ~= 'number' or h <= 0 then
             local text = try(widget, 'GetText')
@@ -661,40 +807,75 @@ function HUD:SummaryLayout()
             if type(text) == 'string' then for _ in text:gmatch('\n') do lines = lines + 1 end end
             h = lines * (size or 13)
         end
-        y = y + h + (gap or 6)
+        return h
+    end
+    local function put(widget, gap, size)
+        try(widget, 'ClearAllPoints'); widget:SetPoint('TOPLEFT', 14, -y)
+        y = y + height(widget, size) + (gap or 6)
     end
     put(d.brand, 8)
     if d.rule then try(d.rule, 'ClearAllPoints'); d.rule:SetPoint('TOPLEFT', 0, -y); y = y + 10 end
     put(d.grade, 4, 18); put(d.gradeNote, 12, 11)
     put(d.nameLabel, 4, 11)
     try(d.name, 'ClearAllPoints'); d.name:SetPoint('TOPLEFT', 14, -y); y = y + 24 + 12
+    if d.cmpShown then
+        d.cmpLabel:Show(); put(d.cmpLabel, 4, 11)
+        local x, h = 14, 0
+        for i, fs in ipairs(d.cmp) do
+            fs:Show(); try(fs, 'ClearAllPoints'); fs:SetPoint('TOPLEFT', x, -y)
+            x = x + d.cmpWidths[i] + 6
+            h = math.max(h, height(fs, 13))
+        end
+        y = y + h + 12
+    else
+        d.cmpLabel:Hide(); for _, fs in ipairs(d.cmp) do fs:Hide() end
+    end
     put(d.statsLabel, 4, 11); put(d.stats, 4); put(d.money, 12)
     put(d.mobsLabel, 4, 11)
     for _, r in ipairs(d.mobRows or {}) do
         if r:IsShown() then
-            try(r, 'ClearAllPoints'); r:SetPoint('TOPLEFT', 14, -y); r:SetSize(HUD.SUMMARY_WIDTH - 28, 18)
+            try(r, 'ClearAllPoints'); r:SetPoint('TOPLEFT', 14, -y); r:SetSize(W - 28, 18)
             y = y + 20
         end
     end
     if (d.mobs:GetText() or '') ~= '' then put(d.mobs, 12) else y = y + 8 end
-    put(d.lootLabel, 4, 11); put(d.loot, 10)
+    put(d.lootLabel, 4, 11)
+    for _, r in ipairs(d.lootRows or {}) do
+        if r:IsShown() then
+            try(r, 'ClearAllPoints'); r:SetPoint('TOPLEFT', 14, -y); r:SetSize(W - 28, HUD.LOOT_ROW)
+            y = y + HUD.LOOT_ROW + 2
+        end
+    end
+    if (d.loot:GetText() or '') ~= '' then put(d.loot, 10) else y = y + 8 end
     put(d.note, 10, 10); put(d.question, 0)
-    d:SetSize(HUD.SUMMARY_WIDTH, math.floor(y + 48 + .5))
+    d:SetSize(W, math.floor(y + 48 + .5))
 end
 
 function HUD:ShowRecordSummary(farm)
     if type(farm) ~= 'table' then return end
     local db = NgcFarmDB
-    -- A draft still waiting (should not happen) is kept rather than lost.
-    if type(db) == 'table' and type(db.recordDraft) == 'table' and db.recordDraft ~= farm and ns.Recorder then
-        ns.Recorder.SaveDraft(db.recordDraft)
+    local R = ns.Recorder
+    -- Already stored (saved before a /reload, or the window opened again): never twice.
+    local base = HUD.DraftBase(farm)
+    local stored = farm.sessionID and ((base and R.WasMerged(base, farm.sessionID)) or (not farm.continues and (function()
+        for _, f in ipairs(R.List()) do if R.WasMerged(f, farm.sessionID) then return true end end
+    end)()))
+    if stored then
+        if type(db) == 'table' and db.recordDraft == farm then db.recordDraft = nil end
+        return
+    end
+    -- A draft still waiting (should not happen: Rec refuses to start while one waits) is kept rather than lost.
+    if type(db) == 'table' and type(db.recordDraft) == 'table' and db.recordDraft ~= farm and R then
+        R.SaveDraft(db.recordDraft)
     end
     if type(db) == 'table' then db.recordDraft = farm end
     local d = self:SummaryFrame()
     d.farm = farm
-    d.name:SetText(farm.name or '')
+    d.confirmDiscard = nil; d.discard:SetText('Discard')
+    d.name:SetText((base and base.name) or farm.name or '')
     self:SummaryRender()
     d:Show(); try(d, 'Raise')
+    if self.frame and self.frame:IsShown() then self:Refresh() end
 end
 
 -- One mob row of the summary: name and kills, X takes the mob out of the recording.
@@ -706,16 +887,61 @@ local function mobRow(d, i)
     r.text = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
     r.text:SetPoint('LEFT', r, 'LEFT', 0, 0); r.text:SetWidth(HUD.SUMMARY_WIDTH - 60); r.text:SetJustifyH('LEFT')
     r.text:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11); r.text:SetTextColor(.92, .92, .92)
+    try(r.text, 'SetWordWrap', false)
     r.remove = flatButton(r, 'X', 18)
     r.remove:SetSize(18, 16); r.remove:SetPoint('RIGHT', r, 'RIGHT', 0, 0)
     r.remove:SetScript('OnClick', function(self) HUD:SummaryRemove(self.key) end)
     r.remove:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove this mob')
-        GameTooltip:AddLine('Takes its kills, spawn points and its share of loot, coins and XP out of this farm.', 1, 1, 1, true)
+        GameTooltip:AddLine('Takes its kills, spawn points, loot observations and its share of loot, coins and XP out of this recording.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
     d.mobRows[i] = r
+    return r
+end
+
+local function itemIcon(id)
+    local icon = (C_Item and type(C_Item.GetItemIconByID) == 'function' and select(2, pcall(C_Item.GetItemIconByID, id)))
+        or (type(GetItemIcon) == 'function' and select(2, pcall(GetItemIcon, id)))
+    return (type(icon) == 'number' or type(icon) == 'string') and icon or 'Interface\\Icons\\INV_Misc_QuestionMark'
+end
+HUD.ItemIcon = itemIcon
+
+-- One loot row: icon, name, pieces this session, my drop chance; a second, dim line says
+-- where the chance comes from. Fixed widths: longer names or numbers never move anything.
+local function lootRow(d, i)
+    d.lootRows = d.lootRows or {}
+    local r = d.lootRows[i]
+    if r then return r end
+    local W = HUD.SUMMARY_WIDTH - 28
+    r = CreateFrame('Frame', nil, d)
+    r:SetSize(W, HUD.LOOT_ROW)
+    try(r, 'EnableMouse', true)
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local function fs(size, x, y, w, justify)
+        local f = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        f:SetPoint('TOPLEFT', r, 'TOPLEFT', x, y); f:SetWidth(w); f:SetJustifyH(justify or 'LEFT')
+        f:SetFont(font, size); f:SetTextColor(.92, .92, .92); try(f, 'SetWordWrap', false)
+        return f
+    end
+    if type(r.CreateTexture) == 'function' then
+        r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(16, 16); r.icon:SetPoint('TOPLEFT', r, 'TOPLEFT', 0, -1)
+    end
+    r.name = fs(11, 22, -2, 160)
+    r.count = fs(11, 184, -2, 44, 'RIGHT')
+    r.rate = fs(11, 232, -2, W - 232, 'RIGHT'); r.rate:SetTextColor(.55, .85, .67)
+    r.sub = fs(9, 22, -16, W - 22); r.sub:SetTextColor(.58, .58, .6)
+    r:SetScript('OnEnter', function(self)
+        if not self.data then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        GameTooltip:SetText(self.data.title or '?')
+        GameTooltip:AddLine((self.data.count or '') .. ' this session  •  ' .. (self.data.value or ''), 1, .86, .53, true)
+        for _, line in ipairs(self.data.lines or {}) do GameTooltip:AddLine(line[1], line[2], line[3], line[4], true) end
+        GameTooltip:Show()
+    end)
+    r:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.lootRows[i] = r
     return r
 end
 
@@ -725,14 +951,33 @@ function HUD:SummaryRender()
     local farm = d and d.farm
     if not farm then return end
     local ok, t = pcall(HUD.SummaryTexts, farm)
-    if not ok then t = {grade = '?', gradeNote = tostring(t), stats = '', money = '', mobs = '', mobRows = {}, loot = '', note = ''} end
-    d.grade:SetText(t.grade); d.gradeNote:SetText(t.gradeNote); d.stats:SetText(t.stats); d.money:SetText(t.money)
-    d.mobs:SetText(t.mobs); d.loot:SetText(t.loot); d.note:SetText(t.note)
+    if not ok then t = {grade = '?', gradeNote = tostring(t), stats = '', money = '', mobs = '', mobRows = {}, lootRows = {}, loot = '', note = '',
+        brand = 'NgcFarm', question = '', save = 'Save farm', lootLabel = 'LOOT'} end
+    d.brand:SetText(t.brand); d.grade:SetText(t.grade); d.gradeNote:SetText(t.gradeNote); d.stats:SetText(t.stats); d.money:SetText(t.money)
+    d.mobs:SetText(t.mobs); d.loot:SetText(t.loot); d.note:SetText(t.note); d.question:SetText(t.question); d.save:SetText(t.save)
+    d.lootLabel:SetText(t.lootLabel)
+    d.statsLabel:SetText(t.continued and 'THIS SESSION' or 'RECORDING')
+    d.cmpShown = t.cmp ~= nil
+    if t.cmp then
+        for i = 1, 4 do
+            local lines = {}
+            for _, rowText in ipairs(t.cmp) do lines[#lines + 1] = rowText[i] end
+            d.cmp[i]:SetText(table.concat(lines, '\n'))
+        end
+    end
     for i, m in ipairs(t.mobRows) do
         local r = mobRow(d, i)
         r.text:SetText(m.text); r.remove.key = m.key; r:Show()
     end
     for i = #t.mobRows + 1, #(d.mobRows or {}) do d.mobRows[i]:Hide(); d.mobRows[i].remove.key = nil end
+    for i, l in ipairs(t.lootRows) do
+        local r = lootRow(d, i)
+        r.data = l
+        if r.icon then try(r.icon, 'SetTexture', itemIcon(l.id)) end
+        r.name:SetText(l.name); r.count:SetText(l.count); r.rate:SetText(l.rate); r.sub:SetText(l.sub)
+        r:Show()
+    end
+    for i = #t.lootRows + 1, #(d.lootRows or {}) do d.lootRows[i]:Hide(); d.lootRows[i].data = nil end
     self:SummaryLayout()
 end
 
@@ -745,19 +990,153 @@ function HUD:SummaryRemove(key)
     end
 end
 
--- Save (with the edited name) or discard the recording shown in the summary.
+-- Later: the window closes, the draft stays (the session window offers to open it again).
+function HUD:SummaryLater()
+    local d = self.summary
+    if not d then return end
+    d.confirmDiscard = nil
+    d:Hide()
+    if self.frame and self.frame:IsShown() then self:Refresh() end
+end
+
+-- Save (with the edited name) or discard the recording shown in the summary. Discard needs
+-- a second click within DISCARD_CONFIRM seconds. A second Save click finds nothing to save.
 function HUD:SummaryChoice(save)
     local d = self.summary
     local farm = d and d.farm
     if not farm then return end
-    d.farm = nil
-    if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = nil end
+    if not save then
+        local now = GetTime and GetTime() or 0
+        if not d.confirmDiscard or now - d.confirmDiscard > HUD.DISCARD_CONFIRM or now < d.confirmDiscard then
+            d.confirmDiscard = now
+            d.discard:SetText('Click again to discard')
+            return
+        end
+    end
+    d.farm, d.confirmDiscard = nil, nil
+    d.discard:SetText('Discard')
     d:Hide()
     local out = DEFAULT_CHAT_FRAME
     if save then
-        local saved = ns.Recorder.SaveDraft(farm, d.name:GetText())
-        if out and saved then out:AddMessage('|cffd9a06bNgcFarm|r: saved custom farm "' .. saved.name .. '".') end
-    elseif out then out:AddMessage('|cffd9a06bNgcFarm|r: recording discarded.') end
+        local before = HUD.DraftBase(farm)
+        local beforeKills = before and (before.killCount or #(before.kills or {})) or 0
+        local saved, how = ns.Recorder.SaveDraft(farm, d.name:GetText())
+        if type(NgcFarmDB) == 'table' and NgcFarmDB.recordDraft == farm then NgcFarmDB.recordDraft = nil end
+        if out and saved then
+            if how == 'merged' then
+                out:AddMessage(string.format('|cffd9a06bNgcFarm|r: saved changes to "%s": %d + %d kills = %d.', saved.name, beforeKills,
+                    farm.killCount or #(farm.kills or {}), saved.killCount or 0))
+            elseif how == 'already' then
+                out:AddMessage('|cffd9a06bNgcFarm|r: this session is already part of "' .. saved.name .. '" - nothing was added twice.')
+            elseif farm.continues then
+                out:AddMessage('|cffd9a06bNgcFarm|r: the continued farm no longer exists; the session was saved as "' .. saved.name .. '".')
+            else out:AddMessage('|cffd9a06bNgcFarm|r: saved custom farm "' .. saved.name .. '".') end
+        end
+    else
+        if type(NgcFarmDB) == 'table' and NgcFarmDB.recordDraft == farm then NgcFarmDB.recordDraft = nil end
+        if out then out:AddMessage('|cffd9a06bNgcFarm|r: recording discarded' .. (farm.continues and ' - the saved farm is unchanged.' or '.')) end
+    end
+    if self.frame and self.frame:IsShown() then self:Refresh() end
+end
+
+-- ---------------------------------------------------------------- continue a saved farm
+-- The session window offers to continue a saved farm when you stand in it (Recorder.Nearby);
+-- with more than one candidate a small list lets you choose (nothing is picked for you).
+function HUD:ContinueFarm(id)
+    local Rec = ns.Recorder
+    if not Rec then return false end
+    if Rec.PendingDraft() then self:ShowRecordSummary(Rec.PendingDraft()); return false end
+    local ok = Rec:Start(id)
+    if self.picker then self.picker:Hide() end
+    self:Refresh()
+    return ok
+end
+
+local function killsOf(farm) return farm.killCount or #(farm.kills or {}) end
+HUD.PICKER_ROWS = 8
+
+function HUD:ShowFarmPicker(list)
+    list = list or (ns.Recorder and ns.Recorder.Nearby(true)) or {}
+    local p = self.picker
+    if not p then
+        p = CreateFrame('Frame', 'NgcFarmFarmPicker', UIParent, 'BackdropTemplate')
+        p:SetFrameStrata('DIALOG'); try(p, 'SetFrameLevel', 60); try(p, 'SetToplevel', true); p:SetClampedToScreen(true)
+        skin(p, {.055, .055, .06, .97}, {.22, .22, .24, 1})
+        p:EnableMouse(true)
+        p.title = label(p, 'Continue which farm?', -10, 12); p.title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+        p.hint = label(p, 'Saved farms here. The session is added to the one you click.', -28, 10); p.hint:SetTextColor(.58, .58, .6)
+        p.close = flatButton(p, 'X', 20); p.close:SetPoint('TOPRIGHT', -6, -6); p.close:SetSize(20, 18)
+        p.close:SetScript('OnClick', function() p:Hide() end)
+        p.rows = {}
+        self.picker = p
+    end
+    local shown = 0
+    for i, m in ipairs(list) do
+        if i > HUD.PICKER_ROWS then break end
+        local b = p.rows[i]
+        if not b then
+            b = flatButton(p, '', 280)
+            b.right = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+            b.right:SetPoint('RIGHT', b, 'RIGHT', -8, 0); b.right:SetWidth(110); b.right:SetJustifyH('RIGHT')
+            b.right:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 10); b.right:SetTextColor(.58, .58, .6)
+            b:SetScript('OnClick', function(self) HUD:ContinueFarm(self.farmID) end)
+            p.rows[i] = b
+        end
+        b.farmID = m.farm.id
+        b:SetText(m.farm.name)
+        b.right:SetText(killsOf(m.farm) .. ' kills  •  ' .. (m.kind == 'area' and (math.floor(m.distance + .5) .. ' yd') or 'zone'))
+        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -(48 + (i - 1) * 26)); b:SetSize(280, 22)
+        b:Show()
+        shown = i
+    end
+    for i = shown + 1, #p.rows do p.rows[i]:Hide(); p.rows[i].farmID = nil end
+    p:SetSize(300, 48 + shown * 26 + 10)
+    p:ClearAllPoints()
+    if self.frame then p:SetPoint('TOPRIGHT', self.frame, 'TOPLEFT', -6, 0) else p:SetPoint('CENTER', UIParent, 'CENTER', 0, 0) end
+    p:Show(); try(p, 'Raise')
+    return p
+end
+
+-- The farm lines of the session window: {line1, line2, button text, action, farmID} or nil.
+-- action: 'continue' (one farm), 'pick' (choose one of several), 'draft' (open the unsaved one).
+function HUD.FarmRow()
+    local Rec = ns.Recorder
+    if not (Rec and Rec.Enabled()) then return nil end
+    local status = Rec.KillStatus()
+    if status then
+        if status.continues and status.farm then
+            return {REC_ICON .. ' |cffd9a06bContinuing|r  ' .. status.farm.name,
+                string.format('%d saved + %d this session = |cffffdb87%d kills|r', status.saved, status.session, status.saved + status.session)}
+        end
+        return {REC_ICON .. ' |cffd9a06bNew farm|r  (recording)', string.format('%d kills this session', status.session)}
+    end
+    local draft = Rec.PendingDraft()
+    if draft then
+        local base = HUD.DraftBase(draft)
+        return {'|cffffc470Unsaved recording|r  ' .. ((base and base.name) or draft.name or ''), 'Not saved yet: save it or discard it.', 'Open save window', 'draft'}
+    end
+    local list = Rec.Nearby()
+    if #list == 0 then return nil end
+    local area = list[1].kind == 'area'
+    if #list == 1 then
+        local f = list[1].farm
+        return {(area and 'Saved farm here: ' or 'Saved farm in this zone: ') .. '|cffececec' .. f.name .. '|r',
+            'my kills: ' .. killsOf(f) .. (area and '' or '  •  zone match only'), 'Continue recording', 'continue', f.id}
+    end
+    local areas = 0
+    for _, m in ipairs(list) do if m.kind == 'area' then areas = areas + 1 end end
+    return {(areas > 0 and (#list .. ' saved farms here') or (#list .. ' saved farms in this zone')),
+        'Choose the one to continue.', 'Continue recording...', 'pick'}
+end
+
+function HUD:FarmAction()
+    local fr = self.frame and self.frame.farmRow
+    if not fr then return end
+    if fr[4] == 'draft' then
+        local d = ns.Recorder.PendingDraft()
+        if d then self:ShowRecordSummary(d) end
+    elseif fr[4] == 'continue' then self:ContinueFarm(fr[5])
+    elseif fr[4] == 'pick' then self:ShowFarmPicker() end
 end
 
 -- Show or hide the window and remember it for the next login / reload.

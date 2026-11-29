@@ -95,6 +95,7 @@ function UI:ItemTooltip(cell)
     end
     if d.stale then lines[#lines+1]='Outdated AH price: over 48 hours old or no timestamp.' end
     if d.price==nil then lines[#lines+1]='Missing price — item excluded from the total.' end
+    for _,line in ipairs(d.dropLines or {}) do lines[#lines+1]=line end
     tooltip(cell,d.item.name,lines)
 end
 
@@ -131,7 +132,8 @@ function UI:FillGroup(group,details,section,total,y,perLoop,unit)
             place(cell.route,8,nameHeight+12)
             local route=d.route=='auction' and 'AH' or 'Vendor'
             cell.route:SetText(d.price==nil and '|cffffa18aMissing price|r' or
-                ((d.route=='auction' and '|cff8bd5ab' or '|cffd9a06b')..route..'|r'..(d.stale and ' |cffffc470outdated price|r' or '')))
+                ((d.route=='auction' and '|cff8bd5ab' or '|cffd9a06b')..route..'|r'..(d.stale and ' |cffffc470outdated price|r' or ''))
+                ..(d.myDrop and ('  '..d.myDrop) or ''))
             local mine,trials
             if not perLoop and ns.Tracker then mine,trials=ns.Tracker.ObservedRate(d.npc,d.item.id,d.section) end
             cell.rate:SetText(perLoop and string.format('%.2f',d.expectedQuantity or 0)
@@ -973,6 +975,8 @@ function UI:FillMembers(row,y)
     local group=panel.members
     group:Show();place(group,0,y)
     local offset=30
+    local names={}
+    for _,member in ipairs(row.members or {}) do names[member.name or '?']=(names[member.name or '?'] or 0)+1 end
     for i,member in ipairs(row.members or {}) do
         local b=group.rows[i]
         if not b then
@@ -994,13 +998,18 @@ function UI:FillMembers(row,y)
         end
         b.spot=member.spot or {id=member.id,name=member.name}
         b:Show();place(b,0,offset)
-        b.title:SetText(b.spot.name..'  [copy link]');b.title:SetHeight(0)
+        -- Two mobs with one name (different NPC ids) stay apart: the id is shown.
+        local twin=row.custom and (names[member.name or '?'] or 0)>1 and type(member.id)=='number' and member.id>0
+        b.title:SetText(b.spot.name..(twin and ('  |cff8f8f94#'..member.id..'|r') or '')..'  [copy link]');b.title:SetHeight(0)
         local height=b.title:GetStringHeight()
         b.title:SetHeight(height+2);place(b.info,8,height+10)
         if row.custom then
             b.remove:Show();b.remove.farmID=row.custom.id;b.remove.key=member.id and member.id~=0 and member.id or member.name
             b.value:SetWidth(250)
-            b.value:SetText(member.kills..' kills')
+            -- My kills of this NPC (saved); while continuing this farm: saved + this session.
+            local live=ns.Recorder.SessionKillsOf(row.custom.id,b.remove.key)
+            b.value:SetText(live>0 and string.format('%d saved + %d this session = |cffd9a06b%d|r',member.kills,live,member.kills+live)
+                or ('|cff8f8f94my kills:|r '..member.kills))
             b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(row.custom.seconds or 0,60))
                 ..(member.seen and string.format('  •  seen %d',member.seen) or ''))
         else
@@ -1018,6 +1027,19 @@ function UI:FillMembers(row,y)
     return y+offset+14
 end
 
+
+-- What the drop chances of a custom farm are based on (and since when).
+function UI.DropScopeText(f,row)
+    local t=ns.Recorder.DropTotals(f.drop)
+    if not f.drop then
+        return '|cff9a9aa0My drop chances: not available - this farm was recorded before NgcFarm 2.12 (its '..(row.routeKills or 0)
+            ..' kills have no loot observations). Continue recording to collect them from now on.|r'
+    end
+    local text=string.format('My drop chances: %d corpses observed%s since %s%s.',t.obs,t.empty>0 and (' ('..t.empty..' with nothing to loot)') or '',stamp(f.drop.since or 0),
+        t.group>0 and ('; '..t.group..' opened in a group are not counted') or '')
+    if t.kills<(row.routeKills or 0) then text=text..string.format(' %d earlier kills have no loot observations.',(row.routeKills or 0)-t.kills) end
+    return '|cff9a9aa0'..text..' Your own sample, not the official drop rate.|r'
+end
 
 -- A recorded custom farm: what was actually killed and looted, valued at current prices.
 function UI:CustomDetails(row)
@@ -1047,7 +1069,8 @@ function UI:CustomDetails(row)
     y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
         math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
         ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
-        ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE),0,y)+8
+        ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE)
+        ..'\n'..UI.DropScopeText(f,row),0,y)+8
     local warnings={}
     if row.missing>0 then warnings[#warnings+1]='Incomplete total: missing prices for '..row.missing..' items.' end
     if row.stale>0 then warnings[#warnings+1]='Outdated AH prices: '..row.stale..' items.' end
@@ -1055,11 +1078,23 @@ function UI:CustomDetails(row)
     if #row.members>0 then y=self:FillMembers(row,y) end
     panel.split:Show()
     y=flow(panel.split,'Value / hour: Vendor '..money(row.vendor)..'  •  AH net '..money(row.auction),0,y)+16
+    -- My drop chance per item (raw counts of the observed corpses; see Recorder.DropTexts).
+    for _,d in ipairs(row.details) do
+        local info=ns.Recorder.DropTexts(d.item.id,f.drop,f,f.items and f.items[d.item.id])
+        d.myDrop=info.short
+        d.dropLines={}
+        for _,line in ipairs(info.lines) do
+            d.dropLines[#d.dropLines+1]=string.format('|cff%02x%02x%02x%s|r',math.floor(line[2]*255),math.floor(line[3]*255),math.floor(line[4]*255),line[1])
+        end
+    end
     y=self:FillGroup(panel.groups.loot,row.details,'loot',row.loot,y,true,'hour')
     panel.spotNote:Show()
     y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
     panel.customExport:Show();place(panel.customExport,230,y);panel.customExport.farmID=f.id
+    local Rec=ns.Recorder
+    panel.customContinue:Show();place(panel.customContinue,390,y);panel.customContinue.farmID=f.id
+    panel.customContinue:SetEnabled((Rec.Enabled() and not Rec.IsRecording()) and true or false)
     y=y+37
     if ns.MobMarkers then
         local ids={}
@@ -1656,6 +1691,22 @@ function UI:CreatePanel()
     panel.customExport=button(panel.content,'Export (share)',0,0,150,function(self) if self.farmID then UI:ExportFarm(self.farmID) end end)
     panel.customExport:SetScript('OnEnter',function(self) tooltip(self,'Export this farm',{'A text code to paste to a friend or your guild; they add it with Import on the Custom tab.'}) end)
     panel.customExport:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    -- Continue recording this farm (a new session added to it on Save changes).
+    panel.customContinue=button(panel.content,'Continue recording',0,0,180,function(self)
+        local Rec=ns.Recorder
+        if not self.farmID or not Rec then return end
+        local out=DEFAULT_CHAT_FRAME
+        if not Rec.Enabled() then if out then out:AddMessage('|cffd9a06bNgcFarm|r: turn on Options → Your data → Record custom farms first.') end return end
+        if Rec.IsRecording() then return end
+        if Rec.PendingDraft() then if ns.SessionHUD then ns.SessionHUD:ShowRecordSummary(Rec.PendingDraft()) end return end
+        if Rec:Start(self.farmID) then
+            if ns.SessionHUD then ns.SessionHUD:SetVisible(true) end
+            UI:Refresh()
+        end
+    end)
+    panel.customContinue:SetScript('OnEnter',function(self) tooltip(self,'Continue recording',{'Records a new session for this farm: its kills, mobs, loot and drop statistics are kept, the new session is added on Save changes (after Stop).',
+        'The session window offers this too when you stand in the farm again. Needs Options → Your data → Record custom farms.'}) end)
+    panel.customContinue:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.waypoint=button(panel.content,'TomTom arrow',0,0,118,function(self)
         local ok,msg=ns.MapOverlay:Waypoint(self.row)
         if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: '..(ok and ('TomTom waypoint set ('..msg..').') or tostring(msg))) end
@@ -1663,7 +1714,7 @@ function UI:CreatePanel()
     panel.waypoint:SetHeight(24)
     panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
     panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    panel.detailWidgets={panel.waypoint,panel.customExport,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
+    panel.detailWidgets={panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
         panel.groups.loot,panel.groups.skin,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.

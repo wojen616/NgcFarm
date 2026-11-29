@@ -7,8 +7,18 @@ local _, ns = ...
 -- kill rate, recorded gold/h and the gold/h the database loot tables predict
 -- for the same mobs. The sample is graded gold / silver / bronze / poor by kills
 -- and recorded time; the better the sample, the more the estimate trusts it.
+--
+-- 2.12: a saved farm can be continued (Continue recording in the session window when you
+-- stand in it again, or on its details page). The new session is a separate increment
+-- (its own session id); Save changes merges the raw counts into the farm once.
+-- Schema 2 (NgcFarmDB.customSchema) adds per farm: killCount (all qualifying kills),
+-- drop (raw loot observations per NPC id: corpses opened, item occurrences and pieces,
+-- Skinning windows, items without a verified source), mergedSessions (ids already merged,
+-- the latest MERGED_SESSIONS), recentGUIDs (corpses of the last RECENT_SECONDS, so a corpse
+-- opened again right after continuing is not a second kill) and uiMap (zone map id).
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15}
+    SPAWN_MERGE = 15, SCHEMA = 2, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
 R.GRADES = {
@@ -28,11 +38,33 @@ local function round(v) return math.floor(v * 10 + .5) / 10 end
 
 function R.Enabled() return type(NgcFarmDB) == 'table' and NgcFarmDB.recording == true end
 
+local function nextID()
+    local id = tonumber(NgcFarmDB.customNextID) or 1
+    NgcFarmDB.customNextID = id + 1
+    return id
+end
+
+-- Schema 2 for a farm saved by an older version: nothing is removed. Its kills stay its
+-- kills (killCount = the recorded kill list); loot observations did not exist, so it gets
+-- no drop statistics (unknown) until a continued session collects them.
+function R.Upgrade(f)
+    if type(f) ~= 'table' then return f end
+    if f.id == nil then f.id = nextID() end
+    if f.killCount == nil then f.killCount = #(type(f.kills) == 'table' and f.kills or {}) end
+    f.schema = R.SCHEMA
+    return f
+end
+
 local function store()
     if type(NgcFarmDB) ~= 'table' then return nil end
     if type(NgcFarmDB.customFarms) ~= 'table' then NgcFarmDB.customFarms = {} end
+    if NgcFarmDB.customSchema ~= R.SCHEMA then
+        for _, f in ipairs(NgcFarmDB.customFarms) do R.Upgrade(f) end
+        NgcFarmDB.customSchema = R.SCHEMA
+    end
     return NgcFarmDB.customFarms
 end
+R.Store = store
 
 local listeners = {}
 function R.OnChange(fn) listeners[#listeners + 1] = fn end
@@ -85,15 +117,55 @@ function R:Begin() end   -- 2.3: recording starts with the Rec button, not with 
 
 local function copy(t) local out = {} for k, v in pairs(t or {}) do out[k] = v end return out end
 
--- Rec button: starts the session too when nothing is running.
-function R:Start()
-    if current or not R.Enabled() or not ns.Session then return false end
+-- Zone map of the player (stable id, not the localized zone name).
+local function uiMap()
+    local api = C_Map
+    local id = api and call(api.GetBestMapForUnit, 'player')
+    return public(id) and type(id) == 'number' and id > 0 and id or nil
+end
+R.PlayerMap = uiMap
+function R.InGroup()
+    local grouped = call(IsInGroup)
+    if public(grouped) and grouped == true then return true end
+    local raid = call(IsInRaid)
+    return public(raid) and raid == true or false
+end
+
+-- A recording not saved or discarded yet (shown in the summary window until you choose).
+function R.PendingDraft()
+    return type(NgcFarmDB) == 'table' and type(NgcFarmDB.recordDraft) == 'table' and NgcFarmDB.recordDraft or nil
+end
+
+function R.NewSessionID()
+    local n = (tonumber(NgcFarmDB.customNextSession) or 0) + 1
+    NgcFarmDB.customNextSession = n
+    return ('S%d-%d'):format(call(time) or 0, n)
+end
+
+-- Rec button: starts the session too when nothing is running. farmID: continue that saved
+-- farm (a new session that is merged into it on Save changes). Refused while a recording
+-- waits in the summary window (save or discard it first) - two drafts never compete.
+function R:Start(farmID)
+    if current or not R.Enabled() or not ns.Session or R.PendingDraft() then return false end
+    local base = farmID ~= nil and R.Get(farmID) or nil
+    if farmID ~= nil and not base then return false end
     local S = ns.Session
     if not S.IsRunning() then S.Start(not S.IsPaused()) end
     local s = session()
     if not s then return false end
     current = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
-        itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s}
+        itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s,
+        corpses = {}, corpseCount = 0, skins = {}, skinCount = 0, deaths = {}, seenAt = {}, prior = {},
+        sessionID = R.NewSessionID(), uiMap = uiMap(), continues = base and base.id or nil}
+    if base then
+        -- Corpses of the farm's last sessions (still lying around) are no new kills or observations.
+        local now, keep = call(time) or 0, R.RECENT_SECONDS
+        for guid, t in pairs(type(base.recentGUIDs) == 'table' and base.recentGUIDs or {}) do
+            if type(t) == 'number' and now - t <= keep then current.prior[guid] = true; current.seen[guid] = true end
+        end
+        current.zone = current.zone or base.zone
+        if base.map ~= nil then current.map = base.map end
+    end
     -- The session is now a custom farm: no chosen farm is attached to it.
     s.spot, s.mode = nil, 'custom'
     self:Sample()
@@ -114,21 +186,33 @@ function R.RefreshViews()
     end
 end
 
--- Stop saves the farm and ends the farming session as well (the recording is the
--- farm; History gets it as a custom session). keepSession: only the recording stops.
--- ask (your own Stop): the farm is not stored yet; a summary window asks to save it
--- (with an editable name) or discard it. Returns the farm (stored or draft).
-function R:Stop(keepSession, ask)
+-- Stop ends the recording and the farming session as well (the recording is the farm;
+-- History gets it as a custom session). keepSession: only the recording stops.
+-- Stopping never stores anything by itself: the recording becomes a draft
+-- (NgcFarmDB.recordDraft, kept over /reload and logout) and the summary window asks to
+-- save it (a new farm, or Save changes for a continued farm) or to discard it.
+-- ask: show the summary now (your own Stop; also a new session or reset while recording).
+-- quiet (logout / reload): only keep the draft; the summary comes back after login.
+-- Without the session window (headless use) the farm is stored as before.
+-- Returns the draft (or the stored farm).
+function R:Stop(keepSession, ask, quiet)
     if not current then return nil end
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
-    local summary = ask and ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    local hud = ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
+    local summary = (ask or quiet or current.continues) and hud
     R.LearnRespawns(current.kills)        -- respawn timers are learned whether or not the farm is saved
     local farm
     if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
+    local continued = current.continues
     current = nil
     if summary and farm then
         if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+        if quiet then
+            farm.recovered = true
+            if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = farm end
+            return farm
+        end
         changed()
         R.RefreshViews()
         local S = ns.Session
@@ -138,8 +222,9 @@ function R:Stop(keepSession, ask)
         ns.SessionHUD:ShowRecordSummary(farm)
         return farm
     end
-    if summary and DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: nothing was recorded (no kills, mobs nearby or loot) - no farm saved.')
+    if summary and DEFAULT_CHAT_FRAME and not quiet then
+        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: nothing was recorded (no kills, mobs nearby or loot) - '
+            .. (continued and 'the farm is unchanged.' or 'no farm saved.'))
     end
     if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
     -- The saved farm becomes the chosen one (nothing saved: the previous choice returns).
@@ -165,8 +250,11 @@ function R.LiveRow()
         if same or (liveAt and now >= liveAt and now - liveAt < 2) then return live end
     end
     local first = current.kills[1] and current.kills[1].name
-    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
-        custom = {map = current.map, spawns = R.SpawnPoints(current.kills, current.sightings)},
+    local base = current.continues and R.Get(current.continues)
+    local spawns = R.SpawnPoints(current.kills, current.sightings)
+    if base then spawns = R.MergeSpawns(base.spawns, spawns) end          -- the farm so far and what is new
+    live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (base and base.name) or (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
+        custom = {map = current.map, spawns = spawns},
         killCount = #current.kills, sightingCount = #current.sightings}
     liveAt = now
     return live
@@ -228,8 +316,62 @@ function R:RecordKill(key, id, name, byGUID)
         end
     end
     rec.seen[key] = true
+    if byGUID and rec.seenAt and type(key) == 'string' and (key:find('^Creature%-') or key:find('^Vehicle%-')) then rec.seenAt[key] = call(time) or 0 end
     rec.kills[#rec.kills + 1] = {id = id or 0, name = name, t = now,
         x = onMap and round(x) or nil, y = onMap and round(y) or nil}
+    return true
+end
+
+-- Loot observations (for your own drop chances). A corpse is observed once, at the first
+-- loot window that lists it as a source (GetLootSourceInfo: area loot names the corpse of
+-- every slot and its quantity, so nothing is guessed from the last kill). Opening it again
+-- adds nothing: the first window had its whole contents. Kinds:
+--   loot  - opened while not in a group: counts for the drop chances;
+--   group - opened in a group (someone else may have looted part of it): items count as
+--           received, the corpse does not count as an observation;
+--   empty - a kill of yours (nameplate death, solo) with nothing to loot: Skinning it
+--           without a corpse window before, or the client said it has no loot. It counts
+--           as an observation with no items; looting it later turns it into "loot".
+-- Skinning windows are kept apart (skin observations), corpses of a continued farm's last
+-- sessions (prior) are ignored.
+local function itemsCopy(items) local out = {} for id, n in pairs(items or {}) do out[id] = n end return out end
+function R:Observe(guid, npc, items, skin, grouped)
+    local rec = current
+    if not rec or type(guid) ~= 'string' or not npc or rec.prior[guid] then return false end
+    if skin then
+        if rec.skins[guid] or rec.skinCount >= R.MAX_KILLS then return false end
+        rec.skins[guid] = {npc = npc, items = itemsCopy(items)}
+        rec.skinCount = rec.skinCount + 1
+        if not rec.corpses[guid] and not grouped and rec.deaths[guid] and rec.corpseCount < R.MAX_KILLS then
+            rec.corpses[guid] = {npc = npc, kind = 'empty', items = {}}
+            rec.corpseCount = rec.corpseCount + 1
+        end
+        return true
+    end
+    local c = rec.corpses[guid]
+    if c then
+        if c.kind == 'empty' then          -- it had loot after all: the first real window decides
+            c.kind, c.items = grouped and 'group' or 'loot', itemsCopy(items)
+            return true
+        end
+        return false
+    end
+    if rec.corpseCount >= R.MAX_KILLS then return false end
+    rec.corpses[guid] = {npc = npc, kind = grouped and 'group' or 'loot', items = itemsCopy(items)}
+    rec.corpseCount = rec.corpseCount + 1
+    return true
+end
+
+-- A kill of yours seen dying (solo): if the client says the corpse has nothing to loot, it
+-- is an observation without items (checked a moment later, when the loot flag is set).
+function R:CheckEmpty(guid, npc, rec)
+    rec = rec or current
+    if rec ~= current or not rec or rec.corpses[guid] or rec.prior[guid] or type(CanLootUnit) ~= 'function' then return false end
+    local ok, hasLoot = pcall(CanLootUnit, guid)
+    if not ok or not public(hasLoot) or hasLoot ~= false then return false end
+    if rec.corpseCount >= R.MAX_KILLS then return false end
+    rec.corpses[guid] = {npc = npc, kind = 'empty', items = {}}
+    rec.corpseCount = rec.corpseCount + 1
     return true
 end
 
@@ -265,7 +407,13 @@ end
 function R:OnLoot()
     if not (current and running()) then return end
     local M = ns.MobMarkers
+    local T = ns.Tracker
+    -- A window right after a Skinning cast is Skinning, not corpse loot: no kill by itself
+    -- (anyone may skin a looted corpse) unless nameplate deaths cannot be seen at all.
+    local skin = T and T.SkinCastRecent and T.SkinCastRecent() or false
+    local grouped = R.InGroup()
     local found = false
+    local corpses = {}                       -- guid -> {npc, items} of this window
     local count = call(GetNumLootItems) or 0
     for slot = 1, (public(count) and tonumber(count) or 0) do
         local sources = {call(GetLootSourceInfo, slot)}
@@ -282,20 +430,26 @@ function R:OnLoot()
                 found = true
                 local id = M and M:NPCID(guid)
                 if id then
-                    local quantity = sources[i + 1]
-                    self:LootFrom(guid, id, itemID, coins or (public(quantity) and tonumber(quantity)) or 1, coins ~= nil)
+                    local quantity = public(sources[i + 1]) and tonumber(sources[i + 1]) or 1
+                    self:LootFrom(guid, id, itemID, coins or quantity, coins ~= nil)
+                    local c = corpses[guid] or {npc = id, items = {}}
+                    corpses[guid] = c
+                    if itemID then c.items[itemID] = (c.items[itemID] or 0) + quantity end
                     local name = npcName(id)
                     if not name then
                         local targetGUID = call(UnitGUID, 'target')
                         local targetName = call(UnitName, 'target')
                         if public(targetGUID) and targetGUID == guid and public(targetName) then name = targetName end
                     end
-                    self:RecordKill(guid, id, name, true)
+                    if not skin or not current.deathTracking then self:RecordKill(guid, id, name, true) end
                 end
             end
         end
     end
-    if found or current.deathTracking then return end
+    for guid, c in pairs(corpses) do self:Observe(guid, c.npc, c.items, skin, grouped) end
+    if found then return end
+    current.hiddenWindows = (current.hiddenWindows or 0) + 1      -- loot without a readable source
+    if current.deathTracking or skin then return end
     local name = call(UnitName, 'target')
     if not (public(name) and type(name) == 'string') or call(UnitIsDead, 'target') ~= true then return end
     local guid = call(UnitGUID, 'target')
@@ -367,6 +521,12 @@ function R:CheckDeath(unit)
     local guid = call(UnitGUID, unit)
     local readable = type(guid) == 'string' and public(guid)
     rec.deathTracking = true
+    if readable and not rec.prior[guid] then
+        rec.deaths[guid] = true
+        if not R.InGroup() and type(CanLootUnit) == 'function' and C_Timer and type(C_Timer.After) == 'function' then
+            pcall(C_Timer.After, R.EMPTY_CHECK, function() R:CheckEmpty(guid, id, rec) end)
+        end
+    end
     return self:RecordKill(readable and guid or ('dead:' .. unit .. ':' .. tostring(call(GetTime) or 0)), id,
         public(name) and type(name) == 'string' and name or npcName(id), true)
 end
@@ -509,21 +669,366 @@ function R.Build(rec, s)
         -- Kept compact for SavedVariables: kills (id, name, x, y) and spawn points; the
         -- path and the raw sightings are summarised (walked yards, sighting count).
         kills = R.CompactKills(rec.kills), walked = R.PathLength(rec.path), npcs = npcList, items = items, sightingCount = #rec.sightings,
-        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings), mobLoot = R.MobLoot(rec)}
+        spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings), mobLoot = R.MobLoot(rec),
+        schema = R.SCHEMA, killCount = #rec.kills, sessionID = rec.sessionID, continues = rec.continues,
+        uiMap = rec.uiMap, drop = rec.corpses and R.DropStats(rec, items) or nil, recentGUIDs = R.RecentGUIDs(rec.seenAt)}
+    if rec.continues then
+        local base = R.Get(rec.continues)
+        farm.name = base and base.name or farm.name
+    end
     return farm
+end
+
+local function npcKeyOf(id, name) return id and id ~= 0 and id or name end
+
+-- Raw drop counts of one recording (see R:Observe). gained: items received while recording.
+--   kills[npc]            qualifying kills (nameplate death of a mob you fought, or its corpse opened)
+--   loot.obs[npc]         corpses observed (opened solo, or confirmed empty)
+--   loot.empty[npc]       of those, empty ones
+--   loot.hits[npc][item]  {corpses with the item, pieces}
+--   skin.obs / skin.hits  the same for Skinning windows
+--   loose[item]           pieces received with no observed corpse (chests, quests, group loot,
+--                         hidden sources, Skinning without a readable corpse ...)
+--   group                 corpses opened in a group (not observations)
+function R.DropStats(rec, gained)
+    local d = {v = 1, since = rec.startedAt or call(time) or 0, kills = {}, loot = {obs = {}, empty = {}, hits = {}},
+        skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = rec.hiddenWindows or 0}
+    for _, k in ipairs(rec.kills or {}) do
+        local key = npcKeyOf(k.id, k.name)
+        d.kills[key] = (d.kills[key] or 0) + 1
+    end
+    local offered = {}
+    local function add(section, c)
+        section.obs[c.npc] = (section.obs[c.npc] or 0) + 1
+        local hits = section.hits[c.npc] or {}
+        section.hits[c.npc] = hits
+        for id, n in pairs(c.items) do
+            local h = hits[id] or {0, 0}
+            h[1], h[2] = h[1] + 1, h[2] + n
+            hits[id] = h
+        end
+        if not next(hits) then section.hits[c.npc] = nil end
+    end
+    for _, c in pairs(rec.corpses or {}) do
+        for id, n in pairs(c.items) do offered[id] = (offered[id] or 0) + n end
+        if c.kind == 'group' then d.group = d.group + 1
+        else
+            add(d.loot, c)
+            if c.kind == 'empty' then d.loot.empty[c.npc] = (d.loot.empty[c.npc] or 0) + 1 end
+        end
+    end
+    for _, c in pairs(rec.skins or {}) do
+        for id, n in pairs(c.items) do offered[id] = (offered[id] or 0) + n end
+        add(d.skin, c)
+    end
+    for id, n in pairs(gained or {}) do
+        local extra = n - (offered[id] or 0)
+        if extra > 0 then d.loose[id] = extra end
+    end
+    return d
+end
+
+-- GUIDs of corpses counted lately (each with the time), the newest RECENT_GUIDS.
+function R.RecentGUIDs(seenAt, base)
+    local list = {}
+    local now = call(time) or 0
+    for _, src in ipairs({base or {}, seenAt or {}}) do
+        for guid, t in pairs(src) do
+            if type(guid) == 'string' and type(t) == 'number' and now - t <= R.RECENT_SECONDS then list[#list + 1] = {guid, t} end
+        end
+    end
+    table.sort(list, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+    local out = {}
+    for i = 1, math.min(#list, R.RECENT_GUIDS) do out[list[i][1]] = math.max(out[list[i][1]] or 0, list[i][2]) end
+    return next(out) and out or nil
+end
+
+-- Your observed chance of an item: {rate, hits, obs, pieces} from raw counts (never above 100%).
+-- npc: one NPC id; nil: the mix of every observed mob of the farm. section: 'loot' or 'skin'.
+function R.DropRate(drop, itemID, npc, section)
+    local s = type(drop) == 'table' and drop[section or 'loot']
+    if type(s) ~= 'table' then return nil end
+    local obs, hits, pieces = 0, 0, 0
+    for key, n in pairs(s.obs or {}) do
+        if npc == nil or key == npc then
+            obs = obs + n
+            local h = s.hits and s.hits[key] and s.hits[key][itemID]
+            if h then hits, pieces = hits + h[1], pieces + h[2] end
+        end
+    end
+    if obs <= 0 then return nil end
+    hits = math.min(hits, obs)
+    return {rate = hits / obs, hits = hits, obs = obs, pieces = pieces, small = obs < R.SMALL_SAMPLE}
+end
+
+-- NPC ids that dropped the item in your observations (most occurrences first).
+function R.DropSources(drop, itemID, section)
+    local s = type(drop) == 'table' and drop[section or 'loot']
+    local out = {}
+    for npc, items in pairs(type(s) == 'table' and s.hits or {}) do
+        if items[itemID] then out[#out + 1] = npc end
+    end
+    table.sort(out, function(a, b)
+        local ha, hb = s.hits[a][itemID][1], s.hits[b][itemID][1]
+        if ha ~= hb then return ha > hb end
+        return tostring(a) < tostring(b)
+    end)
+    return out
+end
+
+function R.DropTotals(drop)
+    local t = {obs = 0, empty = 0, skin = 0, group = 0, hidden = 0, kills = 0}
+    if type(drop) ~= 'table' then return t end
+    for _, n in pairs(drop.loot and drop.loot.obs or {}) do t.obs = t.obs + n end
+    for _, n in pairs(drop.loot and drop.loot.empty or {}) do t.empty = t.empty + n end
+    for _, n in pairs(drop.skin and drop.skin.obs or {}) do t.skin = t.skin + n end
+    for _, n in pairs(drop.kills or {}) do t.kills = t.kills + n end
+    t.group, t.hidden = drop.group or 0, drop.hidden or 0
+    return t
+end
+
+local function pct(rate) return string.format('%.1f%%', rate * 100) end
+local function amount(n) return (n % 1 == 0) and tostring(n) or string.format('%.1f', n) end
+R.Percent = pct
+local function npcNameOf(farm, key)
+    for _, list in ipairs({farm and farm.npcs or {}, farm and farm.seen or {}}) do
+        for _, n in ipairs(list) do if (n.id ~= 0 and n.id or n.name) == key then return n.name end end
+    end
+    local npc = type(key) == 'number' and ns.RouteData and ns.RouteData.npcs and ns.RouteData.npcs[key]
+    return npc and npc.name or tostring(key)
+end
+
+-- "My drop chance" of one item (save window and details page): the text for the row, the second line and tooltip lines.
+-- drop: the raw counts the rate is computed from (after saving, for a continued farm).
+function R.DropTexts(itemID, drop, farm, received, parts)
+    local sources = R.DropSources(drop, itemID, 'loot')
+    local section, npc = 'loot', nil
+    if #sources == 0 then
+        local skin = R.DropSources(drop, itemID, 'skin')
+        if #skin > 0 then section, sources = 'skin', skin end
+    end
+    if #sources == 1 then npc = sources[1] end
+    local r = #sources > 0 and R.DropRate(drop, itemID, npc, section) or nil
+    local loose = type(drop) == 'table' and drop.loose and drop.loose[itemID] or 0
+    local out = {lines = {}}
+    local what = section == 'skin' and 'Skinning' or 'corpses'
+    if r then
+        out.rate = string.format('%s — %d/%d obs. • %s pcs', pct(r.rate), r.hits, r.obs, amount(r.pieces))
+        out.sub = (npc and npcNameOf(farm, npc) or ('mix of ' .. #sources .. ' observed mobs'))
+            .. (section == 'skin' and '  •  Skinning' or '') .. (r.small and '  •  small sample' or '')
+        out.small = r.small
+        out.short = (r.small and '|cff9a9aa0' or '|cff8bd5ab') .. string.format('my drop %s (%d/%d)', pct(r.rate), r.hits, r.obs) .. '|r'
+    elseif loose > 0 then
+        out.rate = '|cff8f8f94— source not verified|r'
+        out.sub = 'no observed corpse had it'
+    else
+        out.rate = '|cff8f8f94—|r'
+        out.sub = 'no loot observations'
+    end
+    local L = out.lines
+    L[#L + 1] = {'My drop chance = corpses with at least one / corpses observed. Your own observation, not the game\'s official drop rate.', .8, .8, .8}
+    if r then
+        L[#L + 1] = {string.format('%s: %d of %d observed %s had it (%s), %s pieces in all.', npc and npcNameOf(farm, npc) or 'Mix of the observed mobs',
+            r.hits, r.obs, what, pct(r.rate), amount(r.pieces)), 1, 1, 1}
+        if not npc then
+            L[#L + 1] = {'Several mobs dropped it: the rate is for the mix of every observed mob of this farm (all of their corpses).', .8, .8, .8}
+            for _, id in ipairs(sources) do
+                local one = R.DropRate(drop, itemID, id, section)
+                if one then L[#L + 1] = {string.format('  %s: %s (%d/%d)', npcNameOf(farm, id), pct(one.rate), one.hits, one.obs), .75, .9, .75} end
+            end
+        end
+        L[#L + 1] = {string.format('Pieces per observed corpse: %.2f (an amount, not a chance).', r.pieces / r.obs), .8, .8, .8}
+        if r.small then L[#L + 1] = {'Small sample (under ' .. R.SMALL_SAMPLE .. ' observations): a rough hint only.', 1, .8, .5} end
+    end
+    if parts then
+        for _, p in ipairs(parts) do
+            local one = p.drop and (npc and R.DropRate(p.drop, itemID, npc, section) or R.DropRate(p.drop, itemID, nil, section))
+            L[#L + 1] = {p.label .. ': ' .. (one and string.format('%d/%d (%s)', one.hits, one.obs, pct(one.rate)) or (p.drop and '0 observations' or 'unknown (no loot observations)')), .62, .82, 1}
+        end
+        L[#L + 1] = {'Raw counts are added, then the percentage is computed again.', .6, .6, .62}
+    end
+    if received then L[#L + 1] = {'Received while recording: ' .. amount(received) .. (loose > 0 and (' (' .. amount(loose) .. ' from no observed corpse: chests, quests, group loot, hidden sources)') or ''), .8, .8, .8} end
+    L[#L + 1] = {'Observed corpses: loot windows you opened alone while recording (area loot is split per corpse by the game), and kills of yours with nothing to loot. Not counted: kills you did not loot, corpses opened in a group, chests, quest rewards.', .6, .6, .62}
+    return out
+end
+
+-- ------------------------------------------------------------------ merging a continued session
+local function addCounts(a, b)
+    local out = {}
+    for k, v in pairs(a or {}) do out[k] = v end
+    for k, v in pairs(b or {}) do out[k] = (out[k] or 0) + v end
+    return out
+end
+local function mergeHits(a, b)
+    local out = {}
+    for _, src in ipairs({a or {}, b or {}}) do
+        for npc, items in pairs(src) do
+            local dst = out[npc] or {}
+            out[npc] = dst
+            for id, h in pairs(items) do
+                local x = dst[id] or {0, 0}
+                dst[id] = {x[1] + (h[1] or 0), x[2] + (h[2] or 0)}
+            end
+        end
+    end
+    return out
+end
+-- Raw counts are added; percentages are always computed again from the sums.
+function R.MergeDrop(a, b)
+    if type(a) ~= 'table' then
+        if type(b) ~= 'table' then return nil end
+        a = {v = 1, since = b.since, kills = {}, loot = {obs = {}, empty = {}, hits = {}}, skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}
+    end
+    if type(b) ~= 'table' then return a end
+    return {v = 1, since = math.min(a.since or b.since or 0, b.since or a.since or 0),
+        kills = addCounts(a.kills, b.kills),
+        loot = {obs = addCounts(a.loot and a.loot.obs, b.loot and b.loot.obs), empty = addCounts(a.loot and a.loot.empty, b.loot and b.loot.empty),
+            hits = mergeHits(a.loot and a.loot.hits, b.loot and b.loot.hits)},
+        skin = {obs = addCounts(a.skin and a.skin.obs, b.skin and b.skin.obs), hits = mergeHits(a.skin and a.skin.hits, b.skin and b.skin.hits)},
+        loose = addCounts(a.loose, b.loose), group = (a.group or 0) + (b.group or 0), hidden = (a.hidden or 0) + (b.hidden or 0)}
+end
+
+-- Spawn points of two lists: points of one NPC within SPAWN_MERGE yards are one point
+-- (position weighted by kills).
+function R.MergeSpawns(a, b)
+    local out, byNpc, merge = {}, {}, R.SPAWN_MERGE ^ 2
+    local function add(p)
+        if type(p) ~= 'table' or not p.x then return end
+        local key = tostring(p.id) .. '' .. tostring(p.name)
+        local group = byNpc[key]
+        if not group then group = {}; byNpc[key] = group end
+        for _, q in ipairs(group) do
+            if (q.x - p.x) ^ 2 + (q.y - p.y) ^ 2 <= merge then
+                local k1, k2 = q.kills or 0, p.kills or 0
+                if k1 + k2 > 0 then q.x, q.y = round((q.x * k1 + p.x * k2) / (k1 + k2)), round((q.y * k1 + p.y * k2) / (k1 + k2)) end
+                q.kills = k1 + k2
+                local seen = (q.seen or 0) + (p.seen or 0)
+                q.seen = seen > 0 and seen or nil
+                return
+            end
+        end
+        local q = {id = p.id, name = p.name, x = p.x, y = p.y, kills = p.kills or 0, seen = p.seen}
+        out[#out + 1] = q
+        group[#group + 1] = q
+    end
+    for _, p in ipairs(a or {}) do add(p) end
+    for _, p in ipairs(b or {}) do add(p) end
+    return out
+end
+
+local function mergeNpcList(a, b)
+    local byKey, list = {}, {}
+    for _, src in ipairs({a or {}, b or {}}) do
+        for _, n in ipairs(src) do
+            local key = npcKeyOf(n.id, n.name)
+            local e = byKey[key]
+            if not e then e = {id = n.id, name = n.name, count = 0}; byKey[key] = e; list[#list + 1] = e end
+            if (e.name == nil or e.name == '?') and n.name then e.name = n.name end
+            e.count = e.count + (n.count or 0)
+        end
+    end
+    table.sort(list, function(x, y) if x.count ~= y.count then return x.count > y.count end return tostring(x.name) < tostring(y.name) end)
+    return list
+end
+
+local function mergeMobLoot(a, b)
+    if type(a) ~= 'table' and type(b) ~= 'table' then return nil end
+    local out = {}
+    for _, src in ipairs({a or {}, b or {}}) do
+        for npc, e in pairs(src) do
+            local dst = out[npc] or {items = {}, coins = 0}
+            out[npc] = dst
+            for id, n in pairs(e.items or {}) do dst.items[id] = (dst.items[id] or 0) + n end
+            dst.coins = dst.coins + (e.coins or 0)
+        end
+    end
+    return out
+end
+
+-- The farm after merging a continued session (delta, from R.Build) into it: a new table,
+-- the stored farm is not touched (the save window previews it; Save copies it over).
+function R.Merged(base, delta)
+    local out = {}
+    for k, v in pairs(base) do out[k] = v end
+    local baseKills = base.killCount or #(base.kills or {})
+    out.killCount = baseKills + (delta.killCount or #(delta.kills or {}))
+    out.seconds = (base.seconds or 0) + (delta.seconds or 0)
+    out.xp = (base.xp or 0) + (delta.xp or 0)
+    out.coins = (base.coins or 0) + (delta.coins or 0)
+    out.walked = (base.walked or 0) + (delta.walked or 0)
+    out.sightingCount = (base.sightingCount or 0) + (delta.sightingCount or 0)
+    local kills = {}
+    for _, k in ipairs(base.kills or {}) do kills[#kills + 1] = k end
+    for _, k in ipairs(delta.kills or {}) do kills[#kills + 1] = k end
+    while #kills > R.MAX_STORED_KILLS do table.remove(kills, 1) end      -- positions only; the counts stay
+    out.kills = kills
+    out.npcs = mergeNpcList(base.npcs, delta.npcs)
+    out.seen = mergeNpcList(base.seen, delta.seen)
+    out.spawns = R.MergeSpawns(base.spawns, delta.spawns)
+    out.items = addCounts(base.items, delta.items)
+    out.mobLoot = mergeMobLoot(base.mobLoot, delta.mobLoot)
+    out.drop = R.MergeDrop(base.drop, delta.drop)
+    out.zone = base.zone or delta.zone
+    if out.map == nil then out.map = delta.map end
+    out.uiMap = base.uiMap or delta.uiMap
+    out.sessions = (base.sessions or 1) + 1
+    out.updated = call(time) or 0
+    local merged = {}
+    for _, id in ipairs(base.mergedSessions or {}) do merged[#merged + 1] = id end
+    if delta.sessionID then merged[#merged + 1] = delta.sessionID end
+    while #merged > R.MERGED_SESSIONS do table.remove(merged, 1) end
+    out.mergedSessions = merged
+    out.recentGUIDs = R.RecentGUIDs(delta.recentGUIDs, base.recentGUIDs)
+    out.schema = R.SCHEMA
+    return out
+end
+
+function R.WasMerged(farm, sessionID)
+    if type(farm) ~= 'table' or sessionID == nil then return false end
+    for _, id in ipairs(farm.mergedSessions or {}) do if id == sessionID then return true end end
+    return false
+end
+
+-- Save changes: merge a continued session into its farm once. Returns the farm and
+-- 'merged', 'already' (this session was merged before: nothing added twice) or 'new'
+-- (the farm was deleted meanwhile: the session is stored as a farm of its own).
+function R.CommitChanges(delta, name)
+    if type(delta) ~= 'table' or not delta.continues then return nil end
+    local base = R.Get(delta.continues)
+    if not base then
+        local farm = {}
+        for k, v in pairs(delta) do farm[k] = v end
+        farm.continues = nil
+        return R.Commit(farm, name), 'new'
+    end
+    if R.WasMerged(base, delta.sessionID) then return base, 'already' end
+    local merged = R.Merged(base, delta)
+    if type(name) == 'string' then
+        name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
+        if name ~= '' then merged.name = name end
+    end
+    for k in pairs(base) do if merged[k] == nil then base[k] = nil end end
+    for k, v in pairs(merged) do base[k] = v end
+    return base, 'merged'
 end
 
 -- Store a built farm under a new id (name: trimmed, at most 48 characters, never empty).
 function R.Commit(farm, name)
     local farms = store()
     if type(farm) ~= 'table' or not farms then return nil end
+    -- The same recording is never stored twice (a second click, the window opened again).
+    if farm.sessionID then
+        for _, f in ipairs(farms) do if R.WasMerged(f, farm.sessionID) then return f end end
+    end
     if type(name) == 'string' then
         name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
         if name ~= '' then farm.name = name end
     end
-    local id = (tonumber(NgcFarmDB.customNextID) or 1)
-    NgcFarmDB.customNextID = id + 1
-    farm.id = id
+    farm.id = nextID()
+    farm.continues, farm.recovered = nil, nil
+    if farm.sessionID then farm.mergedSessions = {farm.sessionID} end
+    if farm.killCount == nil then farm.killCount = #(farm.kills or {}) end
+    farm.schema = R.SCHEMA
     farms[#farms + 1] = farm
     -- No limit and nothing deleted automatically: past WARN_FARMS only a reminder that every farm
     -- is loaded at login and /reload (delete the ones you do not need on the Custom tab).
@@ -558,19 +1063,24 @@ function R.SizeText(bytes)
 end
 
 function R:Save(rec, s)
-    return R.Commit(R.Build(rec, s))
+    local farm = R.Build(rec, s)
+    if farm and farm.continues then return (R.CommitChanges(farm)) end
+    return R.Commit(farm)
 end
 
--- Saving a farm from the summary window: store it, select it, redraw.
+-- Saving a recording from the summary window: store it (a new farm, or the changes merged
+-- into the continued farm), select it, redraw. Returns the farm and how it was saved.
 function R.SaveDraft(farm, name)
-    local saved = R.Commit(farm, name)
+    local saved, how
+    if type(farm) == 'table' and farm.continues then saved, how = R.CommitChanges(farm, name)
+    else saved, how = R.Commit(farm, name), 'new' end
     -- The recorded session is already in the history: give it the farm's name.
     local last = saved and ns.History and ns.History.List()[1]
     if last and last.mode == 'custom' and not last.spot then last.spot = saved.name end
     if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
     changed()
     R.RefreshViews()
-    return saved
+    return saved, how
 end
 
 -- Take one mob out of a recorded farm (from the summary before saving or from the
@@ -585,9 +1095,27 @@ function R.RemoveNPC(farm, key)
     local total, removed = #kills, 0
     for _, k in ipairs(kills) do if npcKey(k) == key then removed = removed + 1 end end
     local listed = false
-    for _, n in ipairs(farm.npcs or {}) do if npcKey(n) == key then listed = true end end
+    for _, n in ipairs(farm.npcs or {}) do
+        if npcKey(n) == key then
+            listed = true
+            -- A continued farm keeps the kill counts in npcs / killCount (the position list is capped).
+            if farm.killCount then removed = math.max(removed, n.count or 0) end
+        end
+    end
     for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
     if removed == 0 and not listed then return false end
+    if farm.killCount then total = math.max(total, farm.killCount); farm.killCount = math.max(0, farm.killCount - removed) end
+    local drop = farm.drop
+    if type(drop) == 'table' then                                -- its observations go too
+        if drop.kills then drop.kills[key] = nil end
+        for _, section in ipairs({drop.loot, drop.skin}) do
+            if type(section) == 'table' then
+                if section.obs then section.obs[key] = nil end
+                if section.empty then section.empty[key] = nil end
+                if section.hits then section.hits[key] = nil end
+            end
+        end
+    end
     local exact = type(farm.mobLoot) == 'table' and farm.mobLoot[key]
     if exact then
         -- Loot recorded per corpse: take exactly what this mob dropped.
@@ -712,7 +1240,7 @@ local function parse(text, pos, depth)
 end
 
 local EXPORT_FIELDS = {'name', 'zone', 'map', 'seconds', 'xp', 'coins', 'started', 'walked', 'sightingCount',
-    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs'}
+    'kills', 'npcs', 'items', 'spawns', 'seen', 'mobLoot', 'removedNPCs', 'killCount', 'uiMap', 'drop', 'sessions'}
 function R.Export(farm)
     if type(farm) ~= 'table' then return nil end
     local copy = {}
@@ -757,7 +1285,40 @@ function R.Import(text)
             mobLoot[key] = {items = its, coins = num(e.coins, 0, 1e9) or 0}
         end
     end
+    -- Drop statistics: raw counts only, every number checked (a hit never above its corpses).
+    local drop
+    if type(data.drop) == 'table' then
+        local function counts(t)
+            local out = {}
+            for k, n in pairs(type(t) == 'table' and t or {}) do
+                if (num(k, 1, 1e7) or str(k)) and num(n, 0, 1e6) then out[k] = n end
+            end
+            return out
+        end
+        local function hits(t, obs)
+            local out = {}
+            for npc, items in pairs(type(t) == 'table' and t or {}) do
+                if obs[npc] and type(items) == 'table' then
+                    local its = {}
+                    for id, h in pairs(items) do
+                        if num(id, 1, 1e7) and type(h) == 'table' and num(h[1], 0, 1e6) and num(h[2], 0, 1e7) then
+                            its[id] = {math.min(h[1], obs[npc]), h[2]}
+                        end
+                    end
+                    if next(its) then out[npc] = its end
+                end
+            end
+            return out
+        end
+        local d, loot, skin = data.drop, type(data.drop.loot) == 'table' and data.drop.loot or {}, type(data.drop.skin) == 'table' and data.drop.skin or {}
+        local lootObs, skinObs = counts(loot.obs), counts(skin.obs)
+        drop = {v = 1, since = num(d.since, 0, 4e9) or 0, kills = counts(d.kills),
+            loot = {obs = lootObs, empty = counts(loot.empty), hits = hits(loot.hits, lootObs)},
+            skin = {obs = skinObs, hits = hits(skin.hits, skinObs)}, loose = counts(d.loose),
+            group = num(d.group, 0, 1e6) or 0, hidden = num(d.hidden, 0, 1e6) or 0}
+    end
     local farm = {name = str(data.name) or 'Imported farm', zone = str(data.zone), map = num(data.map, 0, 1e5),
+        uiMap = num(data.uiMap, 1, 1e6), drop = drop, sessions = num(data.sessions, 1, 1e5),
         seconds = num(data.seconds, 1, 1e7) or 60, xp = num(data.xp, 0, 1e9) or 0, coins = num(data.coins, 0, 1e10) or 0,
         started = num(data.started, 0, 4e9) or 0, created = call(time) or 0, walked = num(data.walked, 0, 1e8) or 0,
         sightingCount = num(data.sightingCount, 0, 1e6) or 0, imported = true,
@@ -765,6 +1326,7 @@ function R.Import(text)
         seen = list(data.seen, 200, npcEntry), items = items, mobLoot = mobLoot,
         removedNPCs = list(data.removedNPCs, 50, str)}
     if #farm.kills == 0 and #farm.spawns == 0 then return nil, 'The code has no kills or spawn points.' end
+    farm.killCount = math.max(#farm.kills, num(data.killCount, 0, 1e7) or 0)
     local taken = {}
     for _, f in ipairs(store() or {}) do taken[f.name] = true end
     local base, n = farm.name, 1
@@ -836,7 +1398,7 @@ function R.Evaluate(farm, options)
     end
     row.seenCount = farm.sightingCount or #(farm.sightings or {})
     local distance = farm.walked or R.PathLength(farm.path)
-    row.routeKills = #(farm.kills or {})
+    row.routeKills = farm.killCount or #(farm.kills or {})
     row.killsPerHour = row.routeKills / hours
     row.xpPerHour = (farm.xp or 0) / hours
     row.distanceYards = distance
@@ -863,14 +1425,109 @@ function R.Evaluate(farm, options)
     return row
 end
 
+-- ------------------------------------------------------------------ saved farms around you
+-- Where a farm is: its spawn points in world yards with the instance id (UnitPosition), and
+-- (since 2.12) the zone map id (C_Map.GetBestMapForUnit). Recognition:
+--   area - you are on the farm's instance within NEAR_YARDS of one of its spawn points;
+--   zone - only when the farm has no positions (or yours cannot be read): the same zone map
+--          id, or for an old farm without a map id the same zone name. Shown as "in this zone",
+--          never as "you are at it"; a farm with positions is offered only in its area.
+-- Entering a farm never starts anything; the session window offers Continue recording.
+local boundsCache = setmetatable({}, {__mode = 'k'})
+local function bounds(farm)
+    local spawns = type(farm.spawns) == 'table' and farm.spawns or {}
+    local b = boundsCache[farm]
+    if b and b.n == #spawns and b.list == spawns then return b end
+    b = {n = #spawns, list = spawns}
+    for _, p in ipairs(spawns) do
+        if type(p.x) == 'number' and type(p.y) == 'number' then
+            b.minX, b.maxX = math.min(b.minX or p.x, p.x), math.max(b.maxX or p.x, p.x)
+            b.minY, b.maxY = math.min(b.minY or p.y, p.y), math.max(b.maxY or p.y, p.y)
+        end
+    end
+    boundsCache[farm] = b
+    return b
+end
+
+-- Distance (yards) from a world position to the farm's nearest spawn point, or nil.
+function R.Distance(farm, x, y, instance)
+    if type(farm) ~= 'table' or not x or farm.map == nil or farm.map ~= instance then return nil end
+    local b = bounds(farm)
+    if not b.minX then return nil end
+    local far = R.NEAR_YARDS * 4
+    if x < b.minX - far or x > b.maxX + far or y < b.minY - far or y > b.maxY + far then return math.huge end
+    local best
+    for _, p in ipairs(b.list) do
+        if type(p.x) == 'number' and type(p.y) == 'number' then
+            local d = (p.x - x) ^ 2 + (p.y - y) ^ 2
+            if not best or d < best then best = d end
+        end
+    end
+    return best and math.sqrt(best) or nil
+end
+
+-- Saved farms here: {{farm, kind = 'area'|'zone', distance}, ...}, area matches first
+-- (nearest first), then zone matches by name. Cached for 2 s.
+local nearbyAt, nearbyList
+function R.Nearby(force)
+    local now = call(GetTime) or 0
+    if not force and nearbyList and nearbyAt and now >= nearbyAt and now - nearbyAt < 2 then return nearbyList end
+    local out = {}
+    local x, y, instance = position()
+    local map, zoneName = uiMap(), zone()
+    for _, farm in ipairs(store() or {}) do
+        if type(farm) == 'table' and farm.id then
+            local precise = bounds(farm).minX ~= nil and farm.map ~= nil
+            local d = x and precise and R.Distance(farm, x, y, instance)
+            if d and d <= R.NEAR_YARDS then
+                out[#out + 1] = {farm = farm, kind = 'area', distance = d}
+            elseif not (x and precise) and ((map and farm.uiMap and farm.uiMap == map and (farm.map == nil or instance == nil or farm.map == instance))
+                or (not farm.uiMap and zoneName and farm.zone == zoneName)) then
+                out[#out + 1] = {farm = farm, kind = 'zone'}
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.kind ~= b.kind then return a.kind == 'area' end
+        if a.kind == 'area' and a.distance ~= b.distance then return a.distance < b.distance end
+        if a.farm.name ~= b.farm.name then return tostring(a.farm.name) < tostring(b.farm.name) end
+        return a.farm.id < b.farm.id
+    end)
+    nearbyAt, nearbyList = now, out
+    return out
+end
+function R.ClearNearby() nearbyAt, nearbyList = nil, nil end
+R.OnChange(R.ClearNearby)
+
+-- Kills of the recording in progress: {session = n, saved = n (continued farm), farm = farm}.
+function R.KillStatus()
+    if not current then return nil end
+    local base = current.continues and R.Get(current.continues)
+    return {session = #current.kills, saved = base and (base.killCount or #(base.kills or {})) or 0, farm = base,
+        continues = current.continues ~= nil}
+end
+-- Kills of one NPC (key: NPC id, or the name of an unknown mob) in the recording in progress
+-- when it continues farmID; 0 otherwise.
+function R.SessionKillsOf(farmID, key)
+    if not current or current.continues == nil or current.continues ~= farmID then return 0 end
+    local n = 0
+    for _, k in ipairs(current.kills) do if npcKeyOf(k.id, k.name) == key then n = n + 1 end end
+    return n
+end
+
 local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
+-- /reload and logout: a recording in progress becomes a draft (NgcFarmDB.recordDraft is written
+-- with the other saved variables); the save window comes back after login. This frame is
+-- created before the session's (Core.lua), so it runs first.
+events:RegisterEvent('PLAYER_LOGOUT')
 events:RegisterEvent('NAME_PLATE_UNIT_ADDED')
 events:RegisterEvent('NAME_PLATE_UNIT_REMOVED')
 -- UNIT_HEALTH fires constantly: listened to only while recording (Start/Stop).
 R.events = events
 events:SetScript('OnEvent', function(_, event, unit)
     if event == 'LOOT_OPENED' then R:OnLoot()
+    elseif event == 'PLAYER_LOGOUT' then if current then R:Stop(true, false, true) end
     elseif event == 'NAME_PLATE_UNIT_ADDED' then R.ResetPlate(unit); if current then R:Sight(unit) end
     elseif event == 'NAME_PLATE_UNIT_REMOVED' then if current then R:CheckDeath(unit) end; R.ResetPlate(unit)
     elseif event == 'UNIT_HEALTH' then

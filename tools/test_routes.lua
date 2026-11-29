@@ -738,7 +738,9 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(panel.cards[3].title:GetText() == 'SAMPLE' and panel.cards[3].value:GetText():find('Poor', 1, true))
     assert(b.title:GetText():find('grade_poor.tga', 1, true) and b.delete:IsShown() and b.delete.farmID == 7, 'grade icon and X on the row')
     assert(panel.groups.loot:IsShown())
-    assert(panel.members.rows[1].value:GetText() == '1 kills' and panel.customDelete:IsShown())
+    assert(panel.members.rows[1].value:GetText() == '|cff8f8f94my kills:|r 1' and panel.customDelete:IsShown(), panel.members.rows[1].value:GetText())
+    assert(panel.detail:GetText() and panel.availability:GetText():find('My drop chances: not available', 1, true), 'old farm: drop chances unknown')
+    assert(panel.customContinue:IsShown() and panel.customContinue.farmID == 7)
     assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
     -- A chosen custom farm marks only its recorded mobs: not other farm mobs nearby.
     assert(ns.MobMarkers:IsMarked(5425) and ns.MobMarkers:IsMarked(5422) and not ns.MobMarkers:IsMarked(113))

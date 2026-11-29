@@ -231,6 +231,11 @@ function T.Engage(unit)
         fought = public(threat) and threat ~= nil
     end
     if not fought then fought = call(UnitIsUnit, unit .. 'target', 'player') == true end
+    -- Your pet's fights are yours (the kill is tagged by you).
+    if not fought and call(UnitExists, 'pet') == true then
+        local threat = call(UnitThreatSituation, 'pet', unit)
+        fought = (public(threat) and threat ~= nil) or call(UnitIsUnit, unit .. 'target', 'pet') == true
+    end
     if not fought then return false end
     engaged[unit] = true
     local guid = call(UnitGUID, unit)
@@ -519,3 +524,5 @@ end)
 T._events = events
 function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt = {}, {}, -math.huge, {}, {}, {}, {}; busy = {combat = false, cast = false, loot = false} end
 function T._SkinCast(t) lastSkinCast = t or now() end
+-- A loot window opened right now follows a Skinning cast (it is Skinning, not corpse loot).
+function T.SkinCastRecent() return now() - lastSkinCast <= T.SKIN_WINDOW end
