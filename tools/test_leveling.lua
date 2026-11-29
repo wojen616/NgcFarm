@@ -145,14 +145,19 @@ test('session XP per hour counts level-ups and ignores paused time', function()
     assert(r.running and r.xp == 1050)
     xp(20, 11)                     -- XP fell at the same level => wrapped into a level
     assert(S.GetReport().xp == 1050 + (1100 - 600) + 20)
+    local before = #messages
     SlashCmdList.NGCFARM('stop')
+    local reported = false
+    for i = before + 1, #messages do if messages[i]:find('Session 30.0 min', 1, true) then reported = true end end
+    assert(reported, 'Stop reports the finished session, not the passive one after it')
     r = S.GetReport()
-    assert(r.finished and not r.paused and not r.running)
+    assert(r.passive and r.running and r.xp == 0 and r.elapsed == 0, 'Stop: passive tracking again, its counters at 0')
+    assert(ns.Session.LastFinished().report.xp == 1050 + (1100 - 600) + 20, 'the finished session is kept apart')
     SlashCmdList.NGCFARM('resume')
-    assert(not S.IsRunning(), 'a finished session is not resumable')
+    assert(S.IsPassive(), 'a finished session is not resumable')
     S.Start(false)
     r = S.GetReport()
-    assert(r.running and r.xp == 0 and r.elapsed == 0, 'Start after Stop begins a new session')
+    assert(r.running and not r.passive and r.xp == 0 and r.elapsed == 0, 'Start after Stop begins a new session')
 end)
 
 test('pause and resume slash commands', function()
@@ -381,7 +386,9 @@ test('HUD pause, resume, stop and XP line', function()
     f.startStop.scripts.OnClick()
     assert(ns.Session.IsRunning() and f.startStop:GetText() == 'Pause')
     f.stop.scripts.OnClick()
-    assert(f.startStop:GetText() == 'Start' and f.state:GetText():find('Stopped', 1, true) and f.stop.enabled == false)
+    -- Stop: passive tracking again (Start begins a session; nothing to stop or pause by hand).
+    assert(f.startStop:GetText() == 'Start' and f.state:GetText():find('Passive', 1, true) and f.stop.enabled == false)
+    assert(f.context:GetText():find('Passive', 1, true), f.context:GetText())
     assert(messages[#messages]:find('Coins are real gold', 1, true), 'stop prints the report')
     assert(ns.SessionHUD.Thousands(1234567) == '1,234,567' and ns.SessionHUD.Thousands(12) == '12')
     player.level = 60
@@ -674,7 +681,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     S.Start(false)
     SlashCmdList.NGCFARM('add 2318 6'); xp(400)
     f.rec.scripts.OnClick()                        -- Stop: the farming session ends; a summary asks to save
-    assert(not S.IsRecording() and not S.IsRunning() and not S.IsPaused())
+    assert(not S.IsRecording() and S.IsPassive(), 'Stop: passive tracking again')
     assert(ns.History.List()[1].mode == 'custom', 'History gets the recorded session')
     assert(ns.MobMarkers:IsMarked(113), 'markers are back after Stop')
     local d = ns.SessionHUD.summary
@@ -730,7 +737,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     recNew(); assert(S.IsRecording())
     loot = {{'Creature-0-1-2-3-113-GGGG', 1}}; Rec:OnLoot(); Rec:Tick(60)
     f.stop.scripts.OnClick()                       -- session Stop while recording: the summary asks too
-    assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 2 and ns.SessionHUD.summary:IsShown())
+    assert(not S.IsRecording() and S.IsPassive() and #Rec.List() == 2 and ns.SessionHUD.summary:IsShown())
     ns.SessionHUD.summary.discard.scripts.OnClick()
     assert(ns.SessionHUD.summary:IsShown() and type(NgcFarmDB.recordDraft) == 'table', 'the first Discard click only asks')
     assert(ns.SessionHUD.summary.discard:GetText():find('again', 1, true))

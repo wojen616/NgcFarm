@@ -13,9 +13,11 @@ local function public(value)
     return not (type(issecretvalue)=='function' and issecretvalue(value))
 end
 
--- Markers exist only while a farming session is running.
+-- Markers exist only while a farming session is running (not during passive tracking).
 local function active()
-    return ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() or false
+    local S = ns.Session
+    if not (S and S.IsRunning and S.IsRunning()) then return false end
+    return not (S.IsPassive and S.IsPassive())
 end
 
 function M:NPCID(guid)

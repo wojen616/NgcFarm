@@ -25,6 +25,18 @@ you are really making while you farm.
 
 **Live session** (session window, movable and scalable)
 - Gold/h, total, kills, XP/h and time to level; Pause / Resume / Stop; every session goes to History.
+- **Passive tracking** (Options → Session → *Passive tracking*, on by default): when no farm is
+  active and nothing is recorded, the window still counts kills (by NPC id), loot, coins, XP and
+  time - shown as **Passive**. Session statistics only: no farm is created or changed, no history
+  entry, no drop data per NPC. Turning it off stops only this; farms, recordings and `K: n` go on.
+- **Active farm**: *Farm this* on a farm's details (looking at a farm never activates it) starts a
+  new session (counters at 0) for that farm. The mode line shows *Active farm: name*; kills and
+  loot of the farm's own mobs are added to the farm by themselves - **This session** and **Farm
+  total** (saved + this session) in the window. A custom farm gets the increment merged once per
+  session id when the session ends (Stop, another farm, a recording, Reset, logout or /reload, after
+  which the farm is active again with a new session). Nothing from before the start counts, and
+  loot of a corpse killed before the start stays out of the farm. Stop returns to Passive; the last
+  session stays in the report and the hover card.
 - **Real gold**: coins looted are real gold; items are split into corpse loot, Skins and Cloth at
   current prices (Skins / Cloth only when that farming is on).
 - **Kills** from nameplate deaths and loot windows - only mobs you fought (your target, on your
@@ -90,7 +102,7 @@ you are really making while you farm.
   save window the change is stored with Save / Save changes (Discard keeps the saved farm); in the
   details it is saved at once. Removed items stay removed when they drop again while continuing.
 - **Sample notice** (Options → Session → *Show sample grade-up notice*, on by default): while
-  recording, a short notice at the top of the screen when the farm reaches Bronze, Silver or Gold,
+  recording or farming a custom farm, a short notice at the top of the screen when the farm reaches Bronze, Silver or Gold,
   with the kills and minutes that grade needs and the farm's values now (a continued farm counts
   its saved kills and time). No sound; it takes no clicks.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data

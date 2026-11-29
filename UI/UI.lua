@@ -505,12 +505,63 @@ function UI:RefreshHistory()
     if #list == 0 then h.empty:Show() else h.empty:Hide() end
 end
 
--- TomTom waypoint button at the top right of the details (only with TomTom loaded).
+-- TomTom waypoint button at the top right of the details (only with TomTom loaded), and
+-- Farm this (2.17) left of it: the shown farm becomes the active farm.
 function UI:ShowWaypoint(row)
     local tt=ns.MapOverlay and ns.MapOverlay.TomTom and ns.MapOverlay.TomTom()
-    local width=tt and 510 or 638
+    local farmThis=row~=nil and panel.farmThis~=nil
+    local width=638-(tt and 128 or 0)-(farmThis and 128 or 0)
     panel.routeTitle:SetWidth(width);panel.mobLink:SetWidth(width)
     if tt then panel.waypoint:Show();place(panel.waypoint,520,0);panel.waypoint.row=row else panel.waypoint:Hide() end
+    if farmThis then
+        panel.farmThis:Show();place(panel.farmThis,tt and 392 or 520,0);panel.farmThis.row=row
+        self:PaintFarmThis()
+    elseif panel.farmThis then panel.farmThis:Hide() end
+end
+
+-- The farm of a list/detail row as Session.ActivateFarm takes it: {key, name, npcs}.
+-- key: the id NgcFarmDB.mapSpot holds ('c<id>' for a custom farm). npcs: the custom farm's
+-- recorded mobs, the route members (Extended Farm) or the farm's own NPC (Single Mob).
+function UI.FarmOf(row)
+    if not row or not row.spot then return nil end
+    local npcs={}
+    if row.custom then
+        for _,n in ipairs(row.custom.npcs or {}) do if type(n.id)=='number' and n.id>0 then npcs[#npcs+1]=n.id end end
+        return {key='c'..row.custom.id,name=row.custom.name,npcs=npcs}
+    end
+    if type(row.spot.id)=='number' then npcs[1]=row.spot.id end
+    if row.mode=='ultimate' then
+        for _,m in ipairs(row.members or {}) do if type(m.id)=='number' and m.id~=row.spot.id then npcs[#npcs+1]=m.id end end
+    end
+    return {key=row.spot.id,name=row.spot.name,npcs=npcs}
+end
+
+function UI:PaintFarmThis()
+    local b=panel and panel.farmThis
+    if not b or not b.row then return end
+    local farm=UI.FarmOf(b.row)
+    local active=ns.Session and ns.Session.ActiveFarm and ns.Session.ActiveFarm()
+    local recording=ns.Recorder and ns.Recorder.IsRecording()
+    b.active=active~=nil and farm~=nil and active.key==farm.key
+    b:SetText(b.active and '|cffd9a06bActive farm|r' or 'Farm this')
+    if b.SetEnabled then b:SetEnabled(not recording and true or false) end
+end
+
+-- Farm this: only this button makes a farm active (looking at a farm never does). The farm
+-- already active: nothing changes (the session is not reset).
+function UI:FarmThis(row)
+    local farm=UI.FarmOf(row)
+    if not farm or not ns.Session or not ns.Session.ActivateFarm then return false end
+    local ok,how=ns.Session.ActivateFarm(farm)
+    if how=='recording' and DEFAULT_CHAT_FRAME then
+        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: stop the recording first (Stop in the session window).')
+    elseif ok and how=='started' then
+        if ns.SessionHUD then ns.SessionHUD:SetVisible(true) end
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: active farm: '..tostring(farm.name)..' (a new session; its kills and loot are added to this farm).') end
+    end
+    self:PaintFarmThis()
+    if ns.SessionHUD then ns.SessionHUD:Refresh() end
+    return ok,how
 end
 
 -- A small text window (export code to copy, or a box to paste a code into).
@@ -952,8 +1003,22 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
             if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    check('sampleToast','Show sample grade-up notice',-798,'While recording a custom farm: a short notice at the top of the screen when its sample reaches a higher grade (Bronze, Silver, Gold), with the kills and time it needs. No sound. Off hides it at once; grades are not affected.',
+    check('sampleToast','Show sample grade-up notice',-798,'While recording or farming a custom farm: a short notice at the top of the screen when its sample reaches a higher grade (Bronze, Silver, Gold), with the kills and time it needs. No sound. Off hides it at once; grades are not affected.',
         function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end)
+    -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
+    -- a recording and the kill counts on nameplates go on.
+    check('passive','Passive tracking',-828,'Track session statistics when no farm or recording is active.',
+        function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
+            else NgcFarmDB.passive=self:GetChecked() and true or false end
+            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    do
+        local function enter(self) tooltip(self,'Passive tracking',{'Track session statistics when no farm or recording is active.'}) end
+        local function leave() GameTooltip:Hide() end
+        panel.passive:SetScript('OnEnter',enter);panel.passive:SetScript('OnLeave',leave)
+        local hover=CreateFrame('Frame',nil,o);hover:SetPoint('TOPLEFT',72,-828);hover:SetSize(280,20)
+        hover:EnableMouse(true);hover:SetScript('OnEnter',enter);hover:SetScript('OnLeave',leave)
+        if hover.SetMouseClickEnabled then pcall(hover.SetMouseClickEnabled,hover,false) end
+    end
     check('crowdCheck','Players nearby',-768,'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.',
         function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
             if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
@@ -974,6 +1039,7 @@ function UI:CreateOptions()
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
     panel.killPlates:SetChecked(NgcFarmDB.killPlates~=false)
     panel.sampleToast:SetChecked(NgcFarmDB.sampleToast~=false)
+    panel.passive:SetChecked(NgcFarmDB.passive~=false)
     self:ShowOptionsPage(NgcFarmDB.optionsPage)
     root:Hide()
 end
@@ -1028,6 +1094,7 @@ function UI:RefreshOptions()
         panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
         panel.hudXP:SetChecked(H.ShowXP())
         panel.hudTotal:SetChecked(H.TotalOnly())
+        if panel.passive then panel.passive:SetChecked(NgcFarmDB.passive~=false) end
     end
     if panel.styleButtons and ns.MapOverlay then
         local style=ns.MapOverlay.Style()
@@ -1156,6 +1223,13 @@ function UI:CustomDetails(row)
     cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(thousands(row.xpPerHour)..' XP/h  •  coins '..money(row.coinsPerHour or 0)..'/h')
     cards[3].title:SetText('SAMPLE');cards[3].value:SetText(ns.Recorder.GradeIcon(row.grade,16)..' '..row.grade.name)
     cards[3].caption:SetText(row.routeKills..' kills  •  '..math.floor((f.seconds or 0)/60)..' min')
+    -- The active farm: saved + this session (added by itself when the session ends).
+    local live=ns.Recorder.IsTracking and ns.Recorder.IsTracking(f.id) and ns.Recorder.KillStatus()
+    if live then
+        local g=ns.Recorder.Grade(live.saved+live.session,(f.seconds or 0)+(live.seconds or 0))
+        cards[3].value:SetText(ns.Recorder.GradeIcon(g,16)..' '..g.name)
+        cards[3].caption:SetText(string.format('%d saved + %d this session = %d kills',live.saved,live.session,live.saved+live.session))
+    end
     y=y+91
     panel.availability:Show()
     local next
@@ -1819,6 +1893,13 @@ function UI:CreatePanel()
     panel.customContinue:SetScript('OnEnter',function(self) tooltip(self,'Continue recording',{'Records a new session for this farm: its kills, mobs, loot and drop statistics are kept, the new session is added on Save changes (after Stop).',
         'Rec in the session window offers this too when you stand in the farm again. Needs Options → Your data → Record custom farms.'}) end)
     panel.customContinue:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.farmThis=button(panel.content,'Farm this',0,0,118,function(self) if self.row and not self.active then UI:FarmThis(self.row) end end)
+    panel.farmThis:SetHeight(24)
+    panel.farmThis:SetScript('OnEnter',function(self) tooltip(self,'Farm this',{
+        self.active and 'This is the active farm: its kills and loot are added to it while you farm. Stop in the session window ends it.'
+            or 'Makes this the active farm: a new session starts (its counters at 0) and the kills and loot of this farm\'s own mobs are added to the farm by themselves. Looking at a farm here does not make it active.',
+        'Only this farm\'s mobs count; passive tracking starts again when the session ends.'}) end)
+    panel.farmThis:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.waypoint=button(panel.content,'TomTom arrow',0,0,118,function(self)
         local ok,msg=ns.MapOverlay:Waypoint(self.row)
         if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: '..(ok and ('TomTom waypoint set ('..msg..').') or tostring(msg))) end
@@ -1826,7 +1907,7 @@ function UI:CreatePanel()
     panel.waypoint:SetHeight(24)
     panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
     panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    panel.detailWidgets={panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
+    panel.detailWidgets={panel.farmThis,panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
         panel.groups.loot,panel.groups.skin,panel.removed,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.

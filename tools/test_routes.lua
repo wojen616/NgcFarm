@@ -1652,10 +1652,11 @@ test('watch: bags full estimate, idle auto-pause and resume, auto-start, crowdin
     local r = ns.RouteData.routes[113]
     NgcFarmDB.mapSpot, NgcFarmDB.autoStart = 113, true
     ns.MapOverlay = {PlayerWorld = function() return r.x + 50, r.y, r.map end}
-    W.OnCombat(); assert(S.IsRunning(), 'started in the farm')
+    W.OnCombat(); assert(S.IsRunning() and S.ActiveFarm() and S.ActiveFarm().key == 113, 'started in the farm: it is the active farm')
     S.Finish()
+    assert(S.IsPassive(), 'Stop: passive tracking again')
     ns.MapOverlay.PlayerWorld = function() return r.x + 5000, r.y, r.map end
-    W.OnCombat(); assert(not S.IsRunning(), 'not outside it')
+    W.OnCombat(); assert(S.IsPassive() and not S.ActiveFarm(), 'not outside it (passive goes on)')
     NgcFarmDB.autoStart = nil; ns.MapOverlay = nil
     -- Crowding: off by default (nothing tracked); on: other players' nameplates (last minute)
     -- and mobs tapped by others (5 min).

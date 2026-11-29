@@ -118,7 +118,18 @@ end
 function R.Remove(id)
     local farms = store()
     for i, f in ipairs(farms or {}) do
-        if f.id == id then table.remove(farms, i); changed(); return true end
+        if f.id == id then
+            table.remove(farms, i)
+            -- The active farm deleted: its session ends (nothing is merged anywhere), passive tracking goes on.
+            if current and current.auto and current.continues == id then
+                current = nil
+                if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+                local S = ns.Session
+                if S and S.ActiveFarm and S.ActiveFarm() and S.Finish then S.Finish() end
+            end
+            changed()
+            return true
+        end
     end
     return false
 end
@@ -201,7 +212,13 @@ local function session() return ns.Session and ns.Session.Current and ns.Session
 -- The recording in progress (independent of the session table).
 local current
 function R.Current() return current end
-function R.IsRecording() return current ~= nil end
+-- 2.17: the same collector also follows an active custom farm (Track: current.auto). Only a
+-- real recording is "recording" (Rec / Stop, save window, no chosen farm).
+function R.IsRecording() return current ~= nil and not current.auto end
+-- An active custom farm is followed (farmID: that one).
+function R.IsTracking(farmID)
+    return current ~= nil and current.auto == true and (farmID == nil or current.continues == farmID)
+end
 local function running() return ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() end
 local function position() if ns.MapOverlay then return ns.MapOverlay.PlayerWorld() end end
 local function zone()
@@ -239,32 +256,67 @@ function R.NewSessionID()
     return ('S%d-%d'):format(call(time) or 0, n)
 end
 
--- Rec button: starts the session too when nothing is running. farmID: continue that saved
--- farm (a new session that is merged into it on Save changes). Refused while a recording
--- waits in the summary window (save or discard it first) - two drafts never compete.
-function R:Start(farmID)
-    if current or not R.Enabled() or not ns.Session or R.PendingDraft() then return false end
-    local base = farmID ~= nil and R.Get(farmID) or nil
-    if farmID ~= nil and not base then return false end
-    local S = ns.Session
-    if not S.IsRunning() then S.Start(not S.IsPaused()) end
-    local s = session()
-    if not s then return false end
-    current = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
-        itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s,
+-- A collector for the session s (recording or, auto, an active custom farm). base: the saved
+-- farm it continues. The session id is the session's own (merged once by it).
+local function newCollector(s, base, auto)
+    local rec = {kills = {}, path = {}, seen = {}, sightings = {}, sighted = {}, zone = zone(), seconds = 0, startedAt = call(time) or 0,
+        startedMark = ns.Tracker and ns.Tracker.Mark and ns.Tracker.Mark() or 0, itemsStart = copy(s.items), xpStart = s.xp or 0, copperStart = s.copper or 0, session = s,
         corpses = {}, corpseCount = 0, skins = {}, skinCount = 0, deaths = {}, seenAt = {}, prior = {},
-        sessionID = R.NewSessionID(), uiMap = uiMap(), continues = base and base.id or nil}
+        sessionID = s.id or R.NewSessionID(), uiMap = uiMap(), continues = base and base.id or nil, auto = auto or nil}
     if base then
         -- Corpses of the farm's last sessions (still lying around) are no new kills or observations.
         local now, keep = call(time) or 0, R.RECENT_SECONDS
         for guid, t in pairs(type(base.recentGUIDs) == 'table' and base.recentGUIDs or {}) do
-            if type(t) == 'number' and now - t <= keep then current.prior[guid] = true; current.seen[guid] = true end
+            if type(t) == 'number' and now - t <= keep then rec.prior[guid] = true; rec.seen[guid] = true end
         end
-        current.zone = current.zone or base.zone
-        if base.map ~= nil then current.map = base.map end
+        rec.zone = rec.zone or base.zone
+        if base.map ~= nil then rec.map = base.map end
     end
+    if auto then
+        -- The farm's own mobs: NPC ids of its recorded kills (unknown mobs by name).
+        rec.allow, rec.allowNames = {}, {}
+        for _, n in ipairs(base and base.npcs or {}) do
+            if type(n.id) == 'number' and n.id ~= 0 then rec.allow[n.id] = true
+            elseif type(n.name) == 'string' then rec.allowNames[n.name] = true end
+        end
+    end
+    return rec
+end
+
+-- An active custom farm takes only its own mobs (kills, corpses, loot); others are ignored.
+local function qualifies(rec, id, name)
+    if not rec.auto then return true end
+    if type(id) == 'number' and id ~= 0 then return rec.allow[id] == true end
+    return type(name) == 'string' and rec.allowNames[name] == true
+end
+R.Qualifies = qualifies
+
+-- A corpse of an earlier session (killed before this collector began): never a kill or an
+-- observation of it (Tracker.OldCorpse reads the kill counts per NPC).
+local function oldCorpse(rec, guid)
+    if rec.prior[guid] then return true end
+    local T = ns.Tracker
+    if type(guid) == 'string' and T and T.OldCorpse and T.OldCorpse(guid, rec.startedMark) then rec.prior[guid] = true; return true end
+    return false
+end
+
+-- Rec button: always a new session (2.17): passive tracking, an active farm (its increment is
+-- merged first) or a running session (archived) end, and the recording's counters start at 0.
+-- farmID: continue that saved farm (a new session that is merged into it on Save changes).
+-- Refused while a recording waits in the summary window (save or discard it first) - two drafts
+-- never compete.
+function R:Start(farmID)
+    if (current and not current.auto) or not R.Enabled() or not ns.Session or R.PendingDraft() then return false end
+    local base = farmID ~= nil and R.Get(farmID) or nil
+    if farmID ~= nil and not base then return false end
+    local S = ns.Session
+    S.Start(true)
+    if current then self:Stop(true) end                  -- (an active farm not ended by the session)
+    local s = session()
+    if not s then return false end
+    current = newCollector(s, base, false)
     -- The session is now a custom farm: no chosen farm is attached to it.
-    s.spot, s.mode = nil, 'custom'
+    s.spot, s.mode, s.farm = nil, 'custom', nil
     -- The grade the farm has now (a continued farm: its saved kills and time): only a higher
     -- one reached while recording shows the sample notice.
     current.gradeRank = R.GradeRank((R.LiveGrade()))
@@ -274,6 +326,25 @@ function R:Start(farmID)
     changed()
     R.RefreshViews()
     return true
+end
+
+-- Active custom farm (Session.ActivateFarm): the current session follows the saved farm farmID.
+-- The same collector as a recording, but only the farm's own mobs count, no spawn points,
+-- sightings or path are added (the farm's definition stays as it is), and when the session ends
+-- the increment is merged into the farm at once (no save window, once per session id).
+function R:Track(farmID)
+    local base = farmID ~= nil and R.Get(farmID) or nil
+    local s = session()
+    if current or not base or not s then return false end
+    current = newCollector(s, base, true)
+    current.gradeRank = R.GradeRank((R.LiveGrade()))     -- only a real step up from here shows the notice
+    if R.events then pcall(R.events.RegisterEvent, R.events, 'UNIT_HEALTH') end
+    return true
+end
+
+-- Idle time taken off the session (Watch auto-pause) is taken off the collector's time too.
+function R.TakeIdle(seconds)
+    if current and type(seconds) == 'number' and seconds > 0 then current.seconds = math.max(0, current.seconds - seconds) end
 end
 
 function R.RefreshViews()
@@ -297,6 +368,7 @@ end
 -- Returns the draft (or the stored farm).
 function R:Stop(keepSession, ask, quiet)
     if not current then return nil end
+    if current.auto then return R.EndTracking(quiet) end
     local s = current.session
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
     local hud = ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
@@ -337,12 +409,66 @@ function R:Stop(keepSession, ask, quiet)
     return farm
 end
 
+-- The active custom farm's session ends (session archived, another farm, a recording, logout):
+-- its increment is merged into the farm once (R.CommitChanges, by session id). A farm deleted
+-- meanwhile gets nothing (no farm is created). Returns the farm and how it was saved.
+function R.EndTracking(quiet)
+    local rec = current
+    if not rec or not rec.auto then return nil end
+    current = nil
+    if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
+    if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
+    local delta = R.BuildTracked(rec, rec.session)
+    local base = rec.continues and R.Get(rec.continues)
+    if not delta or not base then return nil end
+    local before = base.killCount or #(base.kills or {})
+    local farm, how = R.CommitChanges(delta)
+    if how == 'merged' then
+        changed()
+        if not quiet and DEFAULT_CHAT_FRAME and (delta.killCount or 0) > 0 then
+            DEFAULT_CHAT_FRAME:AddMessage(string.format('|cffd9a06bNgcFarm|r: "%s": %d + %d kills = %d (this session added to the farm).',
+                farm.name, before, delta.killCount, farm.killCount or 0))
+        end
+    end
+    return farm, how
+end
+
+-- The increment of an active custom farm (R.Track), in the form R.Merged takes: kills of its
+-- own mobs (counts per NPC, no positions), loot and coins of their corpses (items received from
+-- anything else are not the farm's), raw drop observations, time and XP of the session. No
+-- spawn points, sightings or path: the farm's definition stays. nil: nothing to add.
+function R.BuildTracked(rec, s)
+    if type(rec) ~= 'table' then return nil end
+    local items = {}
+    for _, list in ipairs({rec.corpses or {}, rec.skins or {}}) do
+        for _, c in pairs(list) do for id, n in pairs(c.items or {}) do items[id] = (items[id] or 0) + n end end
+    end
+    if #rec.kills == 0 and not next(items) and not next(rec.corpses or {}) then return nil end
+    local npcs, npcList = {}, {}
+    for _, k in ipairs(rec.kills) do
+        local key = k.id ~= 0 and k.id or k.name
+        local n = npcs[key] or {id = k.id, name = k.name, count = 0}
+        n.count = n.count + 1
+        npcs[key] = n
+    end
+    for _, n in pairs(npcs) do npcList[#npcList + 1] = n end
+    table.sort(npcList, function(a, b) if a.count ~= b.count then return a.count > b.count end return tostring(a.name) < tostring(b.name) end)
+    local mobLoot = R.MobLoot(rec)
+    local coins = 0
+    for _, e in pairs(mobLoot or {}) do coins = coins + (e.coins or 0) end
+    return {killCount = #rec.kills, kills = {}, npcs = npcList, seen = {}, spawns = {}, walked = 0, sightingCount = 0,
+        items = items, coins = coins, xp = math.max(0, (s and s.xp or 0) - (rec.xpStart or 0)),
+        seconds = math.max(0, math.floor(rec.seconds + .5)), mobLoot = mobLoot, drop = R.DropStats(rec, items),
+        sessionID = rec.sessionID, continues = rec.continues, recentGUIDs = R.RecentGUIDs(rec.seenAt),
+        zone = rec.zone, uiMap = rec.uiMap, schema = R.SCHEMA, auto = true}
+end
+
 -- Map row of the recording in progress: rebuilt only when kills, sightings or the
 -- map changed, and then at most every 2 seconds (spawn points and the map outline
 -- are recomputed with it, which is costly on long recordings).
 local live, liveAt
 function R.LiveRow()
-    if not current then return nil end
+    if not current or current.auto then return nil end
     local now = call(GetTime) or 0
     if live and live.rec == current then
         local same = live.killCount == #current.kills and live.sightingCount == #current.sightings and live.custom.map == current.map
@@ -367,7 +493,7 @@ end
 
 function R:Sample()
     local rec = current
-    if not rec or not running() then return end
+    if not rec or rec.auto or not running() then return end
     local x, y, instance = position()
     if not x then return end
     rec.map = rec.map or instance
@@ -399,6 +525,9 @@ end
 function R:RecordKill(key, id, name, byGUID)
     local rec = current
     if not rec or not running() or rec.seen[key] or #rec.kills >= R.MAX_KILLS then return false end
+    if byGUID and oldCorpse(rec, key) then rec.seen[key] = true; return false end
+    name = name or (id and npcName(id)) or nil
+    if not qualifies(rec, id, name) then rec.seen[key] = true; return false end
     local now = call(GetTime) or 0
     local x, y, instance = position()
     if x then rec.map = rec.map or instance end
@@ -437,7 +566,7 @@ end
 local function itemsCopy(items) local out = {} for id, n in pairs(items or {}) do out[id] = n end return out end
 function R:Observe(guid, npc, items, skin, grouped)
     local rec = current
-    if not rec or type(guid) ~= 'string' or not npc or rec.prior[guid] then return false end
+    if not rec or type(guid) ~= 'string' or not npc or oldCorpse(rec, guid) or not qualifies(rec, npc) then return false end
     if skin then
         if rec.skins[guid] or rec.skinCount >= R.MAX_KILLS then return false end
         rec.skins[guid] = {npc = npc, items = itemsCopy(items)}
@@ -479,7 +608,7 @@ end
 -- counted once (re-opening it adds nothing), so removing a mob later takes exactly its loot.
 function R:LootFrom(guid, npc, itemID, quantity, isCoins)
     local rec = current
-    if not rec or not npc or not (itemID or isCoins) then return end
+    if not rec or not npc or not (itemID or isCoins) or oldCorpse(rec, guid) or not qualifies(rec, npc) then return end
     rec.mobLoot = rec.mobLoot or {}
     rec.lootNpc = rec.lootNpc or {}
     rec.lootNpc[guid] = npc
@@ -549,7 +678,8 @@ function R:OnLoot()
     for guid, c in pairs(corpses) do self:Observe(guid, c.npc, c.items, skin, grouped) end
     if found then return end
     current.hiddenWindows = (current.hiddenWindows or 0) + 1      -- loot without a readable source
-    if current.deathTracking or skin then return end
+    -- An active farm never guesses a kill from the target: unverified loot stays unattributed.
+    if current.deathTracking or skin or current.auto then return end
     local name = call(UnitName, 'target')
     if not (public(name) and type(name) == 'string') or call(UnitIsDead, 'target') ~= true then return end
     local guid = call(UnitGUID, 'target')
@@ -565,7 +695,7 @@ end
 R.SIGHT_YARDS = 30
 function R:Sight(unit)
     local rec = current
-    if not rec or not running() or #rec.sightings >= R.MAX_KILLS then return false end
+    if not rec or rec.auto or not running() or #rec.sightings >= R.MAX_KILLS then return false end
     if call(UnitIsPlayer, unit) == true then return false end
     local attack = call(UnitCanAttack, 'player', unit)
     if public(attack) and attack == false then return false end
@@ -620,6 +750,7 @@ function R:CheckDeath(unit)
     local name = call(UnitName, unit)
     local guid = call(UnitGUID, unit)
     local readable = type(guid) == 'string' and public(guid)
+    if rec.auto and (not readable or not qualifies(rec, id, public(name) and name or npcName(id))) then return false end
     rec.deathTracking = true
     if readable and not rec.prior[guid] then
         rec.deaths[guid] = true
@@ -1640,7 +1771,8 @@ function R.KillStatus()
     if not current then return nil end
     local base = current.continues and R.Get(current.continues)
     return {session = #current.kills, saved = base and (base.killCount or #(base.kills or {})) or 0, farm = base,
-        continues = current.continues ~= nil}
+        continues = current.continues ~= nil, auto = current.auto == true, seconds = current.seconds,
+        savedSeconds = base and base.seconds or 0}
 end
 -- Kills of one NPC (key: NPC id, or the name of an unknown mob) in the recording in progress
 -- when it continues farmID; 0 otherwise.
