@@ -188,7 +188,28 @@ local function hud()
     ns.SessionHUD:SetVisible(true)
     return ns.SessionHUD.frame
 end
-local function refresh() clock = clock + 3; ns.Recorder.ClearNearby(); ns.SessionHUD:Refresh() end
+local function refresh() clock = clock + 3; ns.Recorder.ClearNearby(); ns.SessionHUD:MarkRecContext(); ns.SessionHUD:Refresh() end
+-- 2.16: Rec is the one start. With a saved farm here it opens the choice (New session / Continue farm / Cancel).
+local function choice() return ns.SessionHUD.choice end
+local function continueVia(f, farmID)
+    refresh(); f.rec.scripts.OnClick()
+    local p = choice()
+    assert(p and p:IsShown() and not ns.Recorder.IsRecording(), 'Rec asks first')
+    if farmID then ns.SessionHUD:SelectStartFarm(farmID) end
+    p.cont.scripts.OnClick()
+    assert(ns.Recorder.IsRecording() and not p:IsShown(), 'continued')
+end
+local function newVia(f)
+    f.rec.scripts.OnClick()
+    local p = choice()
+    if p and p:IsShown() then p.new.scripts.OnClick() end
+    assert(ns.Recorder.IsRecording() and ns.Recorder.Current().continues == nil, 'a new, independent recording')
+end
+local function tipText(owner)
+    GameTooltip.lines = {}
+    owner.scripts.OnEnter(owner)
+    return tostring(GameTooltip.text) .. '\n' .. table.concat(GameTooltip.lines, '\n')
+end
 
 -- New farm (21 kills) saved; away and back: Continue recording; 9 more kills; Save changes = 30.
 local function recordFirst(kills)
@@ -211,15 +232,27 @@ test('new farm: 21 kills, leave, come back, Continue recording, 9 more: 30 kills
     assert(farm.id == 1 and farm.uiMap == 1429 and farm.schema == ns.Recorder.SCHEMA and #farm.mergedSessions == 1, 'durable id, zone map, session id')
     assert(farm.drop.loot.obs[113] == 21 and farm.drop.loot.hits[113][769][1] == 7 and farm.drop.loot.hits[113][769][2] == 8)
     assert(farm.drop.kills[113] == 21)
-    -- Away from the farm: nothing offered. Back: the session window offers to continue, nothing starts by itself.
+    -- Away from the farm: nothing offered. Back: the resume pictogram beside Rec, nothing starts by itself.
     px = -7000; refresh()
-    assert(not f.farmShown and not f.cont:IsShown(), 'nothing offered away from the farm')
+    assert(not f.farmShown and not f.resume:IsShown() and f.cont == nil, 'nothing offered away from the farm, no Continue button')
+    assert(find(tipText(f.rec), 'Record a custom farm'), 'standard Rec tooltip')
     px = -9020; refresh()
-    assert(f.farmShown and find(f.farm1:GetText(), 'Saved farm here:') and find(f.farm1:GetText(), farm.name), tostring(f.farm1:GetText()))
-    assert(f.farm2:GetText() == 'my kills: 21' and f.cont:IsShown() and f.cont:GetText() == 'Continue recording')
+    assert(f.resume:IsShown() and not f.farmShown, 'pictogram, no extra lines in the window')
+    local tip = tipText(f.rec)
+    assert(find(tip, 'Record a new session or continue a saved custom farm.') and find(tip, 'Saved farm here: ' .. farm.name), tip)
+    assert(tipText(f.resume) == tip, 'the pictogram explains the same')
     assert(not Rec.IsRecording(), 'entering the farm does not record')
-    f.cont.scripts.OnClick()
-    assert(Rec.IsRecording() and Rec.Current().continues == farm.id)
+    f.resume.scripts.OnClick()
+    local p = choice()
+    assert(p:IsShown() and not Rec.IsRecording(), 'the pictogram opens the choice, nothing starts')
+    assert(p.title:GetText() == 'Start recording' and p.sub:GetText() == 'A saved custom farm is available here.', p.sub:GetText())
+    assert(p.new:GetText() == 'New session' and p.cont:GetText() == 'Continue farm' and p.cancel:GetText() == 'Cancel')
+    assert(p.selected == farm.id and find(p.target:GetText(), farm.name) and p.cont.enabled and p.new.enabled, 'one farm: it is the one named')
+    assert(p.rows[1]:IsShown() and find(p.rows[1].right:GetText(), '21 kills') and find(p.rows[1].right:GetText(), 'yd'))
+    p.cont.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == farm.id and not p:IsShown())
+    HUD:Refresh()
+    assert(not f.resume:IsShown(), 'no pictogram while recording')
     HUD:Refresh()
     assert(find(f.farm1:GetText(), 'Continuing') and find(f.farm2:GetText(), '21 saved + 0 this session = '), f.farm2:GetText())
     for i = 1, 9 do corpse(113, i <= 3 and {{769, 1}} or nil) end
@@ -257,51 +290,63 @@ test('several saved farms here: you choose; a zone-only match says so; nothing i
     local a = recordFirst(3)
     local f = hud()
     px, py = -9030, 110
-    f.rec.scripts.OnClick(); corpse(113); corpse(525); f.rec.scripts.OnClick(); ns.SessionHUD.summary.save.scripts.OnClick()
+    newVia(f); corpse(113); corpse(525); f.rec.scripts.OnClick(); ns.SessionHUD.summary.save.scripts.OnClick()
     local b = Rec.List()[1]
-    assert(b ~= a and #Rec.List() == 2)
+    assert(b ~= a and #Rec.List() == 2 and a.killCount == 3, 'New session did not touch the saved farm')
     -- A third farm recorded where the position could not be read: it knows only its zone map id.
     px = nil
-    f.rec.scripts.OnClick(); corpse(6); f.rec.scripts.OnClick(); ns.SessionHUD.summary.save.scripts.OnClick()
+    newVia(f); corpse(6); f.rec.scripts.OnClick(); ns.SessionHUD.summary.save.scripts.OnClick()
     local c = Rec.List()[1]
     assert(#c.spawns == 0 and c.uiMap == 1429)
     px, py = -9010, 100; refresh()
     local near = Rec.Nearby(true)
     assert(#near == 3 and near[1].kind == 'area' and near[2].kind == 'area' and near[3].kind == 'zone' and near[3].farm == c)
-    assert(f.farm1:GetText() == '3 saved farms here' and f.cont:GetText() == 'Continue recording...', tostring(f.farm1:GetText()) .. '|' .. tostring(f.cont:GetText()))
-    f.cont.scripts.OnClick()
-    local p = ns.SessionHUD.picker
+    assert(f.resume:IsShown() and find(tipText(f.rec), '3 saved farms here'), tipText(f.rec))
+    f.rec.scripts.OnClick()
+    local p = choice()
     assert(p and p:IsShown() and not Rec.IsRecording(), 'a list, no recording yet')
-    assert(p.rows[1]:IsShown() and p.rows[2]:IsShown() and p.rows[3]:IsShown() and find(p.rows[3].right:GetText(), 'zone'))
+    assert(p.sub:GetText() == '3 saved custom farms are available here.', p.sub:GetText())
+    assert(p.rows[1]:IsShown() and p.rows[2]:IsShown() and p.rows[3]:IsShown() and find(p.rows[3].right:GetText(), 'in this zone'))
+    assert(p.selected == nil and not p.cont.enabled and p.new.enabled, 'nothing is picked for you')
+    assert(find(p.target:GetText(), 'Choose the farm to continue'), p.target:GetText())
+    assert(p.cont.scripts.OnClick() == nil and not Rec.IsRecording() and p:IsShown(), 'Continue needs a choice')
     local pick
     for i = 1, 3 do if p.rows[i].farmID == b.id then pick = p.rows[i] end end
     pick.scripts.OnClick(pick)
-    assert(Rec.IsRecording() and Rec.Current().continues == b.id and not p:IsShown(), 'continues the farm you clicked')
+    assert(not Rec.IsRecording() and p.selected == b.id and p.cont.enabled and find(p.target:GetText(), b.name), 'clicking a row only selects it')
+    p.cont.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == b.id and not p:IsShown(), 'continues the farm you chose')
     f.rec.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick()
     -- Elsewhere in the zone: the two farms with spawn points are not offered, the zone-only one is (and says so).
     px, py = -8600, 600; refresh()
-    assert(find(f.farm1:GetText(), 'Saved farm in this zone:') and find(f.farm1:GetText(), c.name) and find(f.farm2:GetText(), 'zone match only'),
-        f.farm1:GetText())
-    -- Another zone: nothing.
+    assert(f.resume:IsShown() and find(tipText(f.rec), 'Saved farm in this zone: ' .. c.name), tipText(f.rec))
+    f.rec.scripts.OnClick()
+    assert(p:IsShown() and p.sub:GetText() == 'A saved custom farm is available in this zone.' and find(p.rows[1].right:GetText(), 'in this zone'), p.sub:GetText())
+    p.cancel.scripts.OnClick()
+    assert(not p:IsShown() and not Rec.IsRecording() and #Rec.List() == 3)
+    -- Another zone: nothing; Rec starts at once.
     mapID = 1430; refresh()
-    assert(not f.farmShown)
+    assert(not f.resume:IsShown() and find(tipText(f.rec), 'Record a custom farm'))
+    f.rec.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == nil and not p:IsShown(), 'no question without a saved farm here')
 end)
 
 test('Later keeps the session, Discard needs two clicks and leaves the farm as it was', function()
     local Rec, HUD = ns.Recorder, ns.SessionHUD
     local farm, f, d = recordFirst(5)
-    refresh(); f.cont.scripts.OnClick()
+    continueVia(f)
     corpse(113); corpse(113)
     f.rec.scripts.OnClick()
     d.later.scripts.OnClick()
     assert(not d:IsShown() and type(NgcFarmDB.recordDraft) == 'table' and farm.killCount == 5, 'Later: nothing stored, nothing lost')
     refresh()
-    assert(find(f.farm1:GetText(), 'Unsaved recording') and f.cont:GetText() == 'Open save window')
+    assert(find(f.farm1:GetText(), 'Unsaved recording') and f.farm2:GetText() == 'Not saved yet: Rec opens the save window.')
+    assert(not f.resume:IsShown() and find(tipText(f.rec), 'An unsaved recording is waiting'), 'no continue offer while one waits')
     assert(not Rec:Start(), 'no second recording while one waits')
     f.rec.scripts.OnClick()
-    assert(d:IsShown() and not Rec.IsRecording(), 'Rec opens the waiting one')
-    d.close.scripts.OnClick(); f.cont.scripts.OnClick()
-    assert(d:IsShown(), 'opened from the session window')
+    assert(d:IsShown() and not Rec.IsRecording() and not (choice() and choice():IsShown()), 'Rec opens the waiting one')
+    d.close.scripts.OnClick(); f.rec.scripts.OnClick()
+    assert(d:IsShown() and NgcFarmDB.recordDraft, 'opened again, not thrown away')
     d.discard.scripts.OnClick()
     assert(d:IsShown() and NgcFarmDB.recordDraft and farm.killCount == 5)
     clock = clock + 10; d.discard.scripts.OnClick()
@@ -314,7 +359,7 @@ end)
 test('/reload while recording: the session comes back unsaved and can be saved after login', function()
     local farm = recordFirst(4)
     local f = ns.SessionHUD.frame
-    refresh(); f.cont.scripts.OnClick()
+    continueVia(f)
     corpse(113, {{769, 1}}); corpse(113)
     reload()
     local Rec, d = ns.Recorder, ns.SessionHUD.summary
@@ -330,7 +375,7 @@ test('/reload while recording: the session comes back unsaved and can be saved a
     farm = ns.Recorder.List()[1]
     assert(farm.killCount == 6 and farm.drop.loot.obs[113] == 6 and #ns.Recorder.List() == 1)
     -- A new farm recorded across a reload is kept as well (before: saved without asking).
-    f = hud(); f.rec.scripts.OnClick(); corpse(525)
+    f = hud(); newVia(f); corpse(525)
     reload()
     assert(ns.SessionHUD.summary:IsShown() and NgcFarmDB.recordDraft and not NgcFarmDB.recordDraft.continues and #ns.Recorder.List() == 1)
 end)
@@ -477,8 +522,9 @@ test('old farms keep everything, get the current schema without made-up statisti
     assert(t.rate == '|cff8f8f94—|r' and t.short == nil)
     -- No uiMap on old farms: found by its spawn points (area) only.
     local f = hud(); refresh()
-    assert(find(f.farm1:GetText(), 'Old boars') and f.farm2:GetText() == 'my kills: 2')
-    f.cont.scripts.OnClick()
+    assert(f.resume:IsShown() and find(tipText(f.rec), 'Saved farm here: Old boars'))
+    continueVia(f)
+    assert(find(choice().rows[1].right:GetText(), '2 kills'))
     corpse(113, {{769, 1}}); corpse(113)
     f.rec.scripts.OnClick()
     local d = ns.SessionHUD.summary
@@ -495,7 +541,7 @@ test('a corpse from the last session is no new kill after continuing at once; ex
     local farm, f = recordFirst(2)
     local last = guid(113, serial)                  -- the last corpse of the saved session
     assert(farm.recentGUIDs and farm.recentGUIDs[last])
-    refresh(); f.cont.scripts.OnClick()
+    continueVia(f)
     window({{item = 769, n = 1, from = {last}}}, true)
     assert(#Rec.Current().kills == 0 and Rec.Current().corpseCount == 0, 'already counted in the farm')
     f.rec.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick()
@@ -504,6 +550,177 @@ test('a corpse from the last session is no new kill after continuing at once; ex
     assert(copy.mergedSessions == nil or #copy.mergedSessions == 0, 'session ids are not shared')
     -- Removing a mob takes its kills and observations.
     assert(Rec.RemoveNPC(copy, 113) and copy.killCount == 0 and copy.drop.loot.obs[113] == nil)
+end)
+
+-- ------------------------------------------------------------------ 2.16: Rec as the one start
+local function snapshot(farm)
+    local ex = {}
+    for id, t in pairs(farm.excluded or {}) do ex[#ex + 1] = id .. '=' .. tostring(t) end
+    table.sort(ex)
+    return table.concat({farm.name, farm.killCount, #(farm.kills or {}), #(farm.mergedSessions or {}), farm.sessions or 0,
+        farm.seconds or 0, farm.items[769] or 0, (farm.drop and farm.drop.loot.obs[113]) or 0, table.concat(ex, ',')}, '|')
+end
+
+test('Rec without a saved farm starts at once; while recording Rec stops as before; no Continue button left', function()
+    local Rec, HUD = ns.Recorder, ns.SessionHUD
+    local f = hud()
+    HUD:Refresh()
+    assert(f.cont == nil and HUD.ShowFarmPicker == nil and HUD.FarmAction == nil, 'the Continue button and its list are gone')
+    for _, fr in ipairs(frames) do assert(fr.text ~= 'Continue recording' and fr.text ~= 'Continue recording...', 'no Continue recording text anywhere') end
+    assert(not f.resume:IsShown() and not f.farmShown)
+    f.rec.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == nil and not (choice() and choice():IsShown()), 'no question')
+    corpse(113); corpse(113)
+    HUD:Refresh()
+    assert(f.rec:GetText():find('Stop', 1, true) and not f.resume:IsShown() and find(f.farm1:GetText(), 'New farm'))
+    f.rec.scripts.OnClick()
+    assert(not Rec.IsRecording() and HUD.summary:IsShown() and not (choice() and choice():IsShown()), 'Stop asks to save, as before')
+    HUD.summary.save.scripts.OnClick()
+    assert(#Rec.List() == 1)
+    -- Layout: no row is kept for a button that is not there.
+    HUD:Refresh()
+    local h = f.height
+    refresh()
+    assert(f.resume:IsShown() and f.height == h, 'the pictogram changes nothing in the window body')
+end)
+
+test('Cancel changes nothing; New session never touches the saved farm; continuing keeps removed items and adds once', function()
+    local Rec, HUD = ns.Recorder, ns.SessionHUD
+    local farm, f = recordFirst(6)
+    Rec.SetExcluded(farm.id, 769, true)
+    local before = snapshot(farm)
+    local S = ns.Session
+    -- Cancel: no recording, same session state, same farm, same chosen farm.
+    refresh()
+    local running, kills = S.IsRunning(), ns.Session.GetReport().kills
+    f.rec.scripts.OnClick()
+    assert(choice():IsShown())
+    choice().cancel.scripts.OnClick()
+    assert(not choice():IsShown() and not Rec.IsRecording() and S.IsRunning() == running and ns.Session.GetReport().kills == kills and snapshot(farm) == before)
+    -- Escape closes it like Cancel (UISpecialFrames).
+    local listed = false
+    for _, name in ipairs(UISpecialFrames or {}) do if name == 'NgcFarmStartChoice' then listed = true end end
+    assert(listed, 'Escape closes the choice')
+    -- New session: a second farm; the first one is untouched, even after saving.
+    f.rec.scripts.OnClick(); choice().new.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == nil)
+    corpse(113, {{769, 2}}); corpse(113)
+    f.rec.scripts.OnClick(); HUD.summary.save.scripts.OnClick()
+    assert(#Rec.List() == 2 and snapshot(farm) == before and Rec.List()[1] ~= farm and Rec.List()[1].killCount == 2, 'separate farm')
+    -- Continue: the session is added once, removed items stay removed.
+    continueVia(f, farm.id)
+    corpse(113, {{769, 1}}); corpse(113); corpse(113)
+    f.rec.scripts.OnClick()
+    assert(snapshot(farm) == before, 'nothing merged before Save changes')
+    local draft = NgcFarmDB.recordDraft
+    HUD.summary.save.scripts.OnClick()
+    assert(farm.killCount == 9 and #farm.mergedSessions == 2 and farm.excluded and farm.excluded[769], 'added once, exclusion kept')
+    local again, how = Rec.CommitChanges(draft)
+    assert(how == 'already' and farm.killCount == 9, 'never twice')
+end)
+
+test('a farm removed while the choice is open: the choice follows, nothing starts or is created', function()
+    local Rec, HUD = ns.Recorder, ns.SessionHUD
+    local a, f = recordFirst(3)
+    px, py = -9030, 110
+    newVia(f); corpse(113); f.rec.scripts.OnClick(); HUD.summary.save.scripts.OnClick()
+    local b = Rec.List()[1]
+    px, py = -9010, 100; refresh()
+    f.rec.scripts.OnClick()
+    local p = choice()
+    assert(#p.shownRows == 2 and p.selected == nil)
+    HUD:SelectStartFarm(b.id)
+    assert(p.selected == b.id and p.cont.enabled)
+    -- Removed in the main window while the choice is open (Recorder.OnChange).
+    assert(Rec.Remove(b.id))
+    assert(p:IsShown() and #p.shownRows == 1 and p.rows[1].farmID == a.id and not p.rows[2]:IsShown(), 'the removed farm left the list')
+    assert(p.selected == nil and not p.cont.enabled and find(p.target:GetText(), 'no longer exists'), 'its selection too: ' .. p.target:GetText())
+    assert(p.sub:GetText() == 'A saved custom farm is available here.')
+    assert(p.cont.scripts.OnClick() == nil and not Rec.IsRecording() and #Rec.List() == 1)
+    -- Removed without any notice (saved variables changed under it): checked again at the click.
+    HUD:SelectStartFarm(a.id)
+    assert(p.cont.enabled)
+    table.remove(NgcFarmDB.customFarms, 1)
+    p.cont.scripts.OnClick()
+    assert(not Rec.IsRecording() and #Rec.List() == 0 and p:IsShown() and not p.cont.enabled and #p.shownRows == 0)
+    assert(find(p.sub:GetText(), 'no longer available') and find(p.target:GetText(), 'no longer exists'))
+    -- New session is still possible.
+    p.new.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == nil and not p:IsShown())
+end)
+
+test('a recording that waits to be saved is never thrown away by Rec; the choice closes when recording starts elsewhere', function()
+    local Rec, HUD = ns.Recorder, ns.SessionHUD
+    local farm, f = recordFirst(4)
+    refresh(); f.rec.scripts.OnClick()
+    local p = choice()
+    assert(p:IsShown())
+    -- Recording started from the main window (its Continue recording button) while the choice is open.
+    assert(Rec:Start(farm.id))
+    assert(not p:IsShown(), 'closed: Rec is Stop now')
+    corpse(113)
+    f.rec.scripts.OnClick()                                   -- Stop: the save window
+    HUD.summary.later.scripts.OnClick()
+    local draft = NgcFarmDB.recordDraft
+    assert(draft and not HUD.summary:IsShown())
+    refresh()
+    assert(not f.resume:IsShown())
+    f.rec.scripts.OnClick()
+    assert(HUD.summary:IsShown() and not p:IsShown() and NgcFarmDB.recordDraft == draft and not Rec.IsRecording(), 'save window, nothing lost')
+    -- A choice opened before the draft appeared: its buttons open the save window instead.
+    HUD.summary.close.scripts.OnClick()
+    NgcFarmDB.recordDraft = nil; refresh()
+    f.rec.scripts.OnClick()
+    assert(p:IsShown())
+    NgcFarmDB.recordDraft = draft
+    p.new.scripts.OnClick()
+    assert(not Rec.IsRecording() and HUD.summary:IsShown() and NgcFarmDB.recordDraft == draft and not p:IsShown())
+    -- Discarding it (two clicks) is the way to drop it; then Rec offers the farm again.
+    HUD.summary.discard.scripts.OnClick(); HUD.summary.discard.scripts.OnClick()
+    assert(NgcFarmDB.recordDraft == nil and farm.killCount == 4)
+    HUD:Refresh()
+    assert(f.resume:IsShown(), 'available again once the draft is gone')
+end)
+
+test('resume pictogram: a fixed spot beside Rec, refreshed on events and movement only, any scale or collapsed', function()
+    local Rec, HUD = ns.Recorder, ns.SessionHUD
+    local farm, f = recordFirst(2)
+    local calls, nearby = 0, Rec.Nearby
+    Rec.Nearby = function(...) calls = calls + 1; return nearby(...) end
+    px = -7000; refresh()
+    local recPoint, colPoint = table.concat({tostring(f.rec.point[1]), f.rec.point[4], f.rec.point[5]}, ','), table.concat({f.collapse.point[4], f.collapse.point[5]}, ',')
+    assert(not f.resume:IsShown())
+    assert(f.resume.point[1] == 'RIGHT' and f.resume.point[2] == f.rec and f.resume.point[3] == 'LEFT', 'anchored to Rec, nothing anchored to it')
+    for _, fr in ipairs(frames) do assert(not (fr.point and fr.point[2] == f.resume), 'nothing hangs on the pictogram') end
+    -- Standing still: the 1 s refresh does not look for farms again.
+    calls = 0
+    for _ = 1, 10 do HUD:Refresh() end
+    assert(calls == 0, 'no scanning while nothing changes: ' .. calls)
+    -- Walking a little: still nothing; far enough (25 yd): one look, and the pictogram appears.
+    px = -7010; HUD:Refresh(); assert(calls == 0)
+    px = -9010; HUD:Refresh()
+    assert(calls == 1 and f.resume:IsShown(), 'calls ' .. calls)
+    assert(table.concat({tostring(f.rec.point[1]), f.rec.point[4], f.rec.point[5]}, ',') == recPoint and table.concat({f.collapse.point[4], f.collapse.point[5]}, ',') == colPoint,
+        'header buttons stay where they are')
+    -- Events: zone change, farm removed / saved, window opened.
+    calls = 0; events('ZONE_CHANGED_NEW_AREA'); assert(calls == 1)
+    calls = 0; events('ZONE_CHANGED'); events('ZONE_CHANGED_INDOORS'); assert(calls == 2)
+    calls = 0; Rec.Rename(farm.id, 'Boars here'); assert(calls == 1 and find(tipText(f.rec), 'Boars here'))
+    calls = 0; HUD:SetVisible(false); HUD:SetVisible(true); assert(calls == 1, 'opened: fresh look')
+    calls = 0; Rec.Remove(farm.id); assert(calls == 1 and not f.resume:IsShown(), 'removed: gone at once')
+    Rec.Nearby = nearby
+    -- Collapsed bar and another window scale: the pictogram stays beside the small Rec.
+    local farm2 = recordFirst(2)
+    HUD:SetCollapsed(true); refresh()
+    assert(f.resume:IsShown() and f.rec.width == 22 and f.resume.point[2] == f.rec)
+    HUD:SetCollapsed(false)
+    HUD:SetScale(1.5, true); refresh()
+    f.rec.scripts.OnClick()
+    assert(choice():IsShown() and choice():GetScale() == 1.5, 'the choice follows the window scale')
+    choice().cancel.scripts.OnClick()
+    HUD:SetScale(.6, true); f.rec.scripts.OnClick()
+    assert(choice():GetScale() == .6); choice().cancel.scripts.OnClick()
+    assert(not Rec.IsRecording() and farm2.killCount == 2)
 end)
 
 local failed = 0

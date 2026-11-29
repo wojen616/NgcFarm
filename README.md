@@ -64,11 +64,15 @@ you are really making while you farm.
   killed by default), take mobs out (their kills and loot go too) and **Save**, **Later** (keep it
   unsaved, also over /reload) or **Discard** (click twice). A recording in progress at /reload or
   logout comes back unsaved after login.
-- **Continue recording**: standing in a saved farm again (within 100 yd of its spawn points, same
-  instance), the session window offers to continue it (several farms there: you choose one; a farm
-  known only by its zone is offered as "in this zone"). Also on the farm's details page. Being in
-  a farm never starts recording. The new session is merged on **Save changes** (once: a session is
-  never added twice); the save window shows the farm so far, this session and the result.
+- **Rec starts or continues**: with no saved custom farm here, Rec starts a new recording at once.
+  Standing in a saved farm again (within 100 yd of its spawn points, same instance; a farm known
+  only by its zone counts "in this zone") a small arrow appears beside Rec, and Rec asks: **New
+  session** (a separate recording, saved as a new farm; saved farms are not changed), **Continue
+  farm** (adds this session to the named farm) or **Cancel**. Several farms there: you choose one,
+  nothing is picked for you. Also *Continue recording* on the farm's details page. Being in a farm
+  never starts recording; while recording Rec stops, and an unsaved recording opens its save window.
+  The new session is merged on **Save changes** (once: a session is never added twice); the save
+  window shows the farm so far, this session and the result.
 - **My kills** per mob (by NPC id) on the farm and, while continuing, "21 saved + 9 this session =
   30". **My drop chance** per item = corpses that had it / corpses observed (corpses opened alone
   while recording, area loot split per corpse by the game, plus kills of yours with nothing to

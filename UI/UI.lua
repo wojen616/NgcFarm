@@ -1817,7 +1817,7 @@ function UI:CreatePanel()
         end
     end)
     panel.customContinue:SetScript('OnEnter',function(self) tooltip(self,'Continue recording',{'Records a new session for this farm: its kills, mobs, loot and drop statistics are kept, the new session is added on Save changes (after Stop).',
-        'The session window offers this too when you stand in the farm again. Needs Options → Your data → Record custom farms.'}) end)
+        'Rec in the session window offers this too when you stand in the farm again. Needs Options → Your data → Record custom farms.'}) end)
     panel.customContinue:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.waypoint=button(panel.content,'TomTom arrow',0,0,118,function(self)
         local ok,msg=ns.MapOverlay:Waypoint(self.row)

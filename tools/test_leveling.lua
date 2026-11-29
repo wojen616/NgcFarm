@@ -718,10 +718,16 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(Rec.Grade(29, 3600).key == 'poor' and Rec.Grade(80, 1200).key == 'silver' and Rec.Grade(150, 2699).key == 'silver')
     assert(Rec.GradeIcon(Rec.Grade(0, 0)):find('grade_poor.tga', 1, true))
     -- A new session while recording saves the recording first; the session Stop also ends it.
-    f.rec.scripts.OnClick(); loot = {{'Creature-0-1-2-3-113-DDDD', 1}}; Rec:OnLoot(); Rec:Tick(120)
+    -- 2.16: a saved farm is here now, so Rec asks first; New session records a separate farm.
+    local function recNew()
+        f.rec.scripts.OnClick()
+        local p = ns.SessionHUD.choice
+        if p and p:IsShown() then p.new.scripts.OnClick() end
+    end
+    recNew(); loot = {{'Creature-0-1-2-3-113-DDDD', 1}}; Rec:OnLoot(); Rec:Tick(120)
     S.Start(true)
     assert(not S.IsRecording() and #Rec.List() == 2)
-    f.rec.scripts.OnClick(); assert(S.IsRecording())
+    recNew(); assert(S.IsRecording())
     loot = {{'Creature-0-1-2-3-113-GGGG', 1}}; Rec:OnLoot(); Rec:Tick(60)
     f.stop.scripts.OnClick()                       -- session Stop while recording: the summary asks too
     assert(not S.IsRecording() and not S.IsRunning() and #Rec.List() == 2 and ns.SessionHUD.summary:IsShown())
