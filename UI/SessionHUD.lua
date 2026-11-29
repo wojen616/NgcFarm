@@ -172,6 +172,14 @@ function HUD:Refresh()
         f.barKey, f.barVariants = barKey, variants; dirty = true
         f.bar:SetText(variants[1]); f.bar.shownText = variants[1]
     end
+    -- Vertical collapsed layout (2.23): Total and Kills on lines of their own, the same values in a
+    -- compact form; the window's size never follows them (exact values in the hover card).
+    if HUD.Vertical() then
+        local vt = '|cffd9a06bTotal:|r ' .. HUD.CompactMoney(r.total) .. (warning and ' *' or '')
+        local vk = '|cffd9a06bKills:|r ' .. HUD.CompactCount(r.kills)
+        if f.vtotal.shownText ~= vt then f.vtotal:SetText(vt); f.vtotal.shownText = vt end
+        if f.vkills.shownText ~= vk then f.vkills:SetText(vk); f.vkills.shownText = vk end
+    end
     -- Time to level on the collapsed bar: its text alone changes nothing else; showing or hiding it is a layout.
     local ttl = HUD.Collapsed() and HUD.TTLValue(r) or nil
     if (ttl ~= nil) ~= (f.ttlOn == true) then dirty = true elseif ttl then self:SetTTLText(ttl) end
@@ -372,10 +380,11 @@ function HUD:ApplyStyle()
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
         total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
-        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1}
+        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vtotal = base + 1, vkills = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
+    try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
     self:FitSplit()
     self:MeasureBar()
     self:Layout()
@@ -397,6 +406,12 @@ function HUD:MeasureBar()
     local reserve = math.max(width('TTL: 88h 88m') or 0, width('TTL: 00h 00m') or 0)
     f.ttlReserve = math.ceil((reserve > 0 and reserve or size * 6) + 2)
     f.barLeftMin = math.ceil(width('|cffd9a06bTotal|r  ' .. money(123456) .. '  |cff6f6f74•|r  123 kills') or size * 15.5)
+    -- Vertical layout (2.23): the widest of a typical total (999g 99s 99c, the widest before the
+    -- compact form), a six-digit kill count, TTL's widest text and the title with a grade and the
+    -- mode tag; never narrower than the row of buttons.
+    local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
+        width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22)
+    f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     m:SetText('')
 end
 -- The longest bar text that fits the slot; the shortest one (clipped) when none does.
@@ -441,11 +456,25 @@ function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
     local collapsed = HUD.Collapsed()
+    local vertical = collapsed and HUD.Vertical()
     for _, key in ipairs(FULL_ONLY) do
         if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
     end
     if f.bar then
-        if collapsed then f.bar:Show(); f.barHit:Show() else f.bar:Hide(); f.barHit:Hide() end
+        if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
+        if collapsed then f.barHit:Show() else f.barHit:Hide() end
+    end
+    -- Total and Kills lines of the vertical layout (2.23); every other layout hides them.
+    if f.vtotal then
+        if vertical then f.vtotal:Show(); f.vkills:Show() else f.vtotal:Hide(); f.vkills:Hide() end
+    end
+    -- One set of header buttons for every layout: in their row at the top (the vertical layout
+    -- moves them to a row of their own, LayoutVertical), the header's drag area beside them.
+    if not vertical then
+        self:AnchorHeader(6)
+        if f.head then f.head:SetSize(HUD.HEAD_WIDTH, 24) end
+        if f.barHit and f.bar then try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0) end
+        if f.ttl then try(f.ttl, 'SetJustifyH', 'RIGHT') end
     end
     if collapsed then for _, h in ipairs(f.hovers or {}) do h:Hide() end end
     if f.collapse and f.collapse.icon then
@@ -458,6 +487,7 @@ function HUD:Layout()
         if f.ttlHit.hovered then f.ttlHit.hovered = false; GameTooltip:Hide() end
         f.ttl:Hide(); f.ttlHit:Hide()
     end
+    if vertical and f.vtotal then return self:LayoutVertical(ttl) end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
         try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
@@ -512,6 +542,90 @@ function HUD:Layout()
         if h.line:IsShown() then h:Show() else h:Hide() end
     end
     f:SetSize(HUD.WIDTH, math.floor(y + 42 + .5))
+end
+
+-- Header buttons from the right: X, main window, collapse, Rec (the eye, the resume pictogram and R
+-- hang on Rec). y: their row's distance from the top. Old anchors are cleared first.
+function HUD:AnchorHeader(y)
+    local f = self.frame
+    for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.collapse, 54}, {f.rec, 78}}) do
+        if b[1] then try(b[1], 'ClearAllPoints'); b[1]:SetPoint('TOPRIGHT', -b[2], -y) end
+    end
+end
+
+-- ---------------------------------------------------------------- vertical collapsed layout (2.23)
+-- Options -> Session -> Collapsed layout: Horizontal (default, the bar above) or Vertical, five
+-- rows: the title (the drag handle), the header buttons, Total, Kills, TTL (only when TTL is
+-- shown: the row and its room go away otherwise). Narrower and taller than the bar; its width
+-- is measured once per font size (MeasureBar), so a kill or a new TTL never resizes it. Large
+-- amounts use a compact form (gold only from 1,000 g, kills as 1.2M from a million); the hover
+-- card over Total / Kills has the exact values. The full window is not touched.
+HUD.V_MIN_WIDTH = 165       -- R, the pictogram, the eye, Rec, collapse, main window and X in one row
+HUD.COMPACT_GOLD = 10000000 -- copper: 1,000 g
+function HUD.CollapsedLayout() return settings().collapsedLayout == 'vertical' and 'vertical' or 'horizontal' end
+function HUD.Vertical() return HUD.Collapsed() and HUD.CollapsedLayout() == 'vertical' end
+function HUD.CompactMoney(copper)
+    local text = money(copper)
+    if type(copper) == 'number' and math.abs(copper) >= HUD.COMPACT_GOLD then text = text:match('^(%S+)') or text end
+    return text
+end
+function HUD.CompactCount(n)
+    n = math.floor(tonumber(n) or 0)
+    if n >= 1000000 then return string.format('%.1fM', math.floor(n / 100000) / 10) end
+    return thousands(n)
+end
+
+function HUD:LayoutVertical(ttl)
+    local f = self.frame
+    local s = f.sizes
+    local width = math.max(HUD.V_MIN_WIDTH, f.vWidth or HUD.V_MIN_WIDTH)
+    -- Row 1: the title with the live grade and the mode tag; the whole row drags the window.
+    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(width - 20)
+    local y = 9 + math.max(s.brand, 14) + 6
+    if f.head then f.head:SetSize(width - 2, y - 2) end
+    -- Row 2: the header buttons, same order and conditions as ever.
+    self:AnchorHeader(y)
+    y = y + 18 + 8
+    local top = y
+    local function row(line)
+        try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y); line:SetWidth(width - 20)
+        y = y + s.bar + HUD.V_GAP
+    end
+    -- Rows 3 and 4: Total and Kills; their hover card (exact values) and drag area.
+    row(f.vtotal); row(f.vkills)
+    try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', 6, -(top - 3))
+    f.barHit:SetSize(width - 12, y - top)
+    -- Row 5: TTL with its own tooltip (XP/h), or nothing at all.
+    if f.ttlOn then
+        try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPLEFT', 10, -y); try(f.ttl, 'SetJustifyH', 'LEFT')
+        self:SetTTLText(ttl)
+        f.ttl:Show(); f.ttlHit:Show()
+        y = y + s.bar + HUD.V_GAP
+    end
+    f:SetSize(width, math.floor(y - HUD.V_GAP + 10 + .5))
+    if f.accent then f.accent:SetSize(width - 2, 2) end
+end
+HUD.V_GAP = 5               -- between the value rows
+
+-- Switching keeps the top-left corner (within the screen: the window is clamped to it), the
+-- buttons and their handlers, the session and its statistics. Changes nothing else: a window
+-- closed or hidden by a fight stays as it is.
+function HUD:SetCollapsedLayout(kind)
+    kind = kind == 'vertical' and 'vertical' or 'horizontal'
+    local saved = settings()
+    local changed = HUD.CollapsedLayout() ~= kind
+    saved.collapsedLayout = kind
+    local f = self.frame
+    if not f or not changed then return end
+    local left, top = try(f, 'GetLeft'), try(f, 'GetTop')
+    if f.barHit then f.barHit.hovered = false end
+    if f.ttlHit then f.ttlHit.hovered = false end
+    GameTooltip:Hide()
+    self:Layout(); self:Refresh()
+    if HUD.Collapsed() and left and top then
+        try(f, 'ClearAllPoints'); f:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', left, top)
+        savePosition(f)
+    end
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
@@ -875,7 +989,13 @@ function HUD:Create()
     f.ttlHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
     f.ttlHit:Hide()
     f.measure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.measure, 'SetWordWrap', false); f.measure:Hide()
-    for _, key in ipairs({'ttl', 'measure'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    -- Total and Kills of the vertical collapsed layout (2.23): one line each, never wrapped.
+    for _, key in ipairs({'vtotal', 'vkills'}) do
+        local line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        line:SetJustifyH('LEFT'); try(line, 'SetWordWrap', false); line:SetTextColor(.96, .96, .96); line:Hide()
+        f[key] = line
+    end
+    for _, key in ipairs({'ttl', 'measure', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
     -- Everything in the window that takes the mouse: none of it takes clicks while the window is
     -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
     f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}

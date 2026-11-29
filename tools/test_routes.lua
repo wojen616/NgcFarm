@@ -1648,6 +1648,17 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     ns.UI:RefreshOptions(); assert(panel.hudCombat:GetChecked() and not panel.hudMouseover:GetChecked())
     panel.hudCombat:SetChecked(false); panel.hudCombat.scripts.OnClick(panel.hudCombat)
     assert(NgcFarmDB.hud.hideInCombat == false)
+    -- 2.23: Collapsed layout, Horizontal (default) or Vertical, at once and only when collapsed.
+    assert(panel.layoutButtons.horizontal:GetText():find('» Horizontal', 1, true) and H.CollapsedLayout() == 'horizontal')
+    local fullWidth = H.frame.width
+    panel.layoutButtons.vertical.scripts.OnClick(panel.layoutButtons.vertical)
+    assert(NgcFarmDB.hud.collapsedLayout == 'vertical' and panel.layoutButtons.vertical:GetText():find('» Vertical', 1, true)
+        and not panel.layoutButtons.horizontal:GetText():find('»', 1, true))
+    assert(H.frame.width == fullWidth and not H.Vertical(), 'the full window is not touched')
+    H:SetCollapsed(true); assert(H.Vertical() and H.frame.vtotal:IsShown())
+    H:SetCollapsed(false)
+    panel.layoutButtons.horizontal.scripts.OnClick(panel.layoutButtons.horizontal)
+    assert(NgcFarmDB.hud.collapsedLayout == 'horizontal')
     -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
     assert(not panel.hudTotal:GetChecked())
     local h2 = ns.SessionHUD.frame.height

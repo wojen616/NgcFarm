@@ -511,6 +511,175 @@ test('no invisible frame takes clicks: faded out or hidden by a fight', function
     assert(f:IsShown() and alpha(f) == 0 and mouseOff(f))
 end)
 
+-- ---------------------------------------------------------------- 2.23: vertical collapsed layout
+local function plain(text) return (tostring(text or ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('|T.-|t', '')) end
+local function y(line) return -line.point[3] end
+local function vertical(f)
+    HUD:SetCollapsed(true)
+    HUD:SetCollapsedLayout('vertical')
+    HUD:Refresh()
+    return f
+end
+
+test('vertical layout: five rows in order, the same buttons, narrower and taller, saved; Horizontal is the default', function()
+    NgcFarmDB.recording = true
+    local f = open()
+    assert(HUD.CollapsedLayout() == 'horizontal' and NgcFarmDB.hud.collapsedLayout == nil, 'horizontal by default')
+    kill(113); kill(113); xp(400); clock = clock + 600
+    HUD:SetCollapsed(true); HUD:Refresh()
+    local hw, hh = f.width, f.height
+    local rec, recClick, eye, sessionID, kills = f.rec, f.rec.scripts.OnClick, f.eye, ns.Session.Current().id, ns.Session.GetReport().kills
+    HUD:SetCollapsedLayout('vertical'); HUD:Refresh()
+    assert(NgcFarmDB.hud.collapsedLayout == 'vertical' and HUD.Vertical())
+    assert(f.width < hw and f.height > hh, 'narrower and taller: ' .. f.width .. 'x' .. f.height .. ' vs ' .. hw .. 'x' .. hh)
+    -- Row 1: NgcFarm  Passive (the passive session is the current mode).
+    assert(plain(f.brand:GetText()) == 'NgcFarm  Passive', plain(f.brand:GetText()))
+    -- Row 2: the header buttons below the title, same objects and handlers, same order.
+    assert(f.rec == rec and f.rec.scripts.OnClick == recClick and f.eye == eye, 'nothing created again')
+    local row2 = y(f.rec)
+    for _, b in ipairs({f.close, f.main, f.collapse}) do assert(y(b) == row2, 'one row of buttons') end
+    assert(row2 > y(f.brand) + f.sizes.brand, 'below the title')
+    assert(f.passiveReset:IsShown() and f.eye:IsShown() and f.passiveReset.point[2] == f.rec and f.eye.point[2] == f.rec)
+    assert(-f.close.point[2] < -f.main.point[2] and -f.main.point[2] < -f.collapse.point[2] and -f.collapse.point[2] < -f.rec.point[2], 'R, eye, Rec, collapse, main window, X')
+    assert(f.width - 78 - f.rec.width - HUD.R_OFFSET - f.passiveReset.width >= 10, 'R fits inside the narrow window')
+    -- Rows 3 to 5: Total, Kills, TTL, each on its own line below the buttons.
+    assert(f.vtotal:IsShown() and f.vkills:IsShown() and f.ttl:IsShown() and not f.bar:IsShown())
+    assert(y(f.vtotal) >= row2 + 18 and y(f.vkills) > y(f.vtotal) + f.sizes.bar - 1 and y(f.ttl) > y(f.vkills) + f.sizes.bar - 1, 'rows in order without overlap')
+    assert(y(f.ttl) + f.sizes.bar <= f.height, 'inside the window')
+    assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(ns.Session.GetReport().total)), plain(f.vtotal:GetText()))
+    assert(plain(f.vkills:GetText()) == 'Kills: ' .. kills, plain(f.vkills:GetText()))
+    assert(plain(f.ttl:GetText()):match('^TTL: '), plain(f.ttl:GetText()))
+    assert(not f.xp:IsShown(), 'no XP/h line')
+    -- The session goes on as it was.
+    assert(ns.Session.Current().id == sessionID and ns.Session.GetReport().kills == kills)
+    -- The first row drags the window across its whole width.
+    assert(f.head.width == f.width - 2 and f.head.height <= row2)
+    f.head.scripts.OnDragStart(f.head); assert(f.dragging); f.head.scripts.OnDragStop(f.head)
+    -- Back to Horizontal: exactly as before, buttons back in the title row.
+    HUD:SetCollapsedLayout('horizontal'); HUD:Refresh()
+    assert(f.width == hw and f.height == hh and y(f.rec) == 6 and f.bar:IsShown() and not f.vtotal:IsShown(), f.width .. 'x' .. f.height)
+    assert(f.barHit.point[2] == f.bar and f.head.width == HUD.HEAD_WIDTH, 'old anchors replaced')
+    -- /reload keeps the choice.
+    HUD:SetCollapsedLayout('vertical')
+    reload()
+    f = ns.SessionHUD.frame; HUD = ns.SessionHUD; HUD:Refresh()
+    assert(HUD.Vertical() and f.vtotal:IsShown() and not f.bar:IsShown(), 'vertical after /reload')
+end)
+
+test('vertical layout: a kill or a new TTL never resizes it; TTL off, max level and no data; tooltips', function()
+    local f = vertical(open())
+    local w, h = f.width, f.height
+    xp(400); clock = clock + 600
+    for _ = 1, 30 do kill(113) end
+    clock = clock + 1800; tick(f, 1.1)
+    assert(f.width == w and f.height == h, 'same size after kills and time')
+    assert(plain(f.vkills:GetText()) == 'Kills: 30', plain(f.vkills:GetText()))
+    local ttlText = plain(f.ttl:GetText())
+    assert(ttlText:match('^TTL: %d') or ttlText == 'TTL: —', ttlText)
+    -- TTL's tooltip: XP/h only.
+    GameTooltip.text, GameTooltip.lines = nil, nil
+    f.ttlHit.scripts.OnEnter(f.ttlHit)
+    assert(GameTooltip.text == 'Time to next level' and #GameTooltip.lines == 1 and GameTooltip.lines[1]:find('XP/h', 1, true), tostring(GameTooltip.text))
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    -- TTL switched off: the fifth row and its room go away.
+    HUD:SetShowTTL(false)
+    assert(not f.ttl:IsShown() and f.height == h - f.sizes.bar - HUD.V_GAP and f.width == w, 'row gone: ' .. f.height)
+    HUD:SetShowTTL(true)
+    assert(f.ttl:IsShown() and f.height == h)
+    -- Max level: no TTL row.
+    player.level = 60; xp(0); HUD:Layout(); HUD:Refresh()
+    assert(not f.ttl:IsShown() and f.height == h - f.sizes.bar - HUD.V_GAP, 'max level')
+end)
+
+test('vertical layout: no data shows TTL: —; large amounts and counts in a compact form with the exact value in the hover card', function()
+    local f = vertical(open())
+    assert(plain(f.ttl:GetText()) == 'TTL: —', plain(f.ttl:GetText()))
+    local w, h = f.width, f.height
+    local S = ns.Session
+    local base = S.GetReport
+    local total, kills = 123456789, 1234567
+    S.GetReport = function(...) local r = base(...); r.total, r.kills = total, kills; return r end
+    tick(f, 1.1)
+    assert(plain(f.vtotal:GetText()) == 'Total: 12,345', plain(f.vtotal:GetText()))
+    assert(f.vtotal:GetText():find('GoldIcon', 1, true) and not f.vtotal:GetText():find('SilverIcon', 1, true), 'gold only')
+    assert(plain(f.vkills:GetText()) == 'Kills: 1.2M', plain(f.vkills:GetText()))
+    assert(f.width == w and f.height == h, 'no resize for large values')
+    GameTooltip.text, GameTooltip.lines = nil, nil
+    f.barHit.scripts.OnEnter(f.barHit)
+    local card = table.concat(GameTooltip.lines or {}, '\n') .. '\n' .. table.concat(GameTooltip.rights or {}, '\n')
+    f.barHit.scripts.OnLeave(f.barHit)
+    assert(card:find('Total: ' .. ns.Money(123456789), 1, true) and card:find('Kills', 1, true), 'the exact total in the hover card: ' .. card)
+    -- Under 1,000 g: the usual gold, silver and copper; 999,999 kills with separators.
+    total, kills = 9999999, 999999; tick(f, 1.1)
+    assert(f.vtotal:GetText():find('SilverIcon', 1, true) and plain(f.vtotal:GetText()) == 'Total: 999 99 99', plain(f.vtotal:GetText()))
+    assert(plain(f.vkills:GetText()) == 'Kills: 999,999')
+    assert(HUD.CompactCount(1999999) == '1.9M' and HUD.CompactMoney(-123456789):find('^%-12,345'))
+    S.GetReport = base
+end)
+
+test('vertical layout: active farm and recording (no R), expanding gives the full window back, collapsing the vertical one', function()
+    NgcFarmDB.recording = true
+    local f = vertical(open())
+    local vw, vh = f.width, f.height
+    assert(ns.Recorder:Start()); HUD:Refresh()
+    assert(not f.passiveReset:IsShown() and f.rec:IsShown() and f.eye:IsShown(), 'recording: R hidden, the rest kept')
+    assert(not plain(f.brand:GetText()):find('Passive'), 'Passive only in passive mode: ' .. plain(f.brand:GetText()))
+    assert(f.width == vw, 'R hidden: same width (fixed spots)')
+    ns.Recorder:Stop(true); HUD:Refresh()
+    -- Expand: the full window, its own width, buttons in the title row, no vertical rows.
+    HUD:SetCollapsed(false); HUD:Refresh()
+    assert(f.width == HUD.WIDTH and y(f.rec) == 6 and not f.vtotal:IsShown() and not f.vkills:IsShown() and f.xp:IsShown() and f.head.width == HUD.HEAD_WIDTH)
+    -- Collapse again: the chosen vertical layout.
+    HUD:SetCollapsed(true); HUD:Refresh()
+    assert(HUD.Vertical() and f.vtotal:IsShown() and f.width == vw)
+end)
+
+test('vertical layout: switching keeps the top-left corner, never shows a closed or combat-hidden window; mouseover follows its size', function()
+    local f = open()
+    HUD:SetCollapsed(true); HUD:Refresh()
+    f.left, f.top = 300, 700
+    HUD:SetCollapsedLayout('vertical'); HUD:Refresh()
+    assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'BOTTOMLEFT' and f.point[4] == 300 and f.point[5] == 700, 'top-left kept')
+    assert(NgcFarmDB.hud.point == 'TOPLEFT' and NgcFarmDB.hud.x == 300 and NgcFarmDB.hud.y == 700)
+    -- A fight with Hide in combat: switching does not show it.
+    HUD:SetHideInCombat(true)
+    combat = true; events('PLAYER_REGEN_DISABLED'); assert(not f:IsShown())
+    HUD:SetCollapsedLayout('horizontal'); assert(not f:IsShown())
+    HUD:SetCollapsedLayout('vertical'); assert(not f:IsShown())
+    combat = false; events('PLAYER_REGEN_ENABLED'); assert(f:IsShown() and HUD.Vertical())
+    -- Closed with X: stays closed.
+    f.close.scripts.OnClick(); HUD:SetCollapsedLayout('horizontal'); assert(not f:IsShown())
+    HUD:SetVisible(true); HUD:SetCollapsedLayout('vertical'); HUD:Refresh()
+    -- Show on mouseover: the window's own (vertical) rectangle; rows and buttons inside it, no flicker.
+    HUD:SetMouseover(true); tick(f, 1)
+    assert(alpha(f) == 0)
+    hover = f; for _ = 1, 20 do f.scripts.OnUpdate(f, .05) end
+    assert(alpha(f) == 1 and f.width < HUD.BAR_WIDTH)
+end)
+
+test('vertical layout: font sizes and window scale; nothing overlaps, width only from the font', function()
+    local F = getmetatable(UIParent)
+    local setFont = F.SetFont
+    function F:SetFont(_, size) self.fontSize = size end
+    function F:GetUnboundedStringWidth() return #plain(self.text) * (self.fontSize or 12) * .55 end
+    local f = vertical(open())
+    local widths = {}
+    for _, size in ipairs({8, 11, 16, 20}) do
+        HUD:SetFontSize(size); HUD:Refresh()
+        widths[#widths + 1] = f.width
+        local s = f.sizes
+        assert(y(f.rec) >= 9 + s.brand, 'buttons below the title at ' .. size)
+        assert(y(f.vtotal) >= y(f.rec) + 18 and y(f.vkills) >= y(f.vtotal) + s.bar and y(f.ttl) >= y(f.vkills) + s.bar, 'no overlap at ' .. size)
+        assert(y(f.ttl) + s.bar <= f.height and f.width >= HUD.V_MIN_WIDTH, 'fits at ' .. size)
+        local need = math.max(f.vtotal:GetUnboundedStringWidth(), f.vkills:GetUnboundedStringWidth(), f.ttl:GetUnboundedStringWidth())
+        assert(need <= f.width - 20, 'typical values fit at ' .. size .. ': ' .. need .. ' > ' .. (f.width - 20))
+    end
+    assert(widths[1] <= widths[2] and widths[2] <= widths[3] and widths[3] <= widths[4] and widths[4] > widths[1], 'grows with the font only')
+    local w, h = f.width, f.height
+    for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.width == w and f.height == h, 'scale changes no layout') end
+    F.SetFont = setFont; F.GetUnboundedStringWidth = nil
+end)
+
 local failed = 0
 for _, name in ipairs(order) do
     fresh({}, {})

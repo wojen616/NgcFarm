@@ -1,5 +1,26 @@
 # NgcFarm changelog
 
+## 2.23.0 — vertical layout for the collapsed session window (2026-11-29)
+- **Option** Options -> Session -> *Collapsed layout*: *Horizontal* (the bar so far, default) or
+  *Vertical*, saved in `NgcFarmDB.hud.collapsedLayout`. It applies at once (no /reload) and only
+  to the collapsed window; the full window is unchanged.
+- **Vertical:** five rows. `NgcFarm  Passive` (the tag only while the passive session is the
+  current mode; the grade icon as before), the header buttons in their usual order and
+  conditions (R, eye, Rec, collapse, main window, X; the same buttons, moved to a row of their
+  own), `Total:` with the coin icons, `Kills:`, `TTL:`. The values are the horizontal bar's own.
+- **TTL** follows *Show time to level when collapsed*: off or at max level the fifth row and its
+  room go away; no data shows `TTL: —`. Its tooltip still shows XP/h; no XP/h row.
+- **Size:** narrower and taller than the bar, measured once per font size (a typical total, a
+  six-digit kill count, TTL's widest text, the title; at least the row of buttons), so kills and
+  TTL updates never resize it. From 1,000 g the total shows gold only and from a million kills
+  `1.2M`; the hover card over Total / Kills has the exact values. The title row drags the window.
+- **Switching** keeps the top-left corner (clamped to the screen), clears the old anchors, keeps
+  the buttons, handlers, session and statistics, and never shows a window closed with X or hidden
+  by a fight. Show on mouseover uses the window's current rectangle.
+- Tests in tools/test_visibility.lua (rows and order, both layouts, switching during a session,
+  collapse / expand, passive / recording, TTL on / off / max level / no data, large values, font
+  sizes and scale, top-left corner, mouseover and Hide in combat, /reload) and test_routes.lua.
+
 ## 2.22.0 — Show on mouseover and Hide in combat for the session window (2026-11-29)
 - **Eye in the header** between R and Rec (order: R, eye, Rec, the other buttons; the resume
   pictogram sits between R and the eye when shown). It switches *Show on mouseover*: off, the window
