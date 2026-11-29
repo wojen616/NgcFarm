@@ -412,7 +412,7 @@ end)
 test('item exclusions stay; K counts are separate; no historical grade-up notice', function()
     local S, Rec = ns.Session, ns.Recorder
     login()
-    local farm = savedFarm(149, 3600)                         -- Silver; Gold needs 150 kills and 45 min
+    local farm = savedFarm(199, 3600)                         -- Silver; Gold needs 200 kills and 30 min
     Rec.SetExcluded(1, 769, true)
     S.ActivateFarm(farmKey(farm))
     assert(#toasts == 0, 'choosing the farm shows no notice')
@@ -426,7 +426,39 @@ test('item exclusions stay; K counts are separate; no historical grade-up notice
     assert(farm.excluded[769] and farm.items[769] == 21, 'a new drop feeds the raw counts, the item stays off the list')
     assert(ns.Kills.Count(113) == 2)
     S.Finish(); S.Finish()
-    assert(#toasts == 0 and farm.killCount == 151)
+    assert(#toasts == 0 and farm.killCount == 201)
+end)
+
+-- 2.20: lower thresholds. The grade is never stored: saved farms are graded from their own kills and
+-- time, and loading, choosing a farm or a /reload never replays a grade-up.
+test('2.20 thresholds: saved farms regraded from their kills and time; no notice on login, choosing, /reload', function()
+    local S, Rec = ns.Session, ns.Recorder
+    for _, c in ipairs({{25, 360, 'bronze'}, {19, 3600, 'poor'}, {20, 299, 'poor'}, {20, 300, 'bronze'}, {100, 600, 'bronze'},
+            {100, 900, 'silver'}, {160, 3000, 'silver'}, {200, 1800, 'gold'}}) do
+        local farm = savedFarm(c[1], c[2])
+        local grade = Rec.Evaluate(farm, {}).grade.key
+        assert(grade == c[3], string.format('%d kills, %d s: %s, expected %s', c[1], c[2], grade, c[3]))
+        assert(farm.killCount == c[1] and farm.seconds == c[2] and farm.grade == nil, 'saved data unchanged, no grade stored')
+    end
+    -- Saved before 2.20 as Gold (160 kills, 50 min; Gold needed 150 & 45): Silver now (Gold needs 200 kills).
+    local farm = savedFarm(160, 3000)
+    login()
+    assert(#toasts == 0, 'login: nothing')
+    local f = hud(); ns.SessionHUD:Refresh()
+    S.ActivateFarm(farmKey(farm)); ns.SessionHUD:Refresh()
+    assert(#toasts == 0 and Rec.IsTracking(1), 'choosing the farm: nothing')
+    assert(find(f.brand:GetText(), 'grade_silver.tga'), f.brand:GetText())
+    reload(); S, Rec = ns.Session, ns.Recorder
+    assert(#toasts == 0 and Rec.IsTracking(1), '/reload: nothing replayed')
+    for _ = 1, 39 do kill(113) end
+    assert(#toasts == 0, '199 kills: still Silver')
+    kill(113)
+    assert(#toasts == 1 and toasts[1] == 'gold', '200 kills and 50 min: one real step up')
+    reload(); S, Rec = ns.Session, ns.Recorder
+    kill(113)
+    assert(#toasts == 0, 'after a /reload the new grade is the start: nothing again')
+    S.Finish(); S.Finish()
+    assert(#toasts == 0 and Rec.Get(1).killCount == 201 and Rec.Evaluate(Rec.Get(1), {}).grade.key == 'gold')
 end)
 
 test('a database farm: its own NPC kills this session, your drop data as the farm total; passive writes none', function()
@@ -574,7 +606,8 @@ test('Save recent location: current segment, or the last finished one with kills
     assert(#draft.kills == 7 and #draft.spawns >= 1 and draft.uiMap == 1429 and draft.subzone == 'Goldshire', 'positions and place')
     assert(d.save:GetText() == 'Save' and d.discard:GetText() == 'Cancel' and not d.later:IsShown(), 'Save / Cancel')
     assert(find(d.statsLabel:GetText(), 'RECENT LOCATION') and find(d.stats:GetText(), 'Goldshire, Elwynn Forest') and find(d.stats:GetText(), '7 kills'), d.stats:GetText())
-    assert(find(d.grade:GetText(), 'sample'), 'sample tier shown')
+    assert(find(d.grade:GetText(), 'Poor sample') and find(d.gradeNote:GetText(), 'Bronze needs 20 kills and 5 min.'),
+        'sample tier shown: 7 kills, 5:00 is under Bronze: ' .. d.grade:GetText() .. ' / ' .. d.gradeNote:GetText())
     ns.SessionHUD:Refresh()
     assert(not f.passiveReset.enabled and find(tipOf(f.passiveReset), 'Finish or close the farm summary first.'), 'R blocked')
     -- Double click Save: one farm.
@@ -822,6 +855,24 @@ test('header layout: R has its own spot left of the pictogram\'s, at any scale a
     for _, fr in ipairs(frames) do assert(not (fr.point and fr.point[2] == f.passiveReset), 'nothing hangs on R') end
     -- Rec tooltip and the passive mode line.
     assert(find(f.context:GetText(), 'Passive') and find(f.context:GetText(), 'Goldshire'), f.context:GetText())
+end)
+
+test('2.20 thresholds in the Save recent location summary: 20 kills and exactly 5:00 active is Bronze; no notice in passive', function()
+    local S = ns.Session
+    login(); NgcFarmDB.recording = true
+    local f = hud()
+    move('Goldshire')
+    for _ = 1, 20 do kill(113) end
+    clock = clock + 300
+    move('Lion\'s Pride Inn')
+    clock = clock + 100
+    local p = choiceOf(f)
+    p.recent.scripts.OnClick()
+    local d = ns.SessionHUD.summary
+    assert(d.farm.killCount == 20 and d.farm.seconds == 300, d.farm.killCount .. ' / ' .. d.farm.seconds)
+    assert(find(d.grade:GetText(), 'grade_bronze.tga') and find(d.grade:GetText(), 'Bronze sample'), d.grade:GetText())
+    assert(find(d.gradeNote:GetText(), 'Silver needs 75 kills and 15 min.'), d.gradeNote:GetText())
+    assert(#toasts == 0 and S.IsPassive(), 'passive tracking shows no grade-up notice')
 end)
 
 local failed = 0

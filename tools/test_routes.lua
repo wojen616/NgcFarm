@@ -771,6 +771,10 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(GameTooltip.text == 'Sample: Poor' and GameTooltip.lines[1] == 'Next: ' .. nextGrade.name
         and GameTooltip.lines[2] == 'Kills: 2 / ' .. nextGrade.kills and GameTooltip.lines[3] == 'Time: 30 / ' .. nextGrade.minutes .. ' min',
         table.concat(GameTooltip.lines, ' | '))
+    -- 2.20: 30 min but 2 kills is still Poor (time alone); the tooltip lists the thresholds from the table.
+    assert(nextGrade.key == 'bronze' and nextGrade.kills == 20 and nextGrade.minutes == 5)
+    assert(GameTooltip.lines[#GameTooltip.lines] == 'Grades (kills and minutes): Bronze 20+ kills & 5+ min, Silver 75 & 15, Gold 200 & 30.',
+        tostring(GameTooltip.lines[#GameTooltip.lines]))
     GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
     local estTip = table.concat(GameTooltip.lines, '\n')
     assert(GameTooltip.text == 'Est. / hour' and not estTip:find('removed', 1, true), estTip)
@@ -863,13 +867,15 @@ test('custom farm details: red X takes an item off the list, Removed items resto
     -- Options: the notice switch (on by default), off hides the notice at once.
     assert(loadchunk(read('SampleToast.lua'), '@SampleToast.lua'))('NgcFarm', ns)
     panel.tabs.options.scripts.OnClick()
-    ns.SampleToast:Show(ns.Recorder.GRADES[3], 30, 600)
+    ns.SampleToast:Show(ns.Recorder.GRADES[3], 20, 300)
     assert(ns.SampleToast:IsShown())
     panel.sampleToast:SetChecked(false); panel.sampleToast.scripts.OnClick(panel.sampleToast)
     assert(NgcFarmDB.sampleToast == false and not ns.SampleToast:IsShown())
-    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 1200) and not ns.SampleToast:IsShown())
+    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 900) and not ns.SampleToast:IsShown())
     panel.sampleToast:SetChecked(true); panel.sampleToast.scripts.OnClick(panel.sampleToast)
     assert(NgcFarmDB.sampleToast == true and not ns.SampleToast:IsShown())
+    GameTooltip.lines = nil; panel.sampleToast.scripts.OnEnter(panel.sampleToast)
+    assert(GameTooltip.lines[2] == 'Grades (kills and minutes): ' .. ns.Recorder.GradeThresholds() .. '.', tostring(GameTooltip.lines[2]))
     panel.tabs.farming.scripts.OnClick()
     NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, nil
 end)

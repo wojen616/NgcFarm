@@ -249,8 +249,10 @@ test('session window collapses to a bar with the total and a hover card', functi
     -- The live sample grade on the title: poor, then up as kills and time grow.
     assert(f.brand:GetText():find('grade_poor.tga', 1, true), f.brand:GetText())
     local rec = ns.Recorder.Current()
-    for i = 1, 30 do rec.kills[i] = {id = 113, name = 'Stonetusk Boar', t = i} end
-    rec.seconds = 600; f.scripts.OnUpdate(f, 1)
+    for i = 1, 20 do rec.kills[i] = {id = 113, name = 'Stonetusk Boar', t = i} end
+    rec.seconds = 299; f.scripts.OnUpdate(f, 1)
+    assert(f.brand:GetText():find('grade_poor.tga', 1, true), '20 kills, 4:59: still Poor')
+    rec.seconds = 300; f.scripts.OnUpdate(f, 1)
     assert(f.brand:GetText():find('grade_bronze.tga', 1, true), f.brand:GetText())
     GameTooltip.lines = nil; f.barHit.scripts.OnEnter(f.barHit)
     assert(table.concat(GameTooltip.lines, '\n'):find('Sample: ', 1, true), 'grade in the card')
@@ -690,7 +692,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(d and d:IsShown() and #Rec.List() == 0 and type(NgcFarmDB.recordDraft) == 'table', 'not stored until Save')
     assert(d.name:GetText() == 'Stonetusk Boar', 'name box starts with the first mob: ' .. tostring(d.name:GetText()))
     assert(d.grade:GetText():find('grade_poor.tga', 1, true) and d.grade:GetText():find('Poor sample', 1, true), d.grade:GetText())
-    assert(d.gradeNote:GetText():find('Bronze needs 30 kills and 10 min', 1, true), d.gradeNote:GetText())
+    assert(d.gradeNote:GetText():find('Bronze needs 20 kills and 5 min', 1, true), d.gradeNote:GetText())
     assert(d.stats:GetText():find('Elwynn Forest', 1, true) and d.stats:GetText():find('6 kills', 1, true), d.stats:GetText())
     assert(d.mobRows[1]:IsShown() and d.mobRows[1].text:GetText():find('Stonetusk Boar', 1, true)
         and d.mobRows[1].text:GetText():find('my kills:|r |cffd9a06b5|r', 1, true) and d.mobRows[1].remove.key == 113, d.mobRows[1].text:GetText())
@@ -724,7 +726,7 @@ test('experimental recording: Rec button, kills once, spawn points, loot and a g
     assert(#list == 3 and instance == 0, 'spawn points drawn')
     -- Grades by kills and time.
     assert(Rec.Grade(200, 3600).key == 'gold' and Rec.Grade(200, 1500).key == 'silver' and Rec.Grade(40, 3600).key == 'bronze')
-    assert(Rec.Grade(29, 3600).key == 'poor' and Rec.Grade(80, 1200).key == 'silver' and Rec.Grade(150, 2699).key == 'silver')
+    assert(Rec.Grade(19, 3600).key == 'poor' and Rec.Grade(80, 900).key == 'silver' and Rec.Grade(199, 3600).key == 'silver')
     assert(Rec.GradeIcon(Rec.Grade(0, 0)):find('grade_poor.tga', 1, true))
     -- A new session while recording saves the recording first; the session Stop also ends it.
     -- 2.16: a saved farm is here now, so Rec asks first; New session records a separate farm.

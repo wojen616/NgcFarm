@@ -28,11 +28,15 @@ local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FA
     SPAWN_MERGE = 15, SCHEMA = 3, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
--- Sample grades: kills and recorded minutes both needed; weight = trust in the recording.
+-- Sample grades, best first: the one source of the thresholds (grade, HUD, SAMPLE card, next grade,
+-- summaries, the notice, tooltips). Kills (qualifying kills) AND recorded minutes are both needed; a
+-- value equal to a threshold counts. weight = trust in the recording. The last one (Poor) is the
+-- starting grade below Bronze. The grade is never stored: saved farms are graded from their saved
+-- kills and time each time, so changing a threshold regrades them all (2.20: lower thresholds).
 R.GRADES = {
-    {key = 'gold', name = 'Gold', kills = 150, minutes = 45, weight = .85},
-    {key = 'silver', name = 'Silver', kills = 75, minutes = 20, weight = .65},
-    {key = 'bronze', name = 'Bronze', kills = 30, minutes = 10, weight = .45},
+    {key = 'gold', name = 'Gold', kills = 200, minutes = 30, weight = .85},
+    {key = 'silver', name = 'Silver', kills = 75, minutes = 15, weight = .65},
+    {key = 'bronze', name = 'Bronze', kills = 20, minutes = 5, weight = .45},
     {key = 'poor', name = 'Poor', kills = 0, minutes = 0, weight = .25},
 }
 
@@ -1547,13 +1551,27 @@ function R.Import(text)
     return saved
 end
 
--- Grade of a recording from its kills and recorded minutes.
+-- Grade of a recording from its kills and recorded seconds: the best grade whose kills and
+-- minutes are both reached (equal counts).
 function R.Grade(kills, seconds)
-    local minutes = (seconds or 0) / 60
+    kills, seconds = tonumber(kills) or 0, tonumber(seconds) or 0
     for _, g in ipairs(R.GRADES) do
-        if (kills or 0) >= g.kills and minutes >= g.minutes then return g end
+        if kills >= g.kills and seconds >= g.minutes * 60 then return g end
     end
     return R.GRADES[#R.GRADES]
+end
+-- The thresholds as one short line, lowest grade first, for tooltips:
+-- "Bronze 20+ kills & 5+ min, Silver 75 & 15, Gold 200 & 30".
+function R.GradeThresholds()
+    local parts = {}
+    for i = #R.GRADES, 1, -1 do
+        local g = R.GRADES[i]
+        if g.kills > 0 or g.minutes > 0 then
+            parts[#parts + 1] = #parts == 0 and string.format('%s %d+ kills & %d+ min', g.name, g.kills, g.minutes)
+                or string.format('%s %d & %d', g.name, g.kills, g.minutes)
+        end
+    end
+    return table.concat(parts, ', ')
 end
 function R.GradeIcon(grade, size)
     return '|TInterface\\AddOns\\NgcFarm\\Media\\grade_' .. grade.key .. '.tga:' .. (size or 14) .. ':' .. (size or 14) .. '|t'

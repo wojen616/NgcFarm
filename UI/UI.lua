@@ -1126,10 +1126,11 @@ function UI:CreateOptions()
         {'Counts other players and mobs tapped by others. When the farm is crowded, it suggests another one.'})
     check('sampleToast','Show sample grade-up notice','Show a brief notice when your sample reaches a higher grade.',
         function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end,
-        {'While recording or farming a custom farm. No sound.'})
+        {'While recording or farming a custom farm. No sound.',
+            ns.Recorder and ns.Recorder.GradeThresholds and ('Grades (kills and minutes): '..ns.Recorder.GradeThresholds()..'.') or nil})
     -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
     -- a recording and the kill counts on nameplates go on.
-    check('passive','Passive tracking','Track your activity in every location while no farm or recording is active.',
+    check('passive','Passive tracking','Track activity in every location when no farm or recording runs.',
         function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
             else NgcFarmDB.passive=self:GetChecked() and true or false end
             refreshHUD() end,
@@ -1367,6 +1368,7 @@ function UI.CustomCardTips(row,f,live)
             string.format('Time: %d / %d min',math.floor(seconds/60),nextGrade.minutes),
             'A higher grade gives your recording more weight in the estimate.'}
     else sample={'Highest grade reached.','The estimate relies mostly on your recording.'} end
+    if R.GradeThresholds then sample[#sample+1]='Grades (kills and minutes): '..R.GradeThresholds()..'.' end
     return {
         function(self) tooltip(self,'Est. / hour',est) end,
         function(self) tooltip(self,'Kills / hour',kph) end,

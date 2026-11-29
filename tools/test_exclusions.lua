@@ -401,15 +401,15 @@ test('notice on a kill: exactly at the threshold, with the grade, its thresholds
     local f = hud()
     startRec(f)
     local rec = ns.Recorder.Current()
-    rec.seconds = 600                                          -- 10 min recorded (Bronze needs 10)
-    for _ = 1, 29 do corpse(113) end
-    assert(#shows == 0 and not (toast() and toast():IsShown()), '29 kills: still Poor')
+    rec.seconds = 300                                          -- 5 min recorded (Bronze needs 5)
+    for _ = 1, 19 do corpse(113) end
+    assert(#shows == 0 and not (toast() and toast():IsShown()), '19 kills: still Poor')
     corpse(113)
-    assert(#shows == 1 and shows[1].grade == 'bronze' and shows[1].kills == 30, 'Bronze at exactly 30 kills and 10 min')
+    assert(#shows == 1 and shows[1].grade == 'bronze' and shows[1].kills == 20, 'Bronze at exactly 20 kills and 5 min')
     local t = toast()
     assert(t:IsShown() and t.header:GetText() == 'SAMPLE' and t.title:GetText() == 'Bronze')
-    assert(t.now:GetText() == 'Now:  30 kills  •  10 min recorded', t.now:GetText())
-    assert(t.need:GetText() == 'Bronze needs 30+ kills and 10+ min', t.need:GetText())
+    assert(t.now:GetText() == 'Now:  20 kills  •  5 min recorded', t.now:GetText())
+    assert(t.need:GetText() == 'Bronze needs 20+ kills and 5+ min', t.need:GetText())
     assert(t.point[1] == 'TOP' and t.point[2] == UIParent and t.point[3] == 'TOP' and t.point[4] == 0 and t.point[5] < 0, 'top centre of the screen')
     -- Animation: fade in, hold, fade out, hidden; the frame is reused afterwards.
     local A = ns.SampleToast.AlphaAt
@@ -428,12 +428,12 @@ test('notice by recorded time alone, at exactly the minute threshold, with no ne
     countShows()
     local f = hud()
     startRec(f)
-    for _ = 1, 30 do corpse(113) end
+    for _ = 1, 20 do corpse(113) end
     assert(#shows == 0)
-    tick(598)
-    assert(#shows == 0 and ns.Recorder.Current().seconds < 600)
+    tick(298)
+    assert(#shows == 0 and ns.Recorder.Current().seconds < 300)
     tick(2)
-    assert(#shows == 1 and shows[1].grade == 'bronze' and shows[1].seconds >= 600 and shows[1].seconds < 602, tostring(shows[1] and shows[1].seconds))
+    assert(#shows == 1 and shows[1].grade == 'bronze' and shows[1].seconds >= 300 and shows[1].seconds < 302, tostring(shows[1] and shows[1].seconds))
     tick(60)
     assert(#shows == 1, 'once')
 end)
@@ -443,7 +443,7 @@ test('continued farm: grade from saved + this session, nothing at the start, not
     local Rec = ns.Recorder
     local d = record(boars(30)); 
     local draft = NgcFarmDB.recordDraft
-    draft.seconds = 1140                                          -- 19 min: Bronze
+    draft.seconds = 600                                           -- 10 min: Bronze
     d.save.scripts.OnClick()
     local farm = Rec.List()[1]
     assert(Rec.Evaluate(farm, {}).grade.key == 'bronze')
@@ -451,11 +451,13 @@ test('continued farm: grade from saved + this session, nothing at the start, not
     assert(#shows == 0)
     assert(Rec:Start(farm.id))
     assert(#shows == 0, 'starting a farm that already has a grade shows nothing')
-    for _ = 1, 45 do corpse(113) end                              -- 75 kills, but 19 min: still Bronze
+    for _ = 1, 45 do corpse(113) end                              -- 75 kills, but 10 min: still Bronze
     assert(#shows == 0, 'kills alone are not enough: both are needed')
-    tick(60)                                                       -- 20 min with the saved time
+    tick(296)
+    assert(#shows == 0, '14 min 56 s: still Bronze')
+    tick(4)                                                        -- 15 min with the saved time
     assert(#shows == 1 and shows[1].grade == 'silver' and shows[1].kills == 75, tostring(shows[1] and shows[1].kills))
-    assert(toast().need:GetText() == 'Silver needs 75+ kills and 20+ min')
+    assert(toast().need:GetText() == 'Silver needs 75+ kills and 15+ min')
     ns.SessionHUD.frame.rec.scripts.OnClick()
     ns.SessionHUD.summary.save.scripts.OnClick(); ns.SessionHUD.summary.save.scripts.OnClick()
     assert(#shows == 1 and Rec.Evaluate(Rec.List()[1], {}).grade.key == 'silver', 'saved as Silver, no second notice')
@@ -466,14 +468,14 @@ test('several grades at once: one notice with the highest; a second step updates
     local f = hud()
     startRec(f)
     local rec = ns.Recorder.Current()
-    rec.seconds = 45 * 60
-    for i = 1, 149 do rec.kills[i] = {id = 113, name = 'Boar', t = 0} end   -- (a bulk change, no checks yet)
+    rec.seconds = 30 * 60
+    for i = 1, 199 do rec.kills[i] = {id = 113, name = 'Boar', t = 0} end   -- (a bulk change, no checks yet)
     corpse(113)
     assert(#shows == 1 and shows[1].grade == 'gold' and toast().title:GetText() == 'Gold', 'Gold only, not Bronze and Silver')
     local frame = toast()
     -- Two steps while the notice is visible: one frame, the newest grade.
-    ns.SampleToast:Show(ns.Recorder.GRADES[3], 30, 600)
-    ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 1200)
+    ns.SampleToast:Show(ns.Recorder.GRADES[3], 20, 300)
+    ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 900)
     assert(toast() == frame and frame:IsShown() and frame.title:GetText() == 'Silver')
     local named = 0
     for _, fr in ipairs(frames) do if fr == _G.NgcFarmSampleToast then named = named + 1 end end
@@ -485,13 +487,13 @@ test('option off during the notice hides it at once; on again replays nothing; g
     local f = hud()
     startRec(f)
     local rec = ns.Recorder.Current()
-    rec.seconds = 600
-    for _ = 1, 30 do corpse(113) end
+    rec.seconds = 300
+    for _ = 1, 20 do corpse(113) end
     assert(toast():IsShown())
     ns.SampleToast:SetEnabled(false)
     assert(NgcFarmDB.sampleToast == false and not toast():IsShown() and toast().scripts.OnUpdate == nil)
-    rec.seconds = 1200
-    for _ = 1, 45 do corpse(113) end                         -- Silver reached while off
+    rec.seconds = 900
+    for _ = 1, 55 do corpse(113) end                         -- Silver reached while off
     assert(not toast():IsShown() and ns.Recorder.GradeRank(ns.Recorder.LiveGrade()) == 3)
     ns.SampleToast:SetEnabled(true)
     assert(NgcFarmDB.sampleToast == true and not toast():IsShown(), 'nothing replayed')
@@ -504,8 +506,8 @@ test('no notice after /reload, on opening the save window, or when items are rem
     local Rec = ns.Recorder
     local f = hud()
     f.rec.scripts.OnClick()
-    Rec.Current().seconds = 600
-    for _ = 1, 30 do corpse(113, {{MEAT, 1}}) end
+    Rec.Current().seconds = 300
+    for _ = 1, 20 do corpse(113, {{MEAT, 1}}) end
     assert(#shows == 1)
     reload()
     countShows()
@@ -518,6 +520,87 @@ test('no notice after /reload, on opening the save window, or when items are rem
     ns.Recorder.SetExcluded(farm.id, MEAT, true); ns.Recorder.SetExcluded(farm.id, MEAT, false)
     ns.SessionHUD:ShowRecordSummary(NgcFarmDB.recordDraft)
     assert(#shows == 0)
+end)
+
+-- 2.20: lower thresholds (Bronze 20 kills & 5 min, Silver 75 & 15, Gold 200 & 30), one table.
+test('2.20 thresholds: below, exactly at and above each one; kills alone or time alone are not enough', function()
+    local R = ns.Recorder
+    local function g(k, s) return R.Grade(k, s).key end
+    local want = {{'gold', 'Gold', 200, 30}, {'silver', 'Silver', 75, 15}, {'bronze', 'Bronze', 20, 5}, {'poor', 'Poor', 0, 0}}
+    assert(#R.GRADES == #want, 'the four grades, none removed or added')
+    for i, w in ipairs(want) do
+        local x = R.GRADES[i]
+        assert(x.key == w[1] and x.name == w[2] and x.kills == w[3] and x.minutes == w[4], 'grade ' .. i .. ': ' .. tostring(x.key))
+    end
+    local cases = {
+        {0, 0, 'poor'}, {nil, nil, 'poor'}, {5, 60, 'poor'},
+        -- Bronze: below, exactly at, above
+        {19, 299, 'poor'}, {19, 300, 'poor'}, {20, 299, 'poor'}, {20, 299.9, 'poor'}, {20, 300, 'bronze'}, {21, 301, 'bronze'},
+        -- Silver
+        {74, 900, 'bronze'}, {75, 899, 'bronze'}, {75, 899.9, 'bronze'}, {75, 900, 'silver'}, {76, 901, 'silver'},
+        -- Gold
+        {199, 1800, 'silver'}, {200, 1799, 'silver'}, {200, 1800, 'gold'}, {201, 1801, 'gold'}, {5000, 36000, 'gold'},
+        -- kills alone (time short)
+        {20, 0, 'poor'}, {75, 120, 'poor'}, {200, 299, 'poor'}, {100000, 299, 'poor'}, {200, 300, 'bronze'}, {200, 899, 'bronze'}, {200, 1799, 'silver'},
+        -- time alone (kills short)
+        {0, 300, 'poor'}, {19, 36000, 'poor'}, {74, 36000, 'bronze'}, {199, 36000, 'silver'},
+    }
+    for _, c in ipairs(cases) do
+        assert(g(c[1], c[2]) == c[3], string.format('%s kills, %s s: %s, expected %s', tostring(c[1]), tostring(c[2]), g(c[1], c[2]), c[3]))
+    end
+    assert(R.NextGrade(R.GRADES[4]).key == 'bronze' and R.NextGrade(R.GRADES[3]).key == 'silver' and R.NextGrade(R.GRADES[2]).key == 'gold'
+        and R.NextGrade(R.GRADES[1]) == nil, 'next grade')
+    assert(R.GradeThresholds() == 'Bronze 20+ kills & 5+ min, Silver 75 & 15, Gold 200 & 30', R.GradeThresholds())
+    assert(ns.SampleToast.Texts(R.GRADES[1], 200, 1800).need == 'Gold needs 200+ kills and 30+ min')
+    -- One source: grade, next grade, notice and tooltip line all follow Recorder.GRADES.
+    local saved = R.GRADES[3].kills
+    R.GRADES[3].kills = 25
+    local ok = g(24, 300) == 'poor' and g(25, 300) == 'bronze' and ns.SampleToast.Texts(R.GRADES[3], 25, 300).need == 'Bronze needs 25+ kills and 5+ min'
+        and R.GradeThresholds():find('Bronze 25+ kills', 1, true) ~= nil
+    R.GRADES[3].kills = saved
+    assert(ok, 'every reader follows Recorder.GRADES')
+end)
+
+test('notices with one condition met: an hour with 19 kills shows nothing until the 20th kill', function()
+    countShows()
+    local f = hud()
+    startRec(f)
+    local rec = ns.Recorder.Current()
+    rec.seconds = 3600
+    for _ = 1, 19 do corpse(113) end
+    tick(10)
+    assert(#shows == 0, 'time alone: still Poor')
+    corpse(113)
+    assert(#shows == 1 and shows[1].grade == 'bronze' and shows[1].kills == 20, 'the 20th kill: Bronze (Silver needs 75 kills)')
+    for _ = 1, 54 do corpse(113) end
+    assert(#shows == 1, '74 kills: still Bronze')
+    corpse(113)
+    assert(#shows == 2 and shows[2].grade == 'silver', '75 kills: Silver')
+end)
+
+test('notices with one condition met: 200 kills at once wait for 5, 15 and 30 minutes; one notice each', function()
+    countShows()
+    local f = hud()
+    startRec(f)
+    local rec = ns.Recorder.Current()
+    for i = 1, 199 do rec.kills[i] = {id = 113, name = 'Boar', t = 0} end
+    rec.seconds = 0
+    corpse(113)
+    assert(#rec.kills == 200 and #shows == 0, 'kills alone: still Poor')
+    tick(296)
+    assert(#shows == 0 and rec.seconds < 300, tostring(rec.seconds))
+    tick(4)
+    assert(#shows == 1 and shows[1].grade == 'bronze' and toast().need:GetText() == 'Bronze needs 20+ kills and 5+ min', '5 min: Bronze')
+    tick(596)
+    assert(#shows == 1 and rec.seconds < 900)
+    tick(4)
+    assert(#shows == 2 and shows[2].grade == 'silver' and toast().need:GetText() == 'Silver needs 75+ kills and 15+ min', '15 min: Silver')
+    tick(896)
+    assert(#shows == 2 and rec.seconds < 1800)
+    tick(4)
+    assert(#shows == 3 and shows[3].grade == 'gold' and toast().need:GetText() == 'Gold needs 200+ kills and 30+ min', '30 min: Gold')
+    tick(600); corpse(113)
+    assert(#shows == 3, 'Gold is the highest: nothing more')
 end)
 
 local failed = 0

@@ -790,8 +790,7 @@ function HUD.SummaryTexts(farm)
     local items = (row.allLoot or row.loot or 0) * hours       -- received, whether listed or not
     local total = items + (farm.coins or 0)
     local grade = result.grade
-    local nextGrade
-    for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
+    local nextGrade = R.NextGrade(grade)
     local passive = farm.fromPassive ~= nil
     local t = {continued = base ~= nil, base = base, merged = merged, passive = passive}
     t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"')

@@ -1,5 +1,24 @@
 # NgcFarm changelog
 
+## 2.20.0 — lower sample grade thresholds (2026-11-29)
+- **Lower sample grades.** Bronze needs 20 kills and 5 min (was 30 and 10), Silver 75 and 15 (was
+  75 and 20), Gold 200 and 30 (was 150 and 45). Both are still needed, a value equal to a threshold
+  counts, and Poor stays the starting grade below Bronze. The counts are unchanged: qualifying kills
+  of the farm and its recorded time (the active time of a saved recent location).
+- **One table.** `Recorder.GRADES` is the only place with the thresholds; the grade, the session
+  window title and tooltip, the SAMPLE card and its next-grade tooltip, the recording and *Save
+  recent location* summaries, the grade-up notice and the new thresholds line in the SAMPLE card and
+  notice option tooltips all read it (the summary no longer has its own next-grade loop).
+- **Saved farms regraded, nothing replayed.** The grade is never stored, so every saved farm is
+  graded from its saved kills and time with the new thresholds; no data is changed or reset. A farm
+  that was Gold with 150-199 kills is Silver now (Gold needs 200 kills). Loading, opening a farm,
+  choosing an active farm or a /reload shows no grade-up notice: a recording or active farm starts
+  from the grade it already has, and only a real step up afterwards shows one.
+- The passive tracking option's description is shorter (under the 70-character limit).
+- Tests: every threshold below, exactly at and above, kills alone and time alone, notices by kill
+  and by time, saved farms regraded without notices after login, choosing and /reload, the Save
+  recent location summary.
+
 ## 2.19.0 — passive locations, Rec saves a recent location, R resets the passive session (2026-11-29)
 - **Passive tracking goes on everywhere.** Changing zone or subzone never resets the passive
   session. Each stay in one place is a *location* (segment): map id and subzone (the map itself
