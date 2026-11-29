@@ -1,5 +1,33 @@
 # NgcFarm changelog
 
+## 2.22.0 — Show on mouseover and Hide in combat for the session window (2026-11-29)
+- **Eye in the header** between R and Rec (order: R, eye, Rec, the other buttons; the resume
+  pictogram sits between R and the eye when shown). It switches *Show on mouseover*: off, the window
+  is shown as usual; on, the whole window (header too, collapsed or not) fades out 0.3 s after the
+  cursor leaves it (0.2 s fade) and fades back in (0.15 s) when the cursor is over its rectangle.
+  Coming back within the delay cancels the hide. Gold border and icon while on; tooltips
+  "Show on mouseover: On / Off". The window is 19 px wider for the eye, so R, the pictogram and
+  the title keep their places.
+- **No overlay.** The cursor is checked against the window's own rectangle (its current size and
+  place, header, texts and buttons included), so moving between them never flickers. A faded-out
+  window takes no clicks; it takes them again as soon as it fades in. Size, place and collapsed
+  state never change. Kept shown while you move it, while a mouse button pressed on it is held and
+  while Rec's choice or R's confirmation is open; tooltips never keep it.
+- **Hide in combat** (Options -> Session, off by default): the window is hidden for the whole
+  fight, with no mouse area, and comes back by the other settings when the fight ends. A move or a
+  resize in progress ends where it is (the place is saved). Switching it mid-fight applies at once.
+- **One visibility rule** (`SessionHUD:ApplyVisibility`): closed with X stays closed (the cursor
+  never reopens it, opening it again keeps Show on mouseover), then Hide in combat during a fight,
+  then Show on mouseover, then normal. Checked at login, /reload (also during a fight), reopening
+  and the combat events; no timers, so nothing can show the window during a fight.
+- **Options** -> Session: *Show session window on mouseover* (in step with the eye) and *Hide in
+  combat*, saved in `NgcFarmDB.hud.mouseover` / `hideInCombat`. Turning mouseover off restores the
+  window at once. Sessions, recording, passive tracking, the active farm and their timers run on
+  while the window is out of sight.
+- Tests: tools/test_visibility.lua (eye, fades, delay, holds, X, combat with every combination,
+  fights during fades / moves / resizes, settings changed mid-fight, /reload in combat, statistics
+  while hidden, no mouse area while unseen) and the options switches in test_routes.lua.
+
 ## 2.21.0 — time to level on the collapsed session bar (2026-11-29)
 - **TTL on the collapsed bar.** The second line of the collapsed session window shows
   `TTL: 1h 24m` (`TTL: 24m` under an hour, `TTL: <1m` under a minute) at its right end, under the

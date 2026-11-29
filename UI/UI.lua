@@ -802,7 +802,9 @@ function UI:PaintSidebar()
     local mode = currentMode()
     for key, b in pairs(panel.modeButtons or {}) do UI.SetActive(b, key == mode) end
     if panel.sessionButton then
-        local shown = ns.SessionHUD and ns.SessionHUD.frame and ns.SessionHUD.frame:IsShown()
+        -- Open counts, also while a fight or Show on mouseover keeps it out of sight.
+        local H = ns.SessionHUD
+        local shown = H and H.frame and (H.IsOpen and H.IsOpen() or H.frame:IsShown()) and true or false
         UI.Skin(panel.sessionButton, shown and {.16, .11, .08, 1} or THEME.control, shown and {gold[1], gold[2], gold[3], 1} or THEME.controlEdge)
     end
 end
@@ -1102,6 +1104,13 @@ function UI:CreateOptions()
     check('hudTTL','Show time to level when collapsed','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowTTL(self:GetChecked() and true or false) end end,
         {'Show TTL on the collapsed session bar.'})
+    -- 2.22: the same setting as the eye in the session window's header (both stay in step).
+    check('hudMouseover','Show session window on mouseover','',
+        function(self) if ns.SessionHUD then ns.SessionHUD:SetMouseover(self:GetChecked() and true or false) end end,
+        {'Hidden until you point at it. The eye in its header does the same.'})
+    check('hudCombat','Hide in combat','',
+        function(self) if ns.SessionHUD then ns.SessionHUD:SetHideInCombat(self:GetChecked() and true or false) end end,
+        {'Hide the session window during combat.'})
     -- Session automation and warnings (each off unless noted).
     heading('WHILE YOU FARM')
     local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity. Resume when combat starts.',
@@ -1212,6 +1221,8 @@ function UI:RefreshOptions()
         panel.hudXP:SetChecked(H.ShowXP())
         panel.hudTotal:SetChecked(H.TotalOnly())
         if panel.hudTTL then panel.hudTTL:SetChecked(H.ShowTTL()) end
+        if panel.hudMouseover and H.Mouseover then panel.hudMouseover:SetChecked(H.Mouseover()) end
+        if panel.hudCombat and H.HideInCombat then panel.hudCombat:SetChecked(H.HideInCombat()) end
         if panel.passive then panel.passive:SetChecked(NgcFarmDB.passive~=false) end
     end
     if panel.styleButtons and ns.MapOverlay then

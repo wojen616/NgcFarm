@@ -183,7 +183,7 @@ test('session window scales from its corner grip and remembers it', function()
     f.left, f.top = 100, 600
     cursorX, cursorY = 340, 450
     g.scripts.OnMouseDown(g, 'LeftButton')
-    cursorX = 340 + 125                                  -- drag right by half the width (250)
+    cursorX = 340 + ns.SessionHUD.WIDTH / 2              -- drag right by half the width
     g.scripts.OnUpdate(g, .02)
     assert(math.abs(f:GetScale() - 1.5) < 1e-9, tostring(f:GetScale()))
     assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'BOTTOMLEFT' and math.abs(f.point[4] - 100 / 1.5) < 1e-9, 'top-left stays put')
@@ -388,7 +388,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     assert(f.ttlHit.scripts.OnUpdate == nil and f.ttl.scripts.OnUpdate == nil)
     -- Expanded: no TTL, the full window as before.
     f.collapse.scripts.OnClick()
-    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == 250 and f.xp:IsShown())
+    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.WIDTH and f.xp:IsShown())
     assert(f.xp:GetText():find('^XP/h: '), f.xp:GetText())
     SlashCmdList.NGCFARM('stop')
     assert(fullXP:find('^XP/h: '))

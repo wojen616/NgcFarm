@@ -1634,6 +1634,20 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     ns.UI:RefreshOptions(); assert(not panel.hudTTL:GetChecked())
     panel.hudTTL:SetChecked(true); panel.hudTTL.scripts.OnClick(panel.hudTTL)
     assert(NgcFarmDB.hud.showTTL == true and ns.SessionHUD.ShowTTL())
+    -- 2.22: Show on mouseover (the same setting as the eye in the header) and Hide in combat, both off.
+    local H = ns.SessionHUD
+    assert(not panel.hudMouseover:GetChecked() and not panel.hudCombat:GetChecked() and not H.Mouseover() and not H.HideInCombat())
+    GameTooltip.lines = nil; panel.hudCombat.scripts.OnEnter(panel.hudCombat)
+    assert(GameTooltip.text == 'Hide in combat' and #GameTooltip.lines == 1 and GameTooltip.lines[1] == 'Hide the session window during combat.')
+    panel.hudMouseover:SetChecked(true); panel.hudMouseover.scripts.OnClick(panel.hudMouseover)
+    assert(NgcFarmDB.hud.mouseover == true and H.frame.eye.active, 'the eye follows the option')
+    H.frame.eye.scripts.OnClick(H.frame.eye)
+    assert(NgcFarmDB.hud.mouseover == false and not panel.hudMouseover:GetChecked(), 'the option follows the eye')
+    panel.hudCombat:SetChecked(true); panel.hudCombat.scripts.OnClick(panel.hudCombat)
+    assert(NgcFarmDB.hud.hideInCombat == true and H.HideInCombat())
+    ns.UI:RefreshOptions(); assert(panel.hudCombat:GetChecked() and not panel.hudMouseover:GetChecked())
+    panel.hudCombat:SetChecked(false); panel.hudCombat.scripts.OnClick(panel.hudCombat)
+    assert(NgcFarmDB.hud.hideInCombat == false)
     -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
     assert(not panel.hudTotal:GetChecked())
     local h2 = ns.SessionHUD.frame.height

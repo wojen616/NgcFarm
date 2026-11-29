@@ -839,18 +839,24 @@ test('header layout: R has its own spot left of the pictogram\'s, at any scale a
     login(); NgcFarmDB.recording = true
     local f = hud()
     local function right(b) return -(b.point[4] or 0) end
-    -- Offsets from the window's right edge: Rec 78 (+50 wide), the pictogram 3 px left of Rec (14 wide), R 20 px left of Rec (16 wide).
-    local recLeft = 250 - 78 - f.rec.width
+    -- Offsets from the window's right edge: Rec 78 (+50 wide), the eye 3 px left of Rec (16 wide),
+    -- the pictogram 3 px left of the eye (14 wide), R 3 px left of the pictogram (16 wide).
+    local recLeft = HUD.WIDTH - 78 - f.rec.width
+    local eyeLeft = recLeft - 3 - f.eye.width
     local rRight, rLeft = recLeft - HUD.R_OFFSET, recLeft - HUD.R_OFFSET - f.passiveReset.width
-    local resumeLeft = recLeft - 3 - f.resume.width
-    assert(rRight <= resumeLeft - 3 and rLeft >= HUD.HEAD_WIDTH and rLeft >= 10 + HUD.BrandWidth(false), 'no overlap: ' .. rLeft .. '..' .. rRight)
-    assert(f.passiveReset.width == 16 and f.passiveReset.height == 18)
+    local resumeRight = recLeft - HUD.RESUME_OFFSET
+    local resumeLeft = resumeRight - f.resume.width
+    assert(f.eye.point[1] == 'RIGHT' and f.eye.point[2] == f.rec and f.eye.point[4] == -3 and f.eye:IsShown(), 'the eye beside Rec')
+    assert(resumeRight <= eyeLeft - 3 and rRight <= resumeLeft - 3 and rLeft >= HUD.HEAD_WIDTH and rLeft >= 10 + HUD.BrandWidth(false), 'no overlap: ' .. rLeft .. '..' .. rRight)
+    assert(rLeft == 86 and resumeLeft == 105, 'R and the pictogram keep their places from the left edge: ' .. rLeft .. ', ' .. resumeLeft)
+    assert(f.passiveReset.width == 16 and f.passiveReset.height == 18 and f.eye.width == 16 and f.eye.height == 18)
     local h = f.height
     for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.height == h and f.passiveReset.point[2] == f.rec) end
     HUD:SetScale(1, true)
     HUD:SetCollapsed(true); HUD:Refresh()
-    local cRecLeft = 250 - 78 - f.rec.width
+    local cRecLeft = HUD.BAR_WIDTH - 78 - f.rec.width
     assert(f.passiveReset:IsShown() and f.rec.width == 22 and cRecLeft - HUD.R_OFFSET - 16 >= 10 + HUD.BrandWidth(true), 'collapsed: beside the small Rec')
+    assert(cRecLeft - HUD.R_OFFSET - 16 == 114 and f.eye:IsShown() and f.eye.point[2] == f.rec, 'collapsed: R where it was, the eye beside the small Rec')
     HUD:SetCollapsed(false)
     for _, fr in ipairs(frames) do assert(not (fr.point and fr.point[2] == f.passiveReset), 'nothing hangs on R') end
     -- Rec tooltip and the passive mode line.

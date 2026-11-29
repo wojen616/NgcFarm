@@ -14,6 +14,8 @@ local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\rec.tga:0|t'
 local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\stop.tga:0|t'
 -- Resume pictogram beside Rec (circular arrow of the game's own UI, present in this client).
 HUD.RESUME_ICON = 'Interface\\Buttons\\UI-RefreshButton'
+-- Show on mouseover switch in the header (2.22).
+HUD.EYE_ICON = 'Interface\\AddOns\\NgcFarm\\Media\\eye.tga'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -57,6 +59,10 @@ local function savePosition(f)
     local saved = settings()
     saved.point, saved.relativePoint, saved.x, saved.y = point, relativePoint, x, y
 end
+-- Moving the window from any of its drag areas. 2.22: f.moving is known, so Show on mouseover
+-- keeps the window while it moves and a fight can end the move cleanly (HUD:EndDrag).
+local function startMove(f) f.moving = true; f:StartMoving() end
+local function stopMove(f) f.moving = false; f:StopMovingOrSizing(); savePosition(f) end
 
 -- Scale the whole window and its contents, keeping the top-left corner in place.
 function HUD:SetScale(scale, save)
@@ -479,7 +485,7 @@ function HUD:Layout()
         if f.accent then f.accent:SetSize(width - 2, 2) end
         return
     end
-    if f.accent then f.accent:SetSize(248, 2) end
+    if f.accent then f.accent:SetSize(HUD.WIDTH - 2, 2) end
     f.brand:SetWidth(HUD.BrandWidth(false))
     local y = 8
     local function put(key, gap)
@@ -505,11 +511,15 @@ function HUD:Layout()
     for _, h in ipairs(f.hovers or {}) do
         if h.line:IsShown() then h:Show() else h:Hide() end
     end
-    f:SetSize(250, math.floor(y + 42 + .5))
+    f:SetSize(HUD.WIDTH, math.floor(y + 42 + .5))
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
-HUD.BAR_WIDTH = 250         -- collapsed: title + buttons, then total and kills
+-- 2.22: 19 px wider than before for the eye (3 + 16 px), so R, the pictogram and the title keep
+-- their places from the left edge.
+HUD.EYE_WIDTH = 16
+HUD.WIDTH = 250 + 3 + HUD.EYE_WIDTH     -- the full window
+HUD.BAR_WIDTH = HUD.WIDTH   -- collapsed: title + buttons, then total and kills
 -- The title never runs under the header buttons (R starts at 86 px, collapsed at 114 px).
 -- Without R (other modes) it may reach the resume pictogram's spot.
 function HUD.BrandWidth(collapsed)
@@ -558,8 +568,11 @@ end
 -- ---------------------------------------------------------------- tooltips
 -- Title + one or two short sentences. Colours: the title, plain text, a warning.
 HUD.TIP_TEXT, HUD.TIP_WARN = {1, 1, 1}, {1, .77, .44}
-HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / resume / Rec buttons
-HUD.R_OFFSET = 20               -- R: left of the resume pictogram's spot (3 + 14 + 3 px from Rec)
+HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / eye / resume / Rec buttons
+-- Header from the right: X, main window, collapse, Rec, then (2.22) the eye 3 px left of Rec,
+-- the resume pictogram's spot left of the eye and R left of that. Each is anchored to Rec.
+HUD.RESUME_OFFSET = 3 + HUD.EYE_WIDTH + 3                     -- 22: the pictogram, left of the eye
+HUD.R_OFFSET = HUD.RESUME_OFFSET + 14 + 3                      -- 39: R, left of the pictogram's spot
 function HUD.Tip(owner, title, lines)
     GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title)
@@ -580,8 +593,8 @@ end
 -- Mouse-enabled children block the window's own drag: they move it too.
 function HUD.Draggable(area, f)
     area:EnableMouse(true); area:RegisterForDrag('LeftButton')
-    area:SetScript('OnDragStart', function() f:StartMoving() end)
-    area:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+    area:SetScript('OnDragStart', function() startMove(f) end)
+    area:SetScript('OnDragStop', function() stopMove(f) end)
 end
 -- A hover area over one text line (same size as the line, follows it in Layout).
 function HUD.HoverArea(f, line, onEnter)
@@ -646,11 +659,12 @@ function HUD:Create()
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
     -- Above the main window (DIALOG strata, 1290 px wide and centred): with MEDIUM
     -- strata the session window opened behind it and looked missing.
-    f:SetSize(250, 190); f:SetFrameStrata('DIALOG'); try(f, 'SetToplevel', true); f:SetClampedToScreen(true)
+    f:SetSize(HUD.WIDTH, 190); f:SetFrameStrata('DIALOG'); try(f, 'SetToplevel', true); f:SetClampedToScreen(true)
     skin(f, {.055, .055, .06, .95}, {.22, .22, .24, 1})
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
+    f.fade = {alpha = 1, target = 1}            -- Show on mouseover (2.22): see HUD:ApplyVisibility
     if type(f.CreateTexture) == 'function' then
-        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(248, 2)
+        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(HUD.WIDTH - 2, 2)
         bar:SetColorTexture(.85, .63, .42, 1)
         f.accent = bar
     end
@@ -667,7 +681,7 @@ function HUD:Create()
     self.frame = f
     f.brand = label(f, 'NgcFarm', -8, 12); f.brand:SetTextColor(.85, .63, .42)
     f.rule = type(f.CreateTexture) == 'function' and f:CreateTexture(nil, 'ARTWORK') or nil
-    if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(250, 1) end
+    if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(HUD.WIDTH, 1) end
     -- Mode line (2.17): Passive / Recording / Active farm: name. Always shown, one line.
     f.context = label(f, '', -10, 11); f.context:SetTextColor(.92, .92, .92)
     f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
@@ -713,10 +727,23 @@ function HUD:Create()
     f.rec:SetScript('OnClick', function() HUD:RecClick() end)
     f.rec:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
     f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
-    -- Resume pictogram (a saved custom farm can be continued here): left of Rec, outside the
+    -- 2.22: the eye switches Show on mouseover; directly left of Rec, a fixed spot of its own
+    -- (anchored to Rec like the pictogram and R), shown in every mode.
+    local eye = flatButton(f, nil, HUD.EYE_WIDTH)
+    eye:SetSize(HUD.EYE_WIDTH, 18); eye:SetPoint('RIGHT', f.rec, 'LEFT', -3, 0)
+    if type(eye.CreateTexture) == 'function' then
+        local pic = eye:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
+        try(pic, 'SetTexture', HUD.EYE_ICON)
+        eye.icon = pic
+    end
+    eye:SetScript('OnClick', function() HUD:SetMouseover(not HUD.Mouseover()) end)
+    eye:SetScript('OnEnter', function(self) self.hovered = true; HUD:PaintEye(); HUD:EyeTooltip(self) end)
+    eye:SetScript('OnLeave', function(self) self.hovered = false; HUD:PaintEye(); GameTooltip:Hide() end)
+    f.eye = eye
+    -- Resume pictogram (a saved custom farm can be continued here): left of the eye, outside the
     -- header buttons' anchors. Clicking it is clicking Rec (the choice opens, nothing starts).
     f.resume = CreateFrame('Button', nil, f)
-    f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -3, 0)
+    f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.RESUME_OFFSET, 0)
     if type(f.resume.CreateTexture) == 'function' then
         local pic = f.resume:CreateTexture(nil, 'ARTWORK'); pic:SetAllPoints(f.resume)
         try(pic, 'SetTexture', HUD.RESUME_ICON); try(pic, 'SetDesaturated', true); try(pic, 'SetVertexColor', .85, .63, .42, 1)
@@ -757,11 +784,8 @@ function HUD:Create()
     f.main:SetScript('OnLeave', function() GameTooltip:Hide() end)
     local ok, err = pcall(self.ApplyStyle, self)
     if not ok and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r session window style error: ' .. tostring(err)) end
-    f:SetScript('OnDragStart', function(self) self:StartMoving() end)
-    f:SetScript('OnDragStop', function(self)
-        self:StopMovingOrSizing()
-        savePosition(self)
-    end)
+    f:SetScript('OnDragStart', function(self) startMove(self) end)
+    f:SetScript('OnDragStop', function(self) stopMove(self) end)
     -- Bottom-right grip: drag to scale the window and its contents, right-click resets.
     local grip = CreateFrame('Button', nil, f)
     grip:SetSize(16, 16); grip:SetPoint('BOTTOMRIGHT', -3, 3); grip:SetFrameLevel(f:GetFrameLevel() + 5)
@@ -836,8 +860,8 @@ function HUD:Create()
     f.barHit:EnableMouse(true); f.barHit:RegisterForDrag('LeftButton')
     f.barHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:ShowDetails(self) end)
     f.barHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
-    f.barHit:SetScript('OnDragStart', function() f:StartMoving() end)
-    f.barHit:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+    f.barHit:SetScript('OnDragStart', function() startMove(f) end)
+    f.barHit:SetScript('OnDragStop', function() stopMove(f) end)
     f.barHit:Hide()
     try(f.bar, 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes.bar or 12)
     -- TTL at the right end of the bar's second line: sized by its text, growing to the left into
@@ -852,6 +876,12 @@ function HUD:Create()
     f.ttlHit:Hide()
     f.measure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.measure, 'SetWordWrap', false); f.measure:Hide()
     for _, key in ipairs({'ttl', 'measure'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    -- Everything in the window that takes the mouse: none of it takes clicks while the window is
+    -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
+    f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}
+    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
+    for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
+    self:PaintEye()
     self:MeasureBar()
     self:Layout()
     -- Visibility is saved only by your own actions (HUD:SetVisible): the game hides
@@ -861,6 +891,7 @@ function HUD:Create()
         HUD:MarkRecContext()
         HUD:Refresh()
         self:SetScript('OnUpdate', function(frame, dt)
+            HUD:VisibilityTick(dt)
             frame.elapsedUpdate = frame.elapsedUpdate + dt
             if frame.elapsedUpdate >= 1 then frame.elapsedUpdate = 0; HUD:Refresh() end
         end)
@@ -2017,11 +2048,180 @@ function HUD.StatusWord(r, autoPaused)
     return r.running and 'Running' or autoPaused and 'Auto-paused' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready'
 end
 
+-- ---------------------------------------------------------------- visibility (2.22)
+-- One place decides whether the window is seen (HUD:ApplyVisibility), first match wins:
+-- 1. closed with X (or /ngc hud): stays closed, nothing reopens it but opening it again;
+-- 2. Hide in combat and in combat: hidden with Hide(), so no mouse area and nothing to click;
+-- 3. Show on mouseover: shown, faded out until the cursor is over the window's own rectangle;
+-- 4. otherwise shown as usual.
+-- Only the alpha / shown state changes: size, position and collapsed state stay, and sessions,
+-- recording, passive tracking and their timers run in Core whatever the window shows.
+HUD.FADE_IN, HUD.FADE_OUT, HUD.HIDE_DELAY = .15, .2, .3
+function HUD.IsOpen() return settings().visible == true end
+function HUD.Mouseover() return settings().mouseover == true end
+function HUD.HideInCombat() return settings().hideInCombat == true end
+-- Combat from the game itself (login, /reload during a fight); kept by the REGEN events after that.
+function HUD.CombatNow()
+    if type(InCombatLockdown) == 'function' and InCombatLockdown() then return true end
+    if type(UnitAffectingCombat) == 'function' and UnitAffectingCombat('player') then return true end
+    return false
+end
+function HUD.InCombat()
+    if HUD.combat == nil then HUD.combat = HUD.CombatNow() end
+    return HUD.combat
+end
+
+-- The cursor over the window's rectangle: the header, texts and buttons are all inside it, so
+-- moving between them changes nothing (no flicker). Tooltips are not part of it.
+function HUD:CursorOver()
+    local f = self.frame
+    if not f then return false end
+    local over = try(f, 'IsMouseOver')
+    if over == nil and type(MouseIsOver) == 'function' then over = MouseIsOver(f) end
+    return over and true or false
+end
+-- Its own pop-ups (Rec's choice, R's confirmation) keep it shown while open.
+function HUD:MenuOpen()
+    local p, c = self.choice, self.confirm
+    return (p and p:IsShown() or c and c:IsShown()) and true or false
+end
+local function mouseDown()
+    if type(IsMouseButtonDown) ~= 'function' then return false end
+    return (IsMouseButtonDown('LeftButton') or IsMouseButtonDown('RightButton')) and true or false
+end
+
+-- A faded-out window takes no clicks; it takes them again as soon as it starts to fade in.
+function HUD:SetMouseTaken(on)
+    local f = self.frame
+    if not f or f.mouseTaken == on then return end
+    f.mouseTaken = on
+    for _, region in ipairs(f.mouseRegions or {f}) do try(region, 'EnableMouse', on) end
+end
+function HUD:SetFadeAlpha(a)
+    local f = self.frame
+    f.fade.alpha = a
+    try(f, 'SetAlpha', a)
+    self:SetMouseTaken(a > 0)
+    if a == 0 then
+        -- Nothing hovered is left behind on an unseen window.
+        if f.barHit then f.barHit.hovered = false end
+        if f.ttlHit then f.ttlHit.hovered = false end
+    end
+end
+
+-- Every frame while the window is shown (its OnUpdate). Only Show on mouseover does anything:
+-- after the cursor leaves, a short delay, then a fade-out; coming back cancels the delay and fades in.
+-- Held shown while moving, while a mouse button pressed on it is down, and while its pop-up is open.
+function HUD:VisibilityTick(dt)
+    local f = self.frame
+    local v = f and f.fade
+    if not v then return end
+    if not HUD.Mouseover() then
+        if v.alpha ~= 1 or v.wait then v.wait, v.target = nil, 1; self:SetFadeAlpha(1) end
+        return
+    end
+    local over = self:CursorOver()
+    local down = mouseDown()
+    if down and not v.down then v.press = over end      -- a press that began on the window
+    if not down then v.press = false end
+    v.down = down
+    local grip = f.grip and f.grip.start
+    if over or v.press or f.moving or grip or self:MenuOpen() then
+        v.wait, v.target = nil, 1
+    elseif v.target == 1 and not v.wait then
+        v.wait = HUD.HIDE_DELAY
+    end
+    if v.wait then
+        v.wait = v.wait - (dt or 0)
+        if v.wait <= 0 then v.wait, v.target = nil, 0 end
+    end
+    if v.alpha ~= v.target then
+        local a
+        if v.target > v.alpha then a = math.min(v.target, v.alpha + (dt or 0) / HUD.FADE_IN)
+        else a = math.max(v.target, v.alpha - (dt or 0) / HUD.FADE_OUT) end
+        self:SetFadeAlpha(a)
+    end
+end
+
+-- A move or a resize by the grip in progress ends where it is (a fight hiding the window).
+function HUD:EndDrag()
+    local f = self.frame
+    if not f then return end
+    if f.moving then stopMove(f) end
+    local g = f.grip
+    if g and g.start then
+        g:SetScript('OnUpdate', nil); g.start = nil
+        HUD:SetScale(f:GetScale() or 1, true)
+    end
+end
+
+-- reveal: opened or switched on by hand, so the window is seen at first (with Show on mouseover it
+-- fades out after the delay unless the cursor is on it). Otherwise (login, /reload, a fight's end)
+-- it is seen with Show on mouseover only when the cursor is over it.
+function HUD:ApplyVisibility(reveal)
+    local f = self.frame
+    if not f then return end
+    local v = f.fade
+    v.wait, v.press = nil, false
+    if not HUD.IsOpen() or (HUD.HideInCombat() and HUD.InCombat()) then
+        self:EndDrag()
+        v.target = HUD.Mouseover() and 0 or 1
+        self:SetFadeAlpha(v.target)
+        if f:IsShown() then f:Hide() end
+        return
+    end
+    if not HUD.Mouseover() then
+        v.target = 1; self:SetFadeAlpha(1)
+    elseif reveal then
+        v.target = 1; self:SetFadeAlpha(1)
+    elseif f:IsShown() and v.alpha > 0 then
+        v.target = 1                            -- already seen: the tick decides when it fades
+    else
+        -- Seen only with the cursor on it, faded in from nothing.
+        self:SetFadeAlpha(0)
+        v.target = self:CursorOver() and 1 or 0
+        if v.target == 1 then self:SetMouseTaken(true) end
+    end
+    if not f:IsShown() then f:Show() end
+end
+
+-- The eye in the header and Options -> Session window: one setting (NgcFarmDB.hud.mouseover).
+-- Off at once restores the window and cancels a pending fade.
+function HUD:SetMouseover(on)
+    settings().mouseover = on and true or false
+    self:ApplyVisibility(true)
+    self:PaintEye()
+    if self.frame and self.frame.eye and self.frame.eye.hovered then self:EyeTooltip(self.frame.eye) end
+    if ns.UI and ns.UI.RefreshOptions then ns.UI:RefreshOptions() end
+end
+-- Options -> Session window. During a fight it applies at once.
+function HUD:SetHideInCombat(on)
+    settings().hideInCombat = on and true or false
+    self:ApplyVisibility()
+end
+-- Gold border and a gold eye while Show on mouseover is on.
+function HUD:PaintEye()
+    local eye = self.frame and self.frame.eye
+    if not eye then return end
+    local on = HUD.Mouseover()
+    if on then try(eye, 'SetBackdropBorderColor', .85, .63, .42, 1)
+    elseif eye.hovered then try(eye, 'SetBackdropBorderColor', .55, .55, .58, 1)
+    else try(eye, 'SetBackdropBorderColor', .27, .27, .29, 1) end
+    if eye.icon then
+        if on then try(eye.icon, 'SetVertexColor', .85, .63, .42, 1) else try(eye.icon, 'SetVertexColor', .9, .9, .9, 1) end
+    end
+    eye.active = on
+end
+function HUD:EyeTooltip(owner)
+    HUD.Tip(owner, HUD.Mouseover() and 'Show on mouseover: On' or 'Show on mouseover: Off')
+end
+
 -- Show or hide the window and remember it for the next login / reload.
 function HUD:SetVisible(on)
     local f = self:Create()
     settings().visible = on and true or false
-    if on then f:Show(); try(f, 'Raise') else f:Hide() end
+    self:ApplyVisibility(on)
+    if on and f:IsShown() then try(f, 'Raise') end
 end
 
 -- /ngc hud reset: default position, size, font and opacity.
@@ -2034,8 +2234,10 @@ function HUD:ResetLayout()
     self:SetVisible(true)
 end
 
+-- Opened / closed by hand: hidden by a fight or faded out still counts as open.
 function HUD:Toggle()
-    self:SetVisible(not self:Create():IsShown())
+    self:Create()
+    self:SetVisible(not HUD.IsOpen())
 end
 
 -- A saved farm changed (its item list in the main window, a mob removed ...): an open save
@@ -2061,9 +2263,18 @@ events:RegisterEvent('PLAYER_ENTERING_WORLD')
 events:RegisterEvent('ZONE_CHANGED')
 events:RegisterEvent('ZONE_CHANGED_INDOORS')
 events:RegisterEvent('ZONE_CHANGED_NEW_AREA')
+-- Entering / leaving combat (2.22, Hide in combat).
+events:RegisterEvent('PLAYER_REGEN_DISABLED')
+events:RegisterEvent('PLAYER_REGEN_ENABLED')
 events:SetScript('OnEvent', function(_, event)
+    if event == 'PLAYER_REGEN_DISABLED' or event == 'PLAYER_REGEN_ENABLED' then
+        HUD.combat = event == 'PLAYER_REGEN_DISABLED'
+        if HUD.HideInCombat() then HUD:ApplyVisibility() end
+        return
+    end
     HUD:MarkRecContext()
     if event ~= 'PLAYER_LOGIN' and event ~= 'PLAYER_ENTERING_WORLD' then HUD:Refresh(); return end
+    HUD.combat = HUD.CombatNow()            -- a /reload during a fight starts in combat
     -- The very first start of the addon shows the session window once; after that
     -- it opens as you left it.
     if settings().visible == nil then settings().visible = true end
@@ -2072,7 +2283,7 @@ events:SetScript('OnEvent', function(_, event)
         HUD:ShowRecordSummary(NgcFarmDB.recordDraft)
     end
     if settings().visible == true then
-        local f = HUD:Create()
-        if not f:IsShown() then f:Show() end
+        HUD:Create()
+        HUD:ApplyVisibility()
     end
 end)

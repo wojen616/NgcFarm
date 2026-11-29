@@ -1,0 +1,523 @@
+-- Session window visibility: Show on mouseover (the eye) and Hide in combat (NgcFarm 2.22).
+-- Run with any Lua 5.1-compatible interpreter or via test_visibility.py. Mocked WoW APIs only:
+-- nothing here was run in the game client.
+ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
+local loadchunk = loadstring or load
+
+local function read(name)   -- an addon file by name, from Core/, Data/ or UI/
+    for _, dir in ipairs({'Core/', 'Data/', 'UI/'}) do
+        local f = io.open(ROOT .. '/' .. dir .. name, 'rb')
+        if f then local text = f:read('*a'); f:close(); return text end
+    end
+    error('addon file not found: ' .. name)
+end
+
+local function fresh(db, charDB)
+    ns = {}; clock = 1000; messages = {}; SlashCmdList = {}; frames = {}; plates = {}; guids = {}; units = {}
+    player = {level = 10, xp = 100, max = 1000, rested = 0}
+    NgcFarmDB = db
+    px, py, mapID, zoneName, grouped, timers, lootable = -9000, 100, 1429, 'Elwynn Forest', false, {}, {}
+    function UnitPosition() return px, py, 0, 0 end
+    function GetRealZoneText() return zoneName end
+    subZone = 'Goldshire'
+    function GetSubZoneText() return subZone end
+    C_Map = {GetBestMapForUnit = function() return mapID end}
+    function IsInGroup() return grouped end
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    function CanLootUnit(guid) return lootable[guid] end
+    function UnitIsTapDenied() return false end
+    function UnitThreatSituation() return nil end
+    function UnitIsUnit() return false end
+    function time() return 1795284500 end
+    function GetTime() return clock end
+    function GetRealmName() return 'CAMWOW EU5 Realm 6 PvP' end
+    function UnitFactionGroup() return 'Horde' end
+    function GetItemInfo() return 'Item', nil, 1 end
+    function GetMaxPlayerLevel() return 60 end
+    function UnitXP() return player.xp end
+    function UnitXPMax() return player.max end
+    function GetXPExhaustion() return player.rested > 0 and player.rested or nil end
+    function UnitLevel(u) if u == 'player' then return player.level end return units[u] and units[u].level end
+    function UnitName(u) return units[u] and units[u].name end
+    function UnitExists(u) return units[u] ~= nil end
+    function UnitIsPlayer(u) return units[u] and units[u].player or false end
+    function UnitCanAttack(_, u) return units[u] and not units[u].friendly end
+    function UnitIsDead(u) return units[u] and units[u].dead or false end
+    function UnitClassification(u) return units[u] and units[u].class or 'normal' end
+    function UnitGUID(u) return guids[u] end
+    COMBATLOG_XPGAIN_FIRSTPERSON = '%s dies, you gain %d experience.'
+    COMBATLOG_XPGAIN_EXHAUSTION1 = '%s dies, you gain %d experience. (%s exp %s bonus)'
+    COMBATLOG_XPGAIN_EXHAUSTION4 = '%s dies, you gain %d experience. (%s exp %s penalty)'
+    LOOT_ITEM_SELF = 'You receive loot: %s.'
+    LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
+    local F = {}; F.__index = F
+    function F:SetScript(k, v) self.scripts[k] = v end
+    function F:HookScript(k, v) self.hooks[k] = v end
+    function F:RegisterEvent(k) self.events[k] = true end
+    function F:GetParent() return self.parent end
+    function F:SetParent(p) self.parent = p end
+    function F:SetSize(w, h) self.width, self.height = w, h end
+    function F:SetWidth(w) self.width = w end
+    function F:GetWidth() return self.width or 150 end
+    function F:GetStringWidth() return #(self.text or '') * 7 end
+    function F:GetJustifyH() return 'CENTER' end
+    function F:GetFrameLevel() return 5 end
+    function F:GetFont() return 'Fonts/Test.ttf', 12, 'OUTLINE' end
+    function F:SetText(v) self.text = v end
+    function F:GetText() return self.text end
+    function F:SetPoint(...) self.point = {...} end
+    function F:GetPoint() return unpack(self.point or {}) end
+    function F:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow then self.scripts.OnShow(self) end end
+    function F:Hide() self.shown = false end
+    function F:IsShown() return self.shown end
+    function F:IsForbidden() return false end
+    function F:SetEnabled(v) self.enabled = v end
+    function F:AddLine(t) self.lines = self.lines or {}; self.lines[#self.lines + 1] = t end
+    local noop = function() end
+    for _, k in ipairs({'SetFont', 'SetTextColor', 'SetFrameLevel', 'ClearAllPoints', 'SetJustifyH', 'SetFrameStrata',
+        'SetClampedToScreen', 'SetMovable', 'EnableMouse', 'RegisterForDrag', 'SetBackdrop', 'SetBackdropColor',
+        'SetBackdropBorderColor', 'SetOwner', 'StartMoving', 'StopMovingOrSizing', 'SetNormalTexture', 'SetPushedTexture',
+        'SetHighlightTexture', 'RegisterForClicks'}) do F[k] = noop end
+    function F:SetScale(v) self.scale = v end
+    function F:GetScale() return self.scale or 1 end
+    function F:GetHeight() return self.height or 100 end
+    function F:GetLeft() return self.left end
+    function F:GetTop() return self.top end
+    function CreateFrame(kind, name, parent)
+        local f = setmetatable({kind = kind, parent = parent, shown = true, scripts = {}, events = {}, hooks = {}}, F)
+        frames[#frames + 1] = f
+        if name then _G[name] = f end
+        return f
+    end
+    function F:CreateFontString() return CreateFrame('FontString', nil, self) end
+    UIParent = CreateFrame('Frame'); GameTooltip = CreateFrame('GameTooltip')
+    function GameTooltip:GetUnit() return 'Creature', self.unit end
+    GameTooltipTextLeft1 = GameTooltip:CreateFontString()
+    DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
+    C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
+    NgcFarmCharDB = charDB
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
+        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Core.lua', 'Watch.lua',
+        'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
+        local before = #frames
+        assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
+        if name == 'Leveling.lua' then levelEvents = frames[#frames] end
+        if name == 'Core.lua' then coreFrame = frames[before + 1] end
+    end
+    for _, fr in ipairs(frames) do
+        if fr.events.ADDON_LOADED and fr.scripts.OnEvent then fr.scripts.OnEvent(fr, 'ADDON_LOADED', 'NgcFarm') end
+    end
+    toasts = {}
+    local show = ns.SampleToast.Show
+    ns.SampleToast.Show = function(self, grade, ...) toasts[#toasts + 1] = grade.key; return pcall(show, self, grade, ...) end
+end
+local tests, order = {}, {}
+local function test(name, fn) tests[name] = fn; order[#order + 1] = name end
+local function find(text, part) return type(text) == 'string' and text:find(part, 1, true) ~= nil end
+local function guid(npc, serial) return string.format('Creature-0-1-2-3-%d-%08X', npc, serial) end
+local function events(name, ...)
+    for _, fr in ipairs(frames) do
+        if fr.events[name] and fr.scripts.OnEvent then fr.scripts.OnEvent(fr, name, ...) end
+    end
+end
+local function login() events('PLAYER_LOGIN'); events('PLAYER_ENTERING_WORLD') end
+local function xp(value)
+    player.xp = value
+    coreFrame.scripts.OnEvent(coreFrame, 'PLAYER_XP_UPDATE', 'player')
+end
+
+-- A loot window through every addon frame (Recorder, Tracker, Kills, Watch), then the chat lines
+-- of what you receive. slots: {{item = id, n = pieces, from = {guid}} or {coins = copper, from = {guid}}}.
+local function window(slots)
+    function GetNumLootItems() return #slots end
+    function GetLootSlotLink(i) return slots[i].item and ('|cffffffff|Hitem:' .. slots[i].item .. '::::::::60:::::|h[x]|h|r') or nil end
+    function GetLootSlotType(i) return slots[i].coins and 2 or 1 end
+    function GetLootSlotInfo(i) return nil, slots[i].coins and (slots[i].coins .. ' Copper') or 'x', slots[i].n end
+    function GetLootSourceInfo(i)
+        local out = {}
+        for _, g in ipairs(slots[i].from or {}) do out[#out + 1] = g; out[#out + 1] = slots[i].coins or slots[i].n or 1 end
+        return unpack(out)
+    end
+    events('LOOT_OPENED')
+    for _, s in ipairs(slots) do
+        if s.item then coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |cffffffff|Hitem:' .. s.item .. '::::::::60:::::|h[x]|h|rx' .. (s.n or 1) .. '.')
+        elseif s.coins then coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot ' .. s.coins .. ' Copper') end
+    end
+    events('LOOT_CLOSED')
+end
+
+local serial = 0
+-- A mob of yours dies on its nameplate (fought: on your threat table). Returns its GUID.
+local function die(npc, name)
+    serial = serial + 1
+    local g = guid(npc, serial)
+    local unit = 'nameplate' .. (serial % 20 + 1)
+    guids[unit] = g; units[unit] = {name = name or 'Mob', level = 5}
+    events('NAME_PLATE_UNIT_ADDED', unit)
+    function UnitThreatSituation(_, u) return u == unit and 1 or nil end
+    ns.Tracker.Engage(unit)
+    units[unit].dead = true
+    events('NAME_PLATE_UNIT_REMOVED', unit)
+    units[unit] = nil
+    return g
+end
+-- Kill and loot: items = {{id, pieces}}; nothing: 12 copper.
+local function kill(npc, items, name)
+    local g = die(npc, name)
+    local slots = {}
+    for _, it in ipairs(items or {}) do slots[#slots + 1] = {item = it[1], n = it[2] or 1, from = {g}} end
+    if #slots == 0 then slots[1] = {coins = 12, from = {g}} end
+    window(slots)
+    return g
+end
+
+-- A saved custom farm of Stonetusk Boars (113): kills, time, raw drop counts (769: 20 of 100 corpses).
+local function savedFarm(kills, seconds, extra)
+    kills, seconds = kills or 100, seconds or 3600
+    local farm = {id = 1, name = 'Boars', zone = 'Elwynn Forest', map = 0, uiMap = 1429, started = 1795280000, created = 1795280000,
+        killCount = kills, kills = {{id = 113, name = 'Stonetusk Boar', x = -9000, y = 100}},
+        npcs = {{id = 113, name = 'Stonetusk Boar', count = kills}}, seen = {}, spawns = {{id = 113, name = 'Stonetusk Boar', x = -9000, y = 100, kills = kills}},
+        seconds = seconds, items = {[769] = 20}, coins = 1000, xp = 0, walked = 100, sightingCount = 0,
+        drop = {v = 1, since = 1795280000, kills = {[113] = kills}, loot = {obs = {[113] = kills}, empty = {}, hits = {[113] = {[769] = {20, 20}}}},
+            skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0},
+        mergedSessions = {'S1795280000-1'}, schema = 3}
+    for k, v in pairs(extra or {}) do farm[k] = v end
+    NgcFarmDB.customFarms = {farm}; NgcFarmDB.customSchema = 3; NgcFarmDB.customNextID = 2
+    return farm
+end
+local function farmKey(farm) return {key = 'c' .. farm.id, name = farm.name, npcs = {113}} end
+local function hud() ns.SessionHUD:SetVisible(true); local f = ns.SessionHUD.frame; ns.SessionHUD:Refresh(); return f end
+
+-- /reload: logout, everything loaded again with the saved variables, login.
+local function reload()
+    events('PLAYER_LOGOUT')
+    fresh(NgcFarmDB, NgcFarmCharDB)
+    login()
+end
+
+
+-- Mocks this file needs on top of the shared ones: alpha, mouse, the cursor over a frame, moving,
+-- mouse buttons and combat.
+local baseFresh = fresh
+fresh = function(...)
+    combat, buttonDown, hover, cursorX, cursorY = false, false, nil, 0, 0
+    function InCombatLockdown() return combat end
+    function IsMouseButtonDown() return buttonDown end
+    function GetCursorPosition() return cursorX, cursorY end
+    baseFresh(...)
+    local F = getmetatable(UIParent)
+    function F:SetAlpha(a) self.alpha = a end
+    function F:GetAlpha() return self.alpha or 1 end
+    function F:EnableMouse(on) self.mouse = on end
+    function F:IsMouseOver() return hover == self end
+    function F:StartMoving() self.dragging = true end
+    function F:StopMovingOrSizing() self.dragging = false; self.stopped = (self.stopped or 0) + 1 end
+    UIParent.GetEffectiveScale = function() return 1 end
+end
+
+local HUD
+local function open()
+    HUD = ns.SessionHUD
+    login()
+    local f = hud()
+    f.scripts.OnUpdate(f, 0)
+    return f
+end
+local function tick(f, seconds, step)
+    step = step or .05
+    local t = 0
+    while t < seconds - 1e-9 do f.scripts.OnUpdate(f, step); t = t + step end
+end
+local function alpha(f) return f.fade.alpha end
+local function tipText(owner)
+    GameTooltip.text, GameTooltip.lines = nil, nil
+    owner.scripts.OnEnter(owner)
+    return GameTooltip.text
+end
+local function mouseOff(f)
+    for _, r in ipairs(f.mouseRegions) do if r.mouse ~= false then return false end end
+    return true
+end
+local function mouseOn(f)
+    for _, r in ipairs(f.mouseRegions) do if r.mouse ~= true then return false end end
+    return true
+end
+local function layoutKey(f)
+    return table.concat({f.width, f.height, tostring(f.point[1]), tostring(f.point[4]), tostring(f.point[5]), tostring(HUD.Collapsed())}, ',')
+end
+
+test('the eye: between R and Rec, off by default, tooltips, a gold border while on, saved', function()
+    NgcFarmDB.recording = true
+    local f = open()
+    assert(f.eye and f.eye:IsShown() and f.eye.point[2] == f.rec and f.eye.point[3] == 'LEFT', 'beside Rec')
+    assert(f.passiveReset:IsShown() and f.passiveReset.point[4] < f.resume.point[4] and f.resume.point[4] < f.eye.point[4], 'R, (pictogram), eye, Rec')
+    assert(not HUD.Mouseover() and NgcFarmDB.hud.mouseover == nil and not f.eye.active, 'off by default')
+    assert(tipText(f.eye) == 'Show on mouseover: Off' and GameTooltip.lines == nil, tostring(GameTooltip.text))
+    f.eye.scripts.OnClick(f.eye)
+    assert(HUD.Mouseover() and NgcFarmDB.hud.mouseover == true and f.eye.active, 'on and saved')
+    assert(GameTooltip.text == 'Show on mouseover: On', 'the open tooltip follows the click')
+    f.eye.scripts.OnLeave(f.eye)
+    assert(tipText(f.eye) == 'Show on mouseover: On')
+    f.eye.scripts.OnLeave(f.eye)
+    -- Every mode shows the eye: a session (no R), collapsed.
+    ns.Session.Start(true); HUD:Refresh()
+    assert(f.eye:IsShown() and not f.passiveReset:IsShown())
+    HUD:SetCollapsed(true); HUD:Refresh()
+    assert(f.eye:IsShown() and f.eye.point[2] == f.rec and f.width >= HUD.BAR_WIDTH)
+    -- /reload: the choice is kept, the eye painted.
+    reload()
+    f = ns.SessionHUD.frame
+    assert(NgcFarmDB.hud.mouseover == true and ns.SessionHUD.Mouseover() and f.eye.active)
+end)
+
+test('mouseover: shown on the cursor, faded out after a delay, size, place and collapse kept', function()
+    local f = open()
+    HUD:SetMouseover(true)
+    assert(alpha(f) == 1, 'switched on by hand: seen at first')
+    local before = layoutKey(f)
+    tick(f, .25)
+    assert(alpha(f) == 1, 'still waiting (0.3 s delay)')
+    tick(f, .1)
+    assert(alpha(f) < 1 and alpha(f) > 0, 'fading out: ' .. alpha(f))
+    tick(f, .2)
+    assert(alpha(f) == 0 and f:IsShown(), 'faded out, still a shown frame (its rectangle is the mouse area)')
+    assert(mouseOff(f), 'an unseen window takes no clicks')
+    assert(layoutKey(f) == before, 'size, position and collapse untouched')
+    -- The cursor over its rectangle: fade-in within 0.15 s, clicks again at once.
+    hover = f; tick(f, .05)
+    assert(alpha(f) > 0 and alpha(f) < 1 and mouseOn(f), 'fading in')
+    tick(f, .1)
+    assert(alpha(f) == 1)
+    -- Header, texts and buttons are inside the rectangle: no flicker while moving between them.
+    for _ = 1, 40 do f.scripts.OnUpdate(f, .05); assert(alpha(f) == 1) end
+    -- Leaving and coming back within the delay cancels the hide.
+    hover = nil; tick(f, .2)
+    hover = f; tick(f, .05)
+    hover = nil; tick(f, .2)
+    assert(alpha(f) == 1 and f.fade.wait and f.fade.wait > .05, 'the delay started again')
+    hover = f; tick(f, .5)
+    assert(alpha(f) == 1 and f.fade.wait == nil)
+    -- Collapsed: the same, with the collapsed window's own size.
+    HUD:SetCollapsed(true); HUD:Refresh()
+    local bar = layoutKey(f)
+    hover = nil; tick(f, 1)
+    assert(alpha(f) == 0 and layoutKey(f) == bar and HUD.Collapsed())
+    hover = f; tick(f, .2)
+    assert(alpha(f) == 1 and layoutKey(f) == bar)
+end)
+
+test('mouseover: kept while moving, while a button pressed on it is down and while its pop-up is open; tooltips do not keep it', function()
+    NgcFarmDB.recording = true
+    local f = open()
+    HUD:SetMouseover(true)
+    -- Moving by the header, the cursor running ahead of the window.
+    hover = f; tick(f, .2)
+    f.head.scripts.OnDragStart(f.head)
+    assert(f.moving and f.dragging)
+    hover = nil; tick(f, 1)
+    assert(alpha(f) == 1, 'not hidden while moving')
+    f.head.scripts.OnDragStop(f.head)
+    assert(not f.moving and NgcFarmDB.hud.point ~= nil)
+    tick(f, .6)
+    assert(alpha(f) == 0, 'hidden once the move ends and the cursor is away')
+    -- A press that began on the window (a button held down, the cursor slipping off).
+    hover = f; tick(f, .2)
+    buttonDown = true; tick(f, .05)
+    hover = nil; tick(f, 1)
+    assert(alpha(f) == 1, 'kept while the button is held')
+    buttonDown = false; tick(f, .6)
+    assert(alpha(f) == 0)
+    -- A press that began elsewhere does not keep it.
+    buttonDown = true; tick(f, .05); hover = f; tick(f, .2); hover = nil; tick(f, .6)
+    assert(alpha(f) == 0, 'a drag from outside passing over it: no hold')
+    buttonDown = false
+    -- Rec's choice open: kept until it closes.
+    hover = f; tick(f, .2)
+    f.rec.scripts.OnClick()
+    local p = HUD.choice
+    assert(p and p:IsShown())
+    hover = nil; tick(f, 1)
+    assert(alpha(f) == 1, 'its own pop-up keeps it')
+    p.cancel.scripts.OnClick()
+    tick(f, .6)
+    assert(alpha(f) == 0)
+    -- A tooltip of one of its lines: shown, the cursor leaves, the window goes anyway.
+    hover = f; tick(f, .2)
+    f.barHit.scripts.OnEnter(f.barHit)
+    hover = nil
+    f.barHit.scripts.OnLeave(f.barHit)
+    tick(f, .6)
+    assert(alpha(f) == 0 and not f.barHit.hovered)
+    -- The same while GameTooltip stays up (owned by something else).
+    GameTooltip:Show(); hover = f; tick(f, .2); hover = nil; tick(f, .6)
+    assert(alpha(f) == 0, 'a tooltip on screen changes nothing')
+end)
+
+test('mouseover off: back to normal at once, pending fade cancelled; tracking never stops', function()
+    local f = open()
+    local S = ns.Session
+    HUD:SetMouseover(true)
+    tick(f, .4)
+    assert(alpha(f) > 0 and alpha(f) < 1, 'mid fade-out')
+    HUD:SetMouseover(false)
+    assert(alpha(f) == 1 and f.fade.wait == nil and f.fade.target == 1 and mouseOn(f))
+    tick(f, 2)
+    assert(alpha(f) == 1, 'nothing left running')
+    -- Hidden: kills, loot, time and the texts go on.
+    HUD:SetMouseover(true); tick(f, 1)
+    assert(alpha(f) == 0 and S.IsPassive())
+    local kills = S.GetReport().kills
+    kill(113); kill(113); clock = clock + 120
+    tick(f, 1.1)
+    assert(S.GetReport().kills == kills + 2 and S.IsRunning(), 'tracking runs while unseen')
+    assert(find(f.state:GetText(), (kills + 2) .. ' kills'), f.state:GetText())
+    -- Recording and an active farm go on as well.
+    NgcFarmDB.recording = true
+    assert(ns.Recorder:Start())
+    local k0 = S.GetReport().kills
+    kill(113); clock = clock + 60; tick(f, 1.1)
+    assert(ns.Recorder.IsRecording() and S.GetReport().kills == k0 + 1 and S.GetReport().context == 'recording' and alpha(f) == 0)
+end)
+
+test('X closes for good: the cursor over the old place opens nothing; opening again keeps Show on mouseover', function()
+    local f = open()
+    HUD:SetMouseover(true); tick(f, 1)
+    hover = f; tick(f, .2)
+    f.close.scripts.OnClick()
+    assert(not f:IsShown() and NgcFarmDB.hud.visible == false)
+    hover = f
+    events('PLAYER_ENTERING_WORLD'); events('PLAYER_REGEN_DISABLED'); events('PLAYER_REGEN_ENABLED')
+    assert(not f:IsShown(), 'a closed window stays closed')
+    hover = nil
+    SlashCmdList.NGCFARM('hud')
+    assert(f:IsShown() and NgcFarmDB.hud.visible == true and alpha(f) == 1 and HUD.Mouseover(), 'opened: seen at first, mouseover still on')
+    tick(f, .6)
+    assert(alpha(f) == 0, 'then the mouseover mode as set')
+    SlashCmdList.NGCFARM('hud')
+    assert(not f:IsShown() and NgcFarmDB.hud.visible == false, 'the slash command closes a faded-out window too')
+end)
+
+test('Hide in combat: off by default; on hides the whole window for the fight, no mouse area; after it back by the other settings', function()
+    local f = open()
+    assert(not HUD.HideInCombat() and NgcFarmDB.hud.hideInCombat == nil)
+    events('PLAYER_REGEN_DISABLED')
+    assert(f:IsShown() and alpha(f) == 1, 'off: a fight changes nothing')
+    events('PLAYER_REGEN_ENABLED')
+    HUD:SetHideInCombat(true)
+    assert(NgcFarmDB.hud.hideInCombat == true and f:IsShown(), 'switched on out of combat: still shown')
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown(), 'hidden in combat')
+    hover = f
+    HUD:SetVisible(true)
+    assert(not f:IsShown(), 'opening it during the fight does not show it')
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and alpha(f) == 1, 'mouseover off: shown after the fight')
+    -- With Show on mouseover: after the fight seen only with the cursor on it.
+    HUD:SetMouseover(true); tick(f, 1); hover = nil
+    combat = true; events('PLAYER_REGEN_DISABLED'); assert(not f:IsShown())
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and alpha(f) == 0 and mouseOff(f), 'cursor away: not seen, takes no clicks')
+    hover = f; tick(f, .2); assert(alpha(f) == 1)
+    combat = true; events('PLAYER_REGEN_DISABLED'); assert(not f:IsShown())
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and f.fade.target == 1, 'cursor on it when the fight ends: fades in')
+    tick(f, .2); assert(alpha(f) == 1)
+    -- Closed with X before the fight: stays closed after it.
+    f.close.scripts.OnClick()
+    combat = true; events('PLAYER_REGEN_DISABLED'); combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(not f:IsShown() and NgcFarmDB.hud.visible == false)
+end)
+
+test('fights during fade-in, fade-out and a move; settings changed mid-fight; tracking goes on', function()
+    local f = open()
+    local S = ns.Session
+    HUD:SetHideInCombat(true); HUD:SetMouseover(true)
+    -- During the fade-out.
+    tick(f, .4); assert(alpha(f) > 0 and alpha(f) < 1)
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown() and f.fade.wait == nil and alpha(f) == 0, 'hidden, nothing pending')
+    hover = f
+    assert(not f:IsShown(), 'the cursor over the old place shows nothing in combat')
+    local kills = S.GetReport().kills
+    kill(113); clock = clock + 30
+    assert(S.GetReport().kills == kills + 1, 'counting while hidden')
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and f.fade.target == 1)
+    -- During the fade-in.
+    hover = nil; tick(f, 1); hover = f; tick(f, .05)
+    assert(alpha(f) > 0 and alpha(f) < 1, 'mid fade-in')
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown() and alpha(f) == 0)
+    combat = false; events('PLAYER_REGEN_ENABLED'); tick(f, .2)
+    assert(alpha(f) == 1)
+    -- During a move: the move ends where it is, the place is saved, then hidden.
+    f.head.scripts.OnDragStart(f.head)
+    assert(f.dragging)
+    NgcFarmDB.hud.point = nil
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown() and not f.dragging and not f.moving and NgcFarmDB.hud.point ~= nil, 'move finished and saved')
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    -- During a resize by the grip.
+    hover = f; tick(f, .2)
+    f.grip.scripts.OnMouseDown(f.grip, 'LeftButton')
+    assert(f.grip.start and f.grip.scripts.OnUpdate)
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown() and f.grip.start == nil and f.grip.scripts.OnUpdate == nil and NgcFarmDB.hud.scale == f:GetScale(), 'resize finished')
+    -- Hide in combat switched off mid-fight: shown at once by the mouseover rule.
+    hover = nil
+    HUD:SetHideInCombat(false)
+    assert(f:IsShown() and alpha(f) == 0, 'off mid-fight: back to Show on mouseover (cursor away)')
+    HUD:SetHideInCombat(true)
+    assert(not f:IsShown(), 'on mid-fight: hidden at once')
+    HUD:SetMouseover(false)
+    assert(not f:IsShown(), 'the mouseover switch does not show it during the fight')
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and alpha(f) == 1)
+end)
+
+test('/reload during a fight starts hidden; the end of the fight shows it; settings are saved', function()
+    local f = open()
+    HUD:SetHideInCombat(true)
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    events('PLAYER_LOGOUT')
+    fresh(NgcFarmDB, NgcFarmCharDB)
+    combat = true
+    login()
+    f = ns.SessionHUD.frame
+    assert(f and not f:IsShown() and NgcFarmDB.hud.hideInCombat == true and NgcFarmDB.hud.visible == true, 'created, hidden by the fight')
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and f.fade.alpha == 1)
+    -- Show on mouseover after a /reload: seen only with the cursor on it.
+    ns.SessionHUD:SetMouseover(true)
+    events('PLAYER_LOGOUT'); fresh(NgcFarmDB, NgcFarmCharDB); login()
+    f = ns.SessionHUD.frame
+    assert(f:IsShown() and f.fade.alpha == 0 and NgcFarmDB.hud.mouseover == true)
+end)
+
+test('no invisible frame takes clicks: faded out or hidden by a fight', function()
+    local f = open()
+    HUD:SetMouseover(true); tick(f, 1)
+    assert(alpha(f) == 0 and mouseOff(f) and #f.mouseRegions >= 15, 'every mouse area is off (' .. #f.mouseRegions .. ')')
+    HUD:SetHideInCombat(true)
+    combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown())
+    -- No other frame of the addon shows up in its place.
+    for _, fr in ipairs(frames) do
+        if fr ~= f and fr.parent == UIParent and fr.shown and fr.kind ~= 'GameTooltip' then
+            assert(not (fr.mouse and fr.width == f.width and fr.height == f.height), 'no stand-in overlay')
+        end
+    end
+    combat = false; events('PLAYER_REGEN_ENABLED')
+    assert(f:IsShown() and alpha(f) == 0 and mouseOff(f))
+end)
+
+local failed = 0
+for _, name in ipairs(order) do
+    fresh({}, {})
+    serial = 0
+    local ok, err = pcall(tests[name])
+    if ok then print('ok   ' .. name) else failed = failed + 1; print('FAIL ' .. name .. '\n     ' .. tostring(err)) end
+end
+print(string.format('%d tests, %d failed', #order, failed))
+TEST_FAILURES = failed
+if failed > 0 and os.exit and not NO_EXIT then os.exit(1) end
