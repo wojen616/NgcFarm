@@ -6,6 +6,7 @@
 ## Category: Professions
 ## OptionalDeps: Blackthornes_TS, Auctionator, TradeSkillMaster, OpenMap
 ## SavedVariables: NgcFarmDB, SkinningGoldDB
+## SavedVariablesPerCharacter: NgcFarmCharDB
 
 Data\ImportedPrices.lua
 Core\Prices.lua
@@ -17,9 +18,11 @@ Core\Leveling.lua
 Core\History.lua
 Core\Recorder.lua
 Core\Tracker.lua
+Core\Kills.lua
 Core\Core.lua
 Core\Watch.lua
 UI\MobMarkers.lua
+UI\KillPlates.lua
 UI\SessionHUD.lua
 UI\MapOverlay.lua
 Core\Modules.lua

@@ -821,6 +821,11 @@ function UI:CreateOptions()
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
     panel.recordingNote=note('',52,-560,940)
 
+    heading('NAMEPLATES',-604)
+    check('killPlates','Show kill counts on nameplates',-630,'K: 127 beside a mob\'s nameplate: kills of that NPC (by NPC id) NgcFarm recorded for this character, in and out of sessions. Off only hides the labels; counting goes on.',
+        function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end)
+    panel.killNote=note('',52,-672,940)
+
     o=panel.optionPages.session
     heading('SESSION WINDOW',-584)
     label(o,'Font size',22,-610,90,14)
@@ -886,6 +891,7 @@ function UI:CreateOptions()
     panel.recording:SetChecked(NgcFarmDB.recording==true)
     panel.measuredKPH:SetChecked(NgcFarmDB.useMeasuredKPH==true)
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
+    panel.killPlates:SetChecked(NgcFarmDB.killPlates~=false)
     self:ShowOptionsPage(NgcFarmDB.optionsPage)
     root:Hide()
 end
@@ -941,6 +947,12 @@ function UI:RefreshOptions()
             local name=key=='circles' and 'Circle per spawn' or 'Outline of the area'
             b:SetText((key==style and '|cffd9a06b» ' or '|cffd0d0d0')..name..(key==style and ' «' or '')..'|r')
         end
+    end
+    if panel.killNote and ns.Kills then
+        local total,types,since=ns.Kills.Summary()
+        local from=since and type(date)=='function' and date('%d.%m.%Y',since) or nil
+        panel.killNote:SetText(string.format('This character: %d kills of %d NPC types recorded%s. Only kills NgcFarm saw (2.13 and later; nothing older is added), not your whole history. Farm statistics and drop chances are separate.',
+            total,types,from and (' since '..from) or ''))
     end
     if panel.calibrationNote and ns.Tracker then
         local c=ns.Tracker.Calibration()

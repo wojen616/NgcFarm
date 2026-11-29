@@ -81,6 +81,12 @@ you are really making while you farm.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
 
+**Kill counts on nameplates** (Options → Your data → *Show kill counts on nameplates*, on by default)
+- `K: 127` beside a mob's nameplate: your kills of that NPC id on this character, in and out of
+  sessions (your or your pet's kills that you fought, or corpses you opened; each corpse once by
+  its GUID). Only kills NgcFarm recorded since 2.13, not the character's whole history; farm
+  statistics and drop chances are separate. Turning it off hides the labels; counting goes on.
+
 **Modules** (sidebar → Modules)
 - Separate addons that add a page to NgcFarm, e.g. **NgcFarm Mailer**. A module lists
   `## Dependencies: NgcFarm` and registers itself with `NgcFarmAPI.RegisterModule{id, name,
@@ -136,7 +142,8 @@ window size is set with **Window Scale** in the header (saved).
   (wowforeverfriends.org / Questie), not verified Forever data. Your own drop rates
   and kill rate can refine the values.
 - Item values use your latest AH scan. Repairs and failed auctions are not included.
-- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`).
+- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`; kill counts per
+  character in `NgcFarmCharDB`).
 
 ## Repository layout
 
@@ -159,6 +166,7 @@ Main modules:
 | `Data/SpotsExtra.lua`, `Data/RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
 | `Core/Recommendations.lua`, `Core/Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
 | `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
+| `Core/Kills.lua`, `UI/KillPlates.lua` | kill counts per character and NPC id, `K: n` on nameplates |
 | `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `Core/History.lua`, `Core/Recorder.lua` | saved sessions and recorded custom farms |
 | `Core/Modules.lua` | module registry and the global `NgcFarmAPI` |

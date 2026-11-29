@@ -16,6 +16,36 @@
   and `respawn` inside each `NgcFarmDB.observed[npc]` entry. Kill, skin, coin and loot counts,
   custom farms and all other settings are kept; running it again changes nothing.
 
+## 2.13.0 — kill counts on nameplates (2026-11-29)
+- **K: 127** beside a mob's nameplate health bar: how many of that mob this character killed, by
+  NPC id (two mobs with one name stay apart), in every farm and session and also with no session
+  or recording running. A new mob type shows `K: 0`. Mobs only: players, pets, friendly NPCs never
+  killed and units with a hidden GUID get no label.
+- A kill is the same one sessions and custom farms use: a mob you or your pet fought (on the
+  threat table, it targeted you or your pet, or your target) dying on its nameplate while not
+  tapped by someone else, or a corpse whose loot window you open. In a group: mobs your group
+  tagged that you fought. A Skinning window and Pick Pocket (loot of a living target) are not
+  kills; objects and items are not mobs. Each corpse counts once by its GUID however it was seen
+  (death, plate removal, loot windows, area loot); the GUIDs of the last 30 min (at most 300) are
+  saved, so a /reload between the death and the loot window does not count it twice. Without a
+  readable GUID nothing is counted.
+- Its own statistic: session kills, farm kill counts and the drop-chance denominators
+  (`NgcFarmDB.observed`, custom farm drop stats) are not changed. Kills from before 2.13 were never
+  recorded per character and the farms' counts overlap, so nothing old is added: the counts start
+  at 0 (Options -> Your data says since when).
+- Saved per character in `NgcFarmCharDB.kills` (new `SavedVariablesPerCharacter`):
+  `{v, since, npc = {[npcID] = kills}, recent = {[guid] = time}}`.
+- Options -> Your data -> **Show kill counts on nameplates** (`NgcFarmDB.killPlates`, on by
+  default): takes effect at once on the visible nameplates; off hides the labels only, counting
+  goes on and nothing is deleted.
+- The label is our own small frame on the nameplate (one per nameplate frame, reused when the game
+  gives the frame to another unit; NPC id and text are set again every time). It takes no clicks
+  and changes or moves nothing of the plate. It sits right of the health bar, past what is already
+  there (WoW Forever's level box, a border); with Ellesmere nameplates by its own health bar.
+- Updated by events only (nameplate added/removed, a kill of that NPC id, the option); no OnUpdate.
+  To see deaths outside a session, `UNIT_HEALTH` / `UNIT_THREAT_LIST_UPDATE` are now also listened
+  to while you are in combat (and 5 s after), not only while a session runs.
+
 ## 2.12.0 — continue custom farms, my kills, my drop chances (2026-11-29)
 - **Continue recording** a saved custom farm. Back in a saved farm (your position within 100 yd of
   one of its spawn points, on the same instance) the session window shows the farm, your kills
