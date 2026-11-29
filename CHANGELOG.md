@@ -1,5 +1,37 @@
 # NgcFarm changelog
 
+## 2.18.0 — shorter tooltips and descriptions, options layout fixed (2026-11-29)
+- **Session window**: the tooltip over the whole window (statistics, prices, XP, buttons, passive
+  mode and moving in one card) is gone. The header has its own: *Session - Drag to move. Hiding this
+  window does not stop tracking.* Each element explains itself in a title and one or two lines:
+  Gold/h, Total, XP/h (with time to level), the mode line (Passive / Session / Active farm /
+  Recording), Start / Pause / Resume (follows the button), Stop, Reset, Rec (new farm, continue a
+  saved one, stop recording, unsaved recording). Missing or outdated prices appear only when there
+  are some (an orange `*` beside Gold/h, explained in its tooltip); the permanent note line under the
+  statistics is gone. The hover areas move the window too.
+- **Custom farm details**: the paragraph under EST. / HOUR, KILLS / HOUR and SAMPLE is gone. Each card
+  shows its value and one short caption; its tooltip has the details: the real recorded / loot-table
+  share and the removed items (only when there are some), kills/h and coins/h, the next grade with
+  kills and minutes against its needs (from the grade table). The second, near-identical "recorded"
+  amount is gone. *N points on the map* sits at the right of the farm's summary, with how points are
+  made in its tooltip (no longer called spawn points). Drop chances: one line over the loot table
+  (*Drop chances: 27 corpses observed*, *small sample* only under 20), meaning and limits in its
+  tooltip. Price warnings appear only for affected items. MOBS IN THIS ROUTE follows the cards
+  directly; the cards grow with a caption that wraps instead of running out of them.
+- **Options**: one short sentence per setting (e.g. *Show a brief notice when your sample reaches
+  a higher grade.*); aggregation periods, the grade list, defaults and "Off hides it at once" moved
+  to the README or the setting's tooltip (over its switch and name).
+- **Options layout**: rows used fixed 30 px steps, so a description that wrapped to two or three
+  lines ran into the next setting (Show sample grade-up notice over Passive tracking). Every page is
+  now a list of blocks stacked by measured height: a row is as tall as its tallest part (switch,
+  name or wrapped description) plus a fixed gap, the next row starts where it ends, and the page
+  is as tall as its content. Descriptions get their own column on a wide page and go under the
+  name on a narrow one; the columns never overlap. The layout is redone when texts, the page size
+  or the UI scale change, not per frame.
+- Texts corrected to match the code: auto-pause resumes when combat starts (loot does not resume
+  it); Stop prints the summary in chat (or opens the save window while recording).
+- README: new section *Reading the numbers* with the technical details taken out of the window.
+
 ## 2.17.0 — passive tracking and the active farm (2026-11-29)
 - **Passive tracking** (Options → Session → *Passive tracking*, on by default; tooltip *Track session
   statistics when no farm or recording is active.*, saved as `NgcFarmDB.passive`). When no farm is

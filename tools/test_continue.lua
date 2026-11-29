@@ -239,7 +239,7 @@ test('new farm: 21 kills, leave, come back, Continue recording, 9 more: 30 kills
     px = -9020; refresh()
     assert(f.resume:IsShown() and not f.farmShown, 'pictogram, no extra lines in the window')
     local tip = tipText(f.rec)
-    assert(find(tip, 'Record a new session or continue a saved custom farm.') and find(tip, 'Saved farm here: ' .. farm.name), tip)
+    assert(find(tip, 'Record a new farm or continue a saved one.') and find(tip, 'Saved farm here: ' .. farm.name), tip)
     assert(tipText(f.resume) == tip, 'the pictogram explains the same')
     assert(not Rec.IsRecording(), 'entering the farm does not record')
     f.resume.scripts.OnClick()

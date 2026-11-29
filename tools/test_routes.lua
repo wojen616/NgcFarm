@@ -755,7 +755,26 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(b.title:GetText():find('grade_poor.tga', 1, true) and b.delete:IsShown() and b.delete.farmID == 7, 'grade icon and X on the row')
     assert(panel.groups.loot:IsShown())
     assert(panel.members.rows[1].value:GetText() == '|cff8f8f94my kills:|r 1' and panel.customDelete:IsShown(), panel.members.rows[1].value:GetText())
-    assert(panel.detail:GetText() and panel.availability:GetText():find('My drop chances: not available', 1, true), 'old farm: drop chances unknown')
+    -- No wall of text under the cards: drop chances over the loot table, details in tooltips.
+    assert(panel.detail:GetText() and not panel.availability:IsShown(), 'no block under the cards')
+    local sample = panel.groups.loot.sample
+    assert(sample:IsShown() and sample:GetText():find('Drop chances: not recorded', 1, true), 'old farm: drop chances unknown')
+    GameTooltip.lines = nil; panel.groups.loot.sampleHover.scripts.OnEnter(panel.groups.loot.sampleHover)
+    assert(GameTooltip.text == 'Drop chances' and #GameTooltip.lines == 1 and not GameTooltip.lines[1]:find('2.12', 1, true), GameTooltip.lines[1])
+    assert(-panel.members.point[3] - (-panel.stats.point[3]) <= panel.stats.height + 13 + (panel.warnings:IsShown() and 40 or 0), 'MOBS IN THIS ROUTE right under the cards')
+    assert(panel.mapPoints:IsShown() and panel.mapPoints:GetText():find('on the map', 1, true) and not panel.detail:GetText():find('spawn point', 1, true))
+    GameTooltip.lines = nil; panel.mapPointsHover.scripts.OnEnter(panel.mapPointsHover)
+    assert(GameTooltip.text == 'Map points' and GameTooltip.lines[1]:find(ns.Recorder.SPAWN_MERGE .. ' yd', 1, true))
+    -- Sample card: the next grade from the grade table.
+    local nextGrade = ns.Recorder.NextGrade(ns.Recorder.GRADES[#ns.Recorder.GRADES])
+    GameTooltip.lines = nil; panel.cards[3].scripts.OnEnter(panel.cards[3])
+    assert(GameTooltip.text == 'Sample: Poor' and GameTooltip.lines[1] == 'Next: ' .. nextGrade.name
+        and GameTooltip.lines[2] == 'Kills: 2 / ' .. nextGrade.kills and GameTooltip.lines[3] == 'Time: 30 / ' .. nextGrade.minutes .. ' min',
+        table.concat(GameTooltip.lines, ' | '))
+    GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
+    local estTip = table.concat(GameTooltip.lines, '\n')
+    assert(GameTooltip.text == 'Est. / hour' and not estTip:find('removed', 1, true), estTip)
+    assert(not panel.cards[1].caption:GetText():find('recorded ', 1, true), 'no second, near-identical amount')
     assert(panel.customContinue:IsShown() and panel.customContinue.farmID == 7)
     assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
     -- A chosen custom farm marks only its recorded mobs: not other farm mobs nearby.
@@ -825,7 +844,8 @@ test('custom farm details: red X takes an item off the list, Removed items resto
     assert(not cell(4304) and cell(8170) and group.title:GetText():find('1 item listed  •  1 removed', 1, true), group.title:GetText())
     assert(panel.removed:IsShown() and panel.removed.rows[1]:IsShown() and panel.removed.rows[1].restore.itemID == 4304)
     assert(panel.removed.rows[1].count:GetText() == '×12 received', panel.removed.rows[1].count:GetText())
-    assert(panel.cards[1].value:GetText() ~= before.est and panel.availability:GetText():find('Listed items only', 1, true), 'estimate of the listed items')
+    GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
+    assert(panel.cards[1].value:GetText() ~= before.est and table.concat(GameTooltip.lines, '\n'):find('1 removed item left out', 1, true), 'estimate of the listed items')
     assert(panel.scroll:GetVerticalScroll() == 80, 'scroll position kept: ' .. panel.scroll:GetVerticalScroll())
     assert(NgcFarmDB.customFarms[2].excluded == nil, 'the other farm keeps the item')
     -- Every item off the list: an empty list that says so.
@@ -995,24 +1015,21 @@ test('options pages; respawn timers are gone and the Map page has no empty row',
     assert(pages.prices:IsShown() and not pages.map:IsShown() and not pages.session:IsShown() and not pages.data:IsShown())
     panel.optionTabs.map.scripts.OnClick()
     assert(pages.map:IsShown() and not pages.prices:IsShown() and NgcFarmDB.optionsPage == 'map')
-    assert(panel.map:GetParent() == pages.map and panel.minimap:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
-        and panel.recording:GetParent() == pages.data and panel.vendor:GetParent() == pages.prices, 'widgets on their pages')
+    local function onPage(w, page) while w do if w == page then return true end; w = w.parent end return false end
+    assert(onPage(panel.map, pages.map) and onPage(panel.minimap, pages.map) and onPage(panel.bagCheck, pages.session)
+        and onPage(panel.recording, pages.data) and onPage(panel.vendor, pages.prices), 'widgets on their pages')
     assert(panel.respawnTimers == nil, 'no respawn timer toggle')
-    -- The Map page now ends with the radius / style row: nothing below it, no gap.
-    local lowest, texts = 0, {}
+    -- The Map page ends with the radius / style row: the page is exactly as tall as its blocks.
+    local blocks = pages.map.blocks
+    local last = blocks[#blocks]
+    assert(onPage(panel.areaYards, last) and pages.map.contentHeight == last.y + last.h, 'Map page ends with the radius row, no gap')
     for _, f in ipairs(made) do
-        local pt = f.point
-        if f.parent == pages.map and pt and pt[1] == 'TOPLEFT' and type(pt[3]) == 'number' then
-            lowest = math.min(lowest, pt[3])
-            if f.text then texts[#texts + 1] = f.text end
-        end
+        if onPage(f, pages.map) and f.text then assert(not f.text:lower():find('respawn'), 'respawn text left on the Map page: ' .. f.text) end
     end
-    assert(lowest >= -370 and lowest <= -346, 'lowest widget on the Map page at ' .. lowest)
-    for _, text in ipairs(texts) do assert(not text:lower():find('respawn'), 'respawn text left on the Map page: ' .. text) end
     -- Nameplate kill counts: short description, tooltip on the switch, summary as its own line.
     local dataTexts = {}
     for _, f in ipairs(made) do
-        if f.parent == pages.data and f.text then dataTexts[#dataTexts + 1] = f.text end
+        if onPage(f, pages.data) and f.text then dataTexts[#dataTexts + 1] = f.text end
     end
     local hasDesc = false
     for _, text in ipairs(dataTexts) do
@@ -1022,12 +1039,14 @@ test('options pages; respawn timers are gone and the Map page has no empty row',
     assert(hasDesc, 'short description of the nameplate switch')
     GameTooltip.lines = nil
     panel.killPlates.scripts.OnEnter(panel.killPlates)
-    assert(GameTooltip.text == 'Show kill counts on nameplates' and #GameTooltip.lines == 1
-        and GameTooltip.lines[1] == 'Counts are saved per character. Hiding the labels does not stop tracking.', 'tooltip')
+    assert(GameTooltip.text == 'Show kill counts on nameplates' and #GameTooltip.lines == 2
+        and GameTooltip.lines[1] == 'K: your recorded kills of this NPC.', 'tooltip')
     GameTooltip.lines = nil
     panel.killPlatesHover.scripts.OnEnter(panel.killPlatesHover)
-    assert(GameTooltip.lines and GameTooltip.lines[1]:find('per character', 1, true), 'tooltip over the name too')
-    assert(panel.killNote.point[3] == -656, 'summary right under the switch: ' .. tostring(panel.killNote.point[3]))
+    assert(GameTooltip.lines and GameTooltip.lines[2]:find('per character', 1, true), 'tooltip over the name too')
+    local killRow = panel.killPlates.row
+    local noteBlock = panel.killNote.parent
+    assert(noteBlock.y == killRow.y + killRow.h, 'summary right under the switch')
     local kills = ns.Kills
     ns.Kills = {Summary = function() return 5, 1, 1795959850 end}
     ns.UI:RefreshOptions()
@@ -1039,7 +1058,59 @@ test('options pages; respawn timers are gone and the Map page has no empty row',
     ns.Kills = kills
     ns.UI:RefreshOptions()
     local saved = panel.recordingNote:GetText()
-    assert(saved:find('Saved: %d+ custom farm') and saved:find('Nothing is deleted automatically', 1, true), saved)
+    assert(saved:find('Saved: %d+ custom farm') and not saved:find('Grades:', 1, true), saved)
+    -- Visible descriptions: one short sentence, no technical periods, tier lists or defaults.
+    for key, page in pairs(pages) do
+        for _, b in ipairs(page.blocks) do
+            local desc = b.desc and b.desc:GetText() or ''
+            assert(#desc <= 70, key .. ': description too long: ' .. desc)
+            for _, bad in ipairs({'On by default', 'Off hides', 'last 15 min', 'Bronze, Silver', '(5 min)', 'last minute'}) do
+                assert(not desc:find(bad, 1, true), key .. ': ' .. desc)
+            end
+        end
+    end
+    -- Layout: rows are stacked by their measured height. Simulate wrapping (7 px per character).
+    local plainHeight = M.GetStringHeight
+    function M:GetStringHeight()
+        local text = (self.text or ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')
+        local n = 0
+        for line in (text .. '\n'):gmatch('(.-)\n') do n = n + math.max(1, math.ceil(#line * 7 / (self.width or 600))) end
+        return n * 15
+    end
+    local function checkPages(what)
+        for key, page in pairs(pages) do
+            local y = 14
+            for i, b in ipairs(page.blocks) do
+                assert(b.y == y and b.point[3] == -b.y, what .. ' ' .. key .. ': block ' .. i .. ' not at the end of the previous one')
+                if b.desc and b.desc:GetText() ~= '' then
+                    local top = -b.desc.point[3]
+                    assert(top + b.desc:GetStringHeight() <= b.h, what .. ' ' .. key .. ': description runs into the next row: ' .. b.desc:GetText())
+                    assert(b.desc.point[2] + b.desc.width <= page.blocks[i].width, what .. ': description wider than the page')
+                    if b.desc.point[2] > 50 then
+                        assert(50 + (b.nameWidth or ns.UI.OPTION_NAME) <= b.desc.point[2], what .. ': name and description columns overlap')
+                    end
+                end
+                if b.name then assert(-b.name.point[3] + b.name:GetStringHeight() <= b.h, what .. ': name runs into the next row') end
+                y = y + b.h
+            end
+            assert(page.contentHeight == y and page.height == y + 8, what .. ' ' .. key .. ': page height ' .. tostring(page.height))
+        end
+    end
+    ns.UI:LayoutOptions(); checkPages('wide')
+    local toastRow, passiveRow = panel.sampleToast.row, panel.passive.row
+    assert(toastRow.desc.point[2] == ns.UI.OPTION_DESC_X and toastRow.y + toastRow.h == passiveRow.y, 'grade-up notice, then Passive tracking')
+    -- A long translation wraps: its row grows and Passive tracking moves down.
+    local short = toastRow.desc:GetText()
+    toastRow.desc:SetText(string.rep('A much longer translated description of this option. ', 4))
+    ns.UI:LayoutOptions(); checkPages('long text')
+    assert(toastRow.h > 30 and passiveRow.y == toastRow.y + toastRow.h, 'long description pushes the next row down')
+    -- A narrow page: the description moves under the name.
+    panel.options.width = 600
+    ns.UI:LayoutOptions(); checkPages('narrow')
+    assert(toastRow.desc.point[2] == 50 and -toastRow.desc.point[3] >= 22, 'description under the name')
+    toastRow.desc:SetText(short); panel.options.width = 1024
+    M.GetStringHeight = plainHeight
+    ns.UI:LayoutOptions()
     -- No timer code is left on the map overlay.
     local O = ns.MapOverlay
     for _, key in ipairs({'MarkKill', 'DrawTimers', 'DrawMiniTimers', 'ClearTimers', 'ActiveTimers', 'TimerText',

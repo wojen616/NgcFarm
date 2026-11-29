@@ -1687,6 +1687,7 @@ function R.Evaluate(farm, options)
     local w = row.grade.weight
     if valued < row.routeKills * .5 then w = 1 end            -- mostly unknown mobs: the recording only
     row.perHour = row.modelPerHour and (w * row.recordedPerHour + (1 - w) * row.modelPerHour) or row.recordedPerHour
+    row.recordedShare = row.modelPerHour and w or 1            -- display only: the recording's share of perHour
     row.total, row.score = row.perHour, row.perHour
     row.spawnCount = #(farm.spawns or R.SpawnPoints(farm.kills))
     return row

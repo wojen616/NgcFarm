@@ -88,7 +88,7 @@ function W.CheckIdle(t)
     if Session.Invalidate then Session.Invalidate() end
     -- Passive tracking pauses quietly (no chat line every time you stand in town).
     if not s.passive then
-        say(string.format('session paused after %d min without kills or loot (that time is not counted). Fight or loot to go on.', W.IdleMinutes()))
+        say(string.format('session paused after %d min without kills or loot (that time is not counted). Fight to go on.', W.IdleMinutes()))
     end
     if ns.SessionHUD then ns.SessionHUD:Refresh() end
     return true

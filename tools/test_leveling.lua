@@ -231,9 +231,11 @@ test('session window collapses to a bar with the total and a hover card', functi
     f.collapse.scripts.OnClick()
     assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
     assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
-    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip'}) do
+    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'startStop', 'stop', 'reset', 'grip'}) do
         assert(not f[key]:IsShown(), key .. ' hidden in the bar')
     end
+    for _, h in ipairs(f.hovers) do assert(not h:IsShown(), h.key .. ' hover area hidden in the bar') end
+    assert(f.head:IsShown(), 'the header keeps its tooltip in the bar')
     assert(f.brand:IsShown() and f.brand.point[1] == 'TOPLEFT' and f.bar.point[1] == 'TOPLEFT' and f.bar.point[3] < f.brand.point[3],
         'two lines: title, then total and kills')
     assert(f.height <= 60 and f.height < fullHeight, tostring(f.height))
@@ -366,7 +368,7 @@ test('session window shows bags, crowding and auto-pause', function()
     W.ResetCrowd(); NgcFarmDB.crowdCheck = nil
     clock = clock + 400; assert(W.CheckIdle(clock))
     f.scripts.OnUpdate(f, 1)
-    assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight or loot', 1, true))
+    assert(f.state:GetText():find('Auto-paused', 1, true) and f.watch:GetText():find('fight to go on', 1, true))
     SlashCmdList.NGCFARM('stop')
     C_Container = nil; NgcFarmDB.bagCheck = nil
 end)

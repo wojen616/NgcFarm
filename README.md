@@ -108,6 +108,25 @@ you are really making while you farm.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
 
+**Reading the numbers** (the window keeps them short; the details are here and in tooltips)
+- **Est. / hour** of a custom farm: the value of the listed items per recorded hour at current
+  prices (coins are separate, under Kills / hour). It blends your recording with the database loot
+  tables of the same mobs at your kill rate; the recording's share follows the sample grade (gold
+  85%, silver 65%, bronze 45%, poor 25%), or 100% when the database knows under half of the kills.
+  The card's tooltip shows the real share and, only when there are some, the removed items.
+- **Sample** grades: gold 150+ kills and 45+ min, silver 75 and 20, bronze 30 and 10, otherwise
+  poor. The card's tooltip shows the next grade with your kills and minutes against its needs.
+- **Points on the map**: kills and sightings of one mob within 15 yd are one point; a sighting is
+  where you stood when its nameplate appeared, so points are approximate, not confirmed spawns.
+- **Drop chances** (line over the loot table): corpses that had the item / corpses observed; under
+  20 observed corpses it is marked as a small sample.
+- **Session window**: Total = coins looted + items at current prices; a `*` beside Gold/h means
+  items without a price (they add nothing) or outdated AH prices (over 48 h); hover Gold/h.
+- **While you farm**: auto-pause after the set minutes without kills, loot or combat (the idle time
+  is not counted) and only entering combat resumes it; bag space projects the loot rate of the last
+  15 minutes; players nearby counts nameplates of the last minute and mobs tapped by others in the
+  last 5 minutes. The AH cut defaults to 5% (also `/ngc fee PERCENT`).
+
 **Kill counts on nameplates** (Options → Your data → *Show kill counts on nameplates*, on by default)
 - `K: 5` beside an enemy NPC's nameplate (`K: 0` for one you have no recorded kills of): your
   kills of that NPC on this character, in and out of sessions (your or your pet's kills that you

@@ -102,13 +102,23 @@ end
 
 -- farmID (custom farms): a red X on each item takes it off that farm's list; emptyText: shown
 -- when no item is listed.
-function UI:FillGroup(group,details,section,total,y,perLoop,unit,farmID,emptyText)
+-- sample: {text=, title=, lines=} a short line under the title with its own tooltip.
+function UI:FillGroup(group,details,section,total,y,perLoop,unit,farmID,emptyText,sample)
     unit=unit or (perLoop and 'loop' or 'kill')
     group:Show();place(group,0,y)
+    local top=0
+    if sample and group.sample then
+        group.sample:Show();group.sample:SetText(sample.text);place(group.sample,0,25)
+        local w=try(group.sample,'GetStringWidth')
+        group.sampleHover:SetSize(math.min(638,math.max(40,(type(w)=='number' and w or 300)+4)),16)
+        group.sampleHover.title,group.sampleHover.lines=sample.title,sample.lines
+        group.sampleHover:Show();top=20
+    elseif group.sample then group.sample:Hide();group.sampleHover:Hide() end
+    if group.columns then place(group.columns,0,29+top) end
     group.total:SetText(money(total)..' / '..unit)
     group.rateHeader:SetText(perLoop and ('QTY / '..unit:upper()) or 'DROP')
     group.valueHeader:SetText('VALUE / '..unit:upper())
-    local count,offset=0,59
+    local count,offset=0,59+top
     for _,d in ipairs(details) do
         if d.section==section then
             count=count+1
@@ -290,11 +300,18 @@ local function slider(parent,x,y,width,minValue,maxValue,step)
 end
 UI.Slider=slider
 
+-- Title + short lines. A line {text, warn=true} is a warning (the only other colour).
+UI.TIP_TEXT,UI.TIP_WARN={1,1,1},{1,.77,.44}
 tooltip = function(self,title,lines)
     GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:SetText(title)
-    for _,line in ipairs(lines) do GameTooltip:AddLine(line,1,1,1,true) end
+    for _,line in ipairs(lines) do
+        local text,color=line,UI.TIP_TEXT
+        if type(line)=='table' then text,color=line[1],line.warn and UI.TIP_WARN or UI.TIP_TEXT end
+        GameTooltip:AddLine(text,color[1],color[2],color[3],true)
+    end
     GameTooltip:Show()
 end
+UI.Tooltip=function(...) return tooltip(...) end
 
 function UI:CopyMobLink(spot)
     if not spot then return end
@@ -822,53 +839,151 @@ function UI:SelectTab(name)
 end
 
 -- Options tab: every setting in one place (saved in NgcFarmDB).
+-- Options layout: every page is a list of blocks (headings, setting rows, notes, rows of
+-- controls) stacked by their measured height, so a row that wraps pushes the next one down.
+-- A setting row: switch and name on the left, one short description beside it on a wide page
+-- (under the name on a narrow one); details are in the row's tooltip. Redone when the texts,
+-- the page or the size change - never per frame.
+UI.OPTION_WIDE=760                        -- page width from which descriptions get their own column
+UI.OPTION_NAME,UI.OPTION_DESC_X=280,338   -- name column width, description column (from the switch)
+UI.OPTION_ROW_GAP,UI.OPTION_HEADING_GAP=8,14
+
+-- Height of a font string at a width (wrapped), never less than its font size.
+local function textHeight(fs,width)
+    if width then fs:SetWidth(width) end
+    try(fs,'SetHeight',0)
+    local h=try(fs,'GetStringHeight')
+    local _,size=try(fs,'GetFont')
+    size=type(size)=='number' and size or 12
+    if type(h)~='number' or h<size then h=size end
+    try(fs,'SetHeight',h+1)
+    return h
+end
+UI.TextHeight=textHeight
+
+function UI:LayoutOptions()
+    if not panel or not panel.optionPages then return end
+    local width=math.max(320,(try(panel.options,'GetWidth') or 1024)-44)
+    for _,page in pairs(panel.optionPages) do
+        local y=14
+        for i,b in ipairs(page.blocks) do
+            b.first=(i==1)
+            place(b,22,y)
+            local h=math.floor(b.measure(width)+.5)
+            b:SetSize(width,h);b.y,b.h=y,h
+            y=y+h
+        end
+        page:SetHeight(y+8)                 -- the page is as tall as its content
+        page.contentHeight=y
+    end
+end
+
 function UI:CreateOptions()
     local o=CreateFrame('Frame',nil,panel.body);o:SetPoint('TOPLEFT',8,-76);o:SetSize(1024,662)
     o:SetFrameLevel(panel:GetFrameLevel()+50);o:EnableMouse(true)
     local cover=o:CreateTexture(nil,'BACKGROUND');cover:SetAllPoints();cover:SetColorTexture(THEME.bg[1],THEME.bg[2],THEME.bg[3],1)
     panel.options=o
-    -- Sub-pages: Prices, Map, Session, Your data. Each page is shifted up so that its first
-    -- heading sits right under the page buttons (the widgets keep their layout coordinates).
+    -- Sub-pages: Prices, Map, Session, Your data, right under the page buttons.
     local root=o
     panel.optionPages,panel.optionTabs={},{}
-    for i,entry in ipairs({{'prices','Prices & results',14},{'map','Map',262},{'session','Session',584},{'data','Your data',390}}) do
-        local page=CreateFrame('Frame',nil,root);page:SetSize(1024,1400)
-        page:SetPoint('TOPLEFT',root,'TOPLEFT',0,entry[3]-58)
+    for i,entry in ipairs({{'prices','Prices & results'},{'map','Map'},{'session','Session'},{'data','Your data'}}) do
+        local page=CreateFrame('Frame',nil,root);page:SetSize(1024,600);page.blocks={}
+        page:SetPoint('TOPLEFT',root,'TOPLEFT',0,-44)
         panel.optionPages[entry[1]]=page
         panel.optionTabs[entry[1]]=button(root,entry[2],22+(i-1)*150,-8,144,function() UI:ShowOptionsPage(entry[1]) end)
     end
-    local function heading(text,y)
-        local l=label(o,text,22,y,600,12);l:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
-        local rule=o:CreateTexture(nil,'ARTWORK');rule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
-        rule:SetPoint('TOPLEFT',22,y-17);rule:SetSize(980,1)
-        return l
+    root:SetScript('OnShow',function() UI:LayoutOptions() end)
+    root:SetScript('OnSizeChanged',function() UI:LayoutOptions() end)
+    try(root,'RegisterEvent','UI_SCALE_CHANGED');try(root,'RegisterEvent','DISPLAY_SIZE_CHANGED')
+    root:SetScript('OnEvent',function(self) if self:IsShown() then UI:LayoutOptions() end end)
+    local page
+    local function block(measure)
+        local b=CreateFrame('Frame',nil,page);b:SetSize(980,20);b.measure=measure
+        page.blocks[#page.blocks+1]=b
+        return b
     end
-    local function note(text,x,y,width) local l=label(o,text,x,y,width or 900,12);l:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3]);return l end
-    local function check(key,text,y,desc,onClick)
-        local c=toggle(o,22,y-2)
-        label(o,text,72,y-4,280,14);note(desc,360,y-5,620)
+    -- A row of controls with a fixed height (widgets placed inside it).
+    local function controls(height) return block(function() return height end) end
+    local function heading(text)
+        local b
+        b=block(function() local top=b.first and 0 or UI.OPTION_HEADING_GAP;place(b.label,0,top);place(b.rule,0,top+17);return top+26 end)
+        b.label=label(b,text,0,0,600,12);b.label:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+        b.rule=b:CreateTexture(nil,'ARTWORK');b.rule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1);b.rule:SetSize(980,1)
+        return b
+    end
+    local function dim(l) l:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3]);return l end
+    -- A note line of its own (dynamic text, e.g. the price sources): wraps, pushes what follows.
+    local function note(x)
+        local b
+        b=block(function(width) local text=b.note:GetText() or '';if text=='' then return 0 end;return textHeight(b.note,width-x)+UI.OPTION_ROW_GAP end)
+        b.note=dim(label(b,'',x,0,900,12))
+        return b.note
+    end
+    -- key: panel[key] is the switch; desc: one short sentence; tip: {lines} for the tooltip of the
+    -- switch and its name; nameWidth: narrower name (controls beside it).
+    local function check(key,text,desc,onClick,tip,nameWidth)
+        local row
+        row=block(function(width)
+            local nameW=row.nameWidth or UI.OPTION_NAME
+            local nameH=textHeight(row.name,nameW)
+            local h=math.max(22,4+nameH)
+            if row.desc:GetText()~='' then
+                if width>=UI.OPTION_WIDE then
+                    place(row.desc,UI.OPTION_DESC_X,5)
+                    h=math.max(h,5+textHeight(row.desc,width-UI.OPTION_DESC_X))
+                else                                        -- narrow: the description under the name
+                    local top=math.max(22,4+nameH)+1
+                    place(row.desc,50,top)
+                    h=top+textHeight(row.desc,width-50)
+                end
+            end
+            row.hover:SetSize(nameW,math.max(20,nameH+4))
+            return h+UI.OPTION_ROW_GAP
+        end)
+        row.nameWidth=nameWidth
+        local c=toggle(row,0,-2)
+        row.name=label(row,text,50,-4,nameWidth or UI.OPTION_NAME,14)
+        row.desc=dim(label(row,desc or '',UI.OPTION_DESC_X,-5,620,12))
         local handler=onClick or function()
             panel.selected=nil;panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
         end
         c:SetScript('OnClick',function(_,...) c:Paint();return handler(c,...) end)
-        panel[key]=c;return c
+        -- Tooltip over the switch and its name (the description stays out of it).
+        row.hover=CreateFrame('Frame',nil,row);row.hover:SetPoint('TOPLEFT',50,-2);row.hover:SetSize(nameWidth or UI.OPTION_NAME,20)
+        if tip then
+            local function enter(self) tooltip(self,text,tip) end
+            local function leave() GameTooltip:Hide() end
+            c:SetScript('OnEnter',enter);c:SetScript('OnLeave',leave)
+            row.hover:EnableMouse(true);row.hover:SetScript('OnEnter',enter);row.hover:SetScript('OnLeave',leave)
+            if row.hover.SetMouseClickEnabled then pcall(row.hover.SetMouseClickEnabled,row.hover,false) end
+        end
+        c.row=row
+        panel[key]=c;panel[key..'Hover']=row.hover
+        return c,row
     end
+    local function refreshHUD() if ns.SessionHUD then ns.SessionHUD:Refresh() end end
 
-    o=panel.optionPages.prices
-    heading('PRICES',-14)
-    label(o,'AH price source',22,-44,200,14)
+    page=panel.optionPages.prices
+    heading('PRICES')
+    local sources=controls(34)
+    label(sources,'AH price source',0,-6,200,14)
     panel.sourceButtons={}
+    local SOURCE_TIPS={blackthornes='Also uses the imported price snapshot.',auctionator='Price ages are in whole days.',tsm='Uses the TSM desktop app data.'}
     for i,source in ipairs(ns.Prices.SOURCES) do
-        local b=button(o,ns.Prices.SOURCE_NAMES[source],230+(i-1)*164,-38,156,function()
+        local b=button(sources,ns.Prices.SOURCE_NAMES[source],208+(i-1)*164,0,156,function()
             NgcFarmDB.priceSource=source
             ns.Prices.InvalidateStatus();if ns.Session then ns.Session.Invalidate() end
             if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
             UI.dirty=true;UI:RefreshOptions()
         end)
+        if SOURCE_TIPS[source] then
+            b:SetScript('OnEnter',function(self) tooltip(self,ns.Prices.SOURCE_NAMES[source],{SOURCE_TIPS[source]}) end)
+            b:SetScript('OnLeave',function() GameTooltip:Hide() end)
+        end
         panel.sourceButtons[source]=b
     end
     -- TSM: which AuctionDB price to use (click cycles through the presets).
-    panel.tsmPriceButton=button(o,'TSM price: DBMarket',730,-38,200,function()
+    panel.tsmPriceButton=button(sources,'TSM price: DBMarket',708,0,200,function()
         local list,key=ns.Prices.TSM_PRICES,ns.Prices.TSMPrice()
         local nextKey=list[1]
         for i,k in ipairs(list) do if k==key then nextKey=list[i%#list+1] end end
@@ -877,12 +992,13 @@ function UI:CreateOptions()
         if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
         UI.dirty=true;UI:RefreshOptions()
     end)
-    panel.tsmPriceButton:SetScript('OnEnter',function(self) tooltip(self,'TSM price source',{'DBMarket: market value (default)','DBMinBuyout: current lowest buyout','DBRecent: recent market value','DBRegionMarketAvg: region average','Data comes from the TSM desktop app (TSM_AppHelper).'}) end)
+    panel.tsmPriceButton:SetScript('OnEnter',function(self) tooltip(self,'TSM price source',{'Click to switch: DBMarket (default), DBMinBuyout, DBRecent or DBRegionMarketAvg.'}) end)
     panel.tsmPriceButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    panel.sourceNote=note('',22,-72,980)
-    label(o,'Auction House cut',22,-102,200,14)
-    panel.fee=edit(o,230,-98,50);panel.fee:SetMaxLetters(3)
-    label(o,'%',286,-102,20,14)
+    panel.sourceNote=note(0)
+    local feeRow=controls(30)
+    label(feeRow,'Auction House cut',0,-4,200,14)
+    panel.fee=edit(feeRow,208,0,50);panel.fee:SetMaxLetters(3)
+    label(feeRow,'%',264,-4,20,14)
     local function applyFee(self)
         local percent=tonumber(self:GetText())
         if percent and percent>=0 and percent<=100 then NgcFarmDB.fee=percent/100;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end
@@ -890,80 +1006,78 @@ function UI:CreateOptions()
     end
     panel.fee:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyFee(self) end)
     panel.fee:SetScript('OnEditFocusLost',applyFee)
-    note('Deducted from AH prices (default 5%). Also: /ngc fee PERCENT.',310,-103,600)
-    check('vendor','Vendor prices only',-128,'Value everything at vendor sell prices (ignores the AH).')
+    dim(label(feeRow,'Deducted from AH prices.',288,-5,600,12))
+    check('vendor','Vendor prices only','Value items at vendor sell prices.')
 
-    heading('RESULTS',-172)
-    check('fallback','Price fallback',-228,'An item your price source has no price for takes the next source that has one: TSM, then Auctionator, then Blackthornes TS; vendor price last.',
-        function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end)
-    check('locked','Show unavailable',-198,'Also list spots and routes you cannot use yet, with the reason.')
+    heading('RESULTS')
+    check('locked','Show unavailable','Also list farms you cannot use yet.',nil,{'Each shows why it is unavailable.'})
+    check('fallback','Price fallback','Use another price source when the chosen one has no price.',
+        function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end,
+        {'Order: TradeSkillMaster, Auctionator, Blackthornes TS, then the vendor price.'})
 
-    o=panel.optionPages.map
-    heading('MAP DRAWING',-262)
-    check('map','World map / OpenMap',-288,'Shade the farm area: about 10 m around each spawn of the selected farm (Extended Farm) or of the example NPC (Single Mob). Also in OpenMap\'s menu.',
-        function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end)
-    check('minimap','Minimap',-318,'Shade the same farm area around you on the minimap while you move.',
+    page=panel.optionPages.map
+    heading('MAP DRAWING')
+    check('map','World map / OpenMap','Shade the selected farm\'s area on the world map.',
+        function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end,
+        {'Also in OpenMap\'s menu. The area comes from database spawns, not live mobs.'})
+    check('minimap','Minimap','Shade the same area on the minimap.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetMinimapEnabled(self:GetChecked()) end end)
-    label(o,'Circle radius',52,-352,170,14)
-    panel.areaYards=edit(o,230,-348,50);panel.areaYards:SetMaxLetters(3)
-    label(o,'yd',286,-352,30,14)
+    local shape=controls(30)
+    label(shape,'Circle radius',30,-6,170,14)
+    panel.areaYards=edit(shape,208,-2,50);panel.areaYards:SetMaxLetters(3)
+    label(shape,'yd',264,-6,30,14)
     local function applyRadius(self)
         if ns.MapOverlay then ns.MapOverlay:SetRadius(self:GetText()) end
         self:SetText(tostring(ns.MapOverlay and ns.MapOverlay.Radius() or 25))
     end
     panel.areaYards:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyRadius(self) end)
     panel.areaYards:SetScript('OnEditFocusLost',applyRadius)
-    label(o,'Style',330,-352,50,14)
+    label(shape,'Style',308,-6,50,14)
     panel.styleButtons={}
     for i,entry in ipairs({{'outline','Outline of the area'},{'circles','Circle per spawn'}}) do
-        local b=button(o,entry[2],382+(i-1)*170,-346,162,function()
+        local b=button(shape,entry[2],360+(i-1)*170,0,162,function()
             if ns.MapOverlay then ns.MapOverlay:SetStyle(entry[1]) end
             UI:RefreshOptions()
         end)
         b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{entry[1]=='circles' and 'A circle of the chosen radius around every spawn point.'
-            or 'One connected outline around all spawns of the farm, widened by the radius (default).',
-            'Spawns are a Classic baseline, not live mobs. /ngc map explains a missing drawing.'}) end)
+            or 'One outline around all spawns of the farm, widened by the radius (default).'}) end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.styleButtons[entry[1]]=b
     end
 
-    o=panel.optionPages.data
-    heading('YOUR DATA',-390)
-    check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
-        function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC).',
-        function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    panel.calibrationNote=note('',52,-476,940)
+    page=panel.optionPages.data
+    heading('YOUR DATA')
+    check('measuredKPH','Use my kill rate','Rank farms with the kill rate from your sessions.',
+        function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end,
+        {'Replaces the Kills/h you typed once your sessions have 20+ kills.'})
+    check('observedDrops','Use my drop rates','Blend your own drops into the database values.',
+        function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end,
+        {'Used from 5 kills of an NPC. The database values count as 10 kills.'})
+    panel.calibrationNote=note(50)
 
-    heading('EXPERIMENTAL',-510)
-    check('recording','Record custom farms',-536,'Shows a Rec button in the session window: it records the mobs you kill (spawn points), loot, coins and time; Stop saves a custom farm.',
+    heading('EXPERIMENTAL')
+    check('recording','Record custom farms','Show a Rec button in the session window.',
         function(self) NgcFarmDB.recording=self:GetChecked() and true or false
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
-            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    panel.recordingNote=note('',52,-560,940)
+            refreshHUD() end,
+        {'Rec records your kills, loot, coins and time; Stop saves them as a custom farm.','Saved farms are never deleted automatically.'})
+    panel.recordingNote=note(50)
 
-    heading('NAMEPLATES',-604)
-    check('killPlates','Show kill counts on nameplates',-630,'Show your recorded kills beside enemy nameplates.',
-        function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end)
-    do  -- Tooltip over the switch and its name (the summary below stays out of it).
-        local function enter(self) tooltip(self,'Show kill counts on nameplates',{'Counts are saved per character. Hiding the labels does not stop tracking.'}) end
-        local function leave() GameTooltip:Hide() end
-        panel.killPlates:SetScript('OnEnter',enter);panel.killPlates:SetScript('OnLeave',leave)
-        local hover=CreateFrame('Frame',nil,o);hover:SetPoint('TOPLEFT',72,-630);hover:SetSize(280,20)
-        hover:EnableMouse(true);hover:SetScript('OnEnter',enter);hover:SetScript('OnLeave',leave)
-        if hover.SetMouseClickEnabled then pcall(hover.SetMouseClickEnabled,hover,false) end
-        panel.killPlatesHover=hover
-    end
-    panel.killNote=note('',72,-656,600)
+    heading('NAMEPLATES')
+    check('killPlates','Show kill counts on nameplates','Show your recorded kills beside enemy nameplates.',
+        function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end,
+        {'K: your recorded kills of this NPC.','Counts are saved per character. Turning this off does not stop counting.'})
+    panel.killNote=note(50)
 
-    o=panel.optionPages.session
-    heading('SESSION WINDOW',-584)
-    label(o,'Font size',22,-610,90,14)
-    panel.hudFont=slider(o,110,-614,150,8,20,1)
-    panel.hudFontValue=label(o,'11 pt',270,-610,50,12)
-    label(o,'Opacity',340,-610,80,14)
-    panel.hudOpacity=slider(o,420,-614,150,20,100,5)
-    panel.hudOpacityValue=label(o,'95%',580,-610,50,12)
+    page=panel.optionPages.session
+    heading('SESSION WINDOW')
+    local look=controls(30)
+    label(look,'Font size',0,-2,90,14)
+    panel.hudFont=slider(look,88,-6,150,8,20,1)
+    panel.hudFontValue=label(look,'11 pt',248,-2,50,12)
+    label(look,'Opacity',318,-2,80,14)
+    panel.hudOpacity=slider(look,398,-6,150,20,100,5)
+    panel.hudOpacityValue=label(look,'95%',558,-2,50,12)
     panel.hudFont:SetScript('OnValueChanged',function(self,value)
         value=math.floor((tonumber(value) or 11)+.5)
         panel.hudFontValue:SetText(value..' pt')
@@ -974,22 +1088,23 @@ function UI:CreateOptions()
         panel.hudOpacityValue:SetText(value..'%')
         if not self.quiet and ns.SessionHUD then ns.SessionHUD:SetOpacity(value/100) end
     end)
-    panel.hudXP=toggle(o,650,-608)
+    panel.hudXP=toggle(look,628,0)
     panel.hudXP:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
     end)
-    label(o,'Show XP/h',698,-610,110,14)
-    panel.hudTotal=toggle(o,810,-608)
+    label(look,'Show XP/h',676,-2,110,14)
+    panel.hudTotal=toggle(look,788,0)
     panel.hudTotal:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
-    label(o,'Total only',858,-610,120,14)
+    label(look,'Total only',836,-2,120,14)
     -- Session automation and warnings (each off unless noted).
-    heading('WHILE YOU FARM',-650)
-    check('autoPause','Auto-pause when idle',-676,'No kills, loot or combat for this many minutes pauses the session; that idle time is not counted. Fighting resumes it. On by default.',
-        function(self) NgcFarmDB.autoPause=self:GetChecked() and true or false end)
-    panel.autoPauseMinutes=edit(o,250,-674,40);panel.autoPauseMinutes:SetMaxLetters(2)
-    label(o,'min',296,-680,40,14)
+    heading('WHILE YOU FARM')
+    local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity. Resume when combat starts.',
+        function(self) NgcFarmDB.autoPause=self:GetChecked() and true or false end,
+        {'No kills, loot or combat for the set minutes pauses the session. Idle time is not counted.'},170)
+    panel.autoPauseMinutes=edit(idleRow,228,0,40);panel.autoPauseMinutes:SetMaxLetters(2)
+    label(idleRow,'min',274,-4,40,14)
     local function applyIdle(self)
         local m=tonumber(self:GetText())
         if m and m>=1 and m<=30 then NgcFarmDB.autoPauseMinutes=math.floor(m) end
@@ -997,32 +1112,28 @@ function UI:CreateOptions()
     end
     panel.autoPauseMinutes:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyIdle(self) end)
     panel.autoPauseMinutes:SetScript('OnEditFocusLost',applyIdle)
-    check('autoStart','Auto-start in the chosen farm',-708,'Fighting inside the chosen farm starts a session.',
+    check('autoStart','Auto-start in the chosen farm','Start a session when you fight in the selected farm.',
         function(self) NgcFarmDB.autoStart=self:GetChecked() and true or false end)
-    check('bagCheck','Bag space',-738,'Free bag slots and when the bags will be full at the current loot rate (last 15 min), with a warning near full.',
+    check('bagCheck','Bag space','Show free bag slots and a full-bag warning.',
         function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
             if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
-            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    check('sampleToast','Show sample grade-up notice',-798,'While recording or farming a custom farm: a short notice at the top of the screen when its sample reaches a higher grade (Bronze, Silver, Gold), with the kills and time it needs. No sound. Off hides it at once; grades are not affected.',
-        function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end)
-    -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
-    -- a recording and the kill counts on nameplates go on.
-    check('passive','Passive tracking',-828,'Track session statistics when no farm or recording is active.',
-        function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
-            else NgcFarmDB.passive=self:GetChecked() and true or false end
-            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
-    do
-        local function enter(self) tooltip(self,'Passive tracking',{'Track session statistics when no farm or recording is active.'}) end
-        local function leave() GameTooltip:Hide() end
-        panel.passive:SetScript('OnEnter',enter);panel.passive:SetScript('OnLeave',leave)
-        local hover=CreateFrame('Frame',nil,o);hover:SetPoint('TOPLEFT',72,-828);hover:SetSize(280,20)
-        hover:EnableMouse(true);hover:SetScript('OnEnter',enter);hover:SetScript('OnLeave',leave)
-        if hover.SetMouseClickEnabled then pcall(hover.SetMouseClickEnabled,hover,false) end
-    end
-    check('crowdCheck','Players nearby',-768,'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.',
+            refreshHUD() end,
+        {'Also estimates when your bags will be full at the current loot rate.'})
+    check('crowdCheck','Players nearby','Show nearby activity and crowding.',
         function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
             if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
-            if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+            refreshHUD() end,
+        {'Counts other players and mobs tapped by others. When the farm is crowded, it suggests another one.'})
+    check('sampleToast','Show sample grade-up notice','Show a brief notice when your sample reaches a higher grade.',
+        function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end,
+        {'While recording or farming a custom farm. No sound.'})
+    -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
+    -- a recording and the kill counts on nameplates go on.
+    check('passive','Passive tracking','Track activity without an active farm or recording.',
+        function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
+            else NgcFarmDB.passive=self:GetChecked() and true or false end
+            refreshHUD() end,
+        {'Turning it off ends only the passive session. Farm sessions and recordings go on.'})
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.locked:SetChecked(NgcFarmDB.showLocked==true)
@@ -1049,6 +1160,7 @@ function UI:ShowOptionsPage(key)
     if not panel.optionPages or not panel.optionPages[key] then key='prices' end
     NgcFarmDB.optionsPage=key
     for k,page in pairs(panel.optionPages) do if k==key then page:Show() else page:Hide() end end
+    self:LayoutOptions()
     for k,b in pairs(panel.optionTabs) do
         b:SetText((k==key and '|cffd9a06b' or '|cffd0d0d0')..({prices='Prices & results',map='Map',session='Session',data='Your data'})[k]..'|r')
         UI.Skin(b,k==key and {.16,.11,.08,1} or THEME.control,k==key and {gold[1],gold[2],gold[3],1} or THEME.controlEdge)
@@ -1067,7 +1179,7 @@ function UI:RefreshOptions()
         local count,bytes=ns.Recorder.StoreStats()
         local saved=('Saved: %d custom farm%s (about %s).'):format(count,count==1 and '' or 's',ns.Recorder.SizeText(bytes))
         if count>ns.Recorder.WARN_FARMS then saved='|cffffd27a'..saved..' Many farms make login and /reload slower; delete the ones you do not need on the Custom tab.|r' end
-        panel.recordingNote:SetText('Grades: gold 150+ kills & 45+ min, silver 75 & 20, bronze 30 & 10, otherwise poor. '..saved..' Nothing is deleted automatically.')
+        panel.recordingNote:SetText(saved)
     end
     local current=ns.Prices.Source()
     for source,b in pairs(panel.sourceButtons) do
@@ -1079,7 +1191,7 @@ function UI:RefreshOptions()
     for _,source in ipairs(ns.Prices.SOURCES) do
         parts[#parts+1]=ns.Prices.SOURCE_NAMES[source]..': '..(ns.Prices.SourceAvailable(source) and '|cff8bd5abavailable|r' or '|cffff8a7anot loaded|r')
     end
-    panel.sourceNote:SetText(table.concat(parts,'   •   ')..'   |cff8f8f94(Blackthornes also uses the imported snapshot; Auctionator ages are in whole days; TSM uses its app data.)|r')
+    panel.sourceNote:SetText(table.concat(parts,'   •   '))
     if panel.tsmPriceButton then
         local key=ns.Prices.TSMPrice()
         panel.tsmPriceButton:SetText('TSM price: '..ns.Prices.TSM_PRICE_NAMES[key])
@@ -1112,10 +1224,11 @@ function UI:RefreshOptions()
         for _,o in pairs(type(NgcFarmDB.observed)=='table' and NgcFarmDB.observed or {}) do
             if type(o)=='table' then npcs=npcs+1;kills=kills+(tonumber(o.kills) or 0) end
         end
-        panel.calibrationNote:SetText(string.format('Measured: %s base (fight + loot + Skinning), %s in Single Mob sessions — %d sessions, %d kills.   Drops seen: %d kills of %d NPC types.',
+        panel.calibrationNote:SetText(string.format('Measured: %s, %s in Single Mob (%d sessions, %d kills). Drops seen: %d kills of %d NPC types.',
             c.base and string.format('%.0f kills/h',c.base) or 'not enough data',c.single and string.format('%.0f kills/h',c.single) or 'not enough data',
             c.sessions,c.kills,kills,npcs))
     end
+    self:LayoutOptions()                 -- the notes above may have changed height
 end
 
 function UI:Profile()
@@ -1189,17 +1302,76 @@ function UI:FillMembers(row,y)
 end
 
 
--- What the drop chances of a custom farm are based on (and since when).
-function UI.DropScopeText(f,row)
-    local t=ns.Recorder.DropTotals(f.drop)
+-- Drop chances of a custom farm: a short line over the loot table, what they are based on
+-- (and their limits) in its tooltip.
+function UI.DropSample(f,row)
+    local R=ns.Recorder
     if not f.drop then
-        return '|cff9a9aa0My drop chances: not available - this farm was recorded before NgcFarm 2.12 (its '..(row.routeKills or 0)
-            ..' kills have no loot observations). Continue recording to collect them from now on.|r'
+        return {text='Drop chances: not recorded for this farm',title='Drop chances',
+            lines={'This farm was recorded without loot observations. Continue recording to collect them.'}}
     end
-    local text=string.format('My drop chances: %d corpses observed%s since %s%s.',t.obs,t.empty>0 and (' ('..t.empty..' with nothing to loot)') or '',stamp(f.drop.since or 0),
-        t.group>0 and ('; '..t.group..' opened in a group are not counted') or '')
-    if t.kills<(row.routeKills or 0) then text=text..string.format(' %d earlier kills have no loot observations.',(row.routeKills or 0)-t.kills) end
-    return '|cff9a9aa0'..text..' Your own sample, not the official drop rate.|r'
+    local t=R.DropTotals(f.drop)
+    local small=t.obs<(R.SMALL_SAMPLE or 20)
+    local lines={'Share of the corpses you looted that had the item. Your own sample, not the official drop rate.'}
+    if small then lines[#lines+1]={'Small sample: under '..(R.SMALL_SAMPLE or 20)..' corpses, a rough hint only.',warn=true} end
+    if t.empty>0 then lines[#lines+1]=t.empty..' of them had nothing to loot.' end
+    if t.group>0 then lines[#lines+1]=t.group..' corpses opened in a group are not counted.' end
+    local missing=(row.routeKills or 0)-t.kills
+    if missing>0 then lines[#lines+1]=string.format('%d earlier kills have no loot observations (observed since %s).',missing,stamp(f.drop.since or 0)) end
+    return {text=string.format('Drop chances: %d corpse%s observed',t.obs,t.obs==1 and '' or 's')..(small and '  •  |cffffc470small sample|r' or ''),
+        title='Drop chances',lines=lines}
+end
+
+-- Tooltip of the map points (custom farm details).
+function UI.MapPointLines()
+    return {string.format('Places where you killed or saw these mobs. Kills and sightings within %d yd count as one point.',ns.Recorder.SPAWN_MERGE),
+        'A sighting is where you stood when the nameplate appeared, so points are approximate.'}
+end
+
+-- The cards grow with their longest caption (a long translation wraps inside the card instead
+-- of running out of it); returns the height of the row of cards.
+function UI:FitCards()
+    local h=78
+    for _,card in ipairs(panel.cards) do
+        h=math.max(h,57+textHeight(card.caption,180)+9)
+    end
+    for _,card in ipairs(panel.cards) do card:SetHeight(h) end
+    panel.stats:SetHeight(h)
+    return h
+end
+
+-- Tooltips of the three cards of a custom farm (values from the row and the grade table).
+function UI.CustomCardTips(row,f,live)
+    local R=ns.Recorder
+    local share=row.recordedShare or 1
+    local est={'Value of the items per hour at current prices. Coins are not included.'}
+    if row.modelPerHour and share<1 then
+        est[#est+1]=string.format('Your recording %d%%, loot tables %d%% (database drops of these mobs at your kill rate).',
+            math.floor(share*100+.5),math.floor((1-share)*100+.5))
+    else est[#est+1]='From your recording only.' end
+    if (row.excludedCount or 0)>0 then
+        est[#est+1]=string.format('%d removed item%s left out (recorded loot with %s: %s/h).',row.excludedCount,row.excludedCount==1 and '' or 's',
+            row.excludedCount==1 and 'it' or 'them',money(row.allRecordedPerHour or 0))
+    end
+    if (row.missing or 0)>0 then est[#est+1]={row.missing..' item'..(row.missing==1 and '' or 's')..' without a price add nothing.',warn=true} end
+    local hours=math.max(f.seconds or 0,60)/3600
+    local kph={'Your kills divided by the recorded time.'}
+    if (row.coinsPerHour or 0)>0 then kph[#kph+1]='Coins: '..money(row.coinsPerHour)..'/h' end
+    local kills=live and (live.saved+live.session) or row.routeKills or 0
+    local seconds=(f.seconds or 0)+(live and live.seconds or 0)
+    local grade=live and R.Grade(kills,seconds) or row.grade
+    local nextGrade=R.NextGrade and R.NextGrade(grade)
+    local sample
+    if nextGrade then
+        sample={'Next: '..nextGrade.name,string.format('Kills: %d / %d',kills,nextGrade.kills),
+            string.format('Time: %d / %d min',math.floor(seconds/60),nextGrade.minutes),
+            'A higher grade gives your recording more weight in the estimate.'}
+    else sample={'Highest grade reached.','The estimate relies mostly on your recording.'} end
+    return {
+        function(self) tooltip(self,'Est. / hour',est) end,
+        function(self) tooltip(self,'Kills / hour',kph) end,
+        function(self) tooltip(self,'Sample: '..grade.name,sample) end,
+    }
 end
 
 -- A recorded custom farm: what was actually killed and looted, valued at current prices.
@@ -1208,9 +1380,16 @@ function UI:CustomDetails(row)
     self:ShowWaypoint(row)
     panel.routeTitle:Show()
     local y=flow(panel.routeTitle,ns.Recorder.GradeIcon(row.grade,18)..' '..f.name..' • custom farm (recorded)',0,2)+10
+    panel.detail:SetWidth(430)
+    local detailY=y
     y=flow(panel.detail,(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h'
-        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen   •   %d spawn points',#row.members,row.routeKills,row.seenCount or 0,row.spawnCount or 0)
+        ..string.format('\n%d NPC types   •   %d kills   •   %d mobs seen',#row.members,row.routeKills,row.seenCount or 0)
         ..((f.removedNPCs and #f.removedNPCs>0) and ('\nRemoved: '..table.concat(f.removedNPCs,', ')) or ''),0,y)+10
+    -- Points drawn on the map: a short count at the right, how they are made in its tooltip.
+    panel.mapPoints:Show();panel.mapPointsHover:Show();place(panel.mapPoints,438,detailY+2)
+    panel.mapPoints:SetText(string.format('%d point%s on the map',row.spawnCount or 0,(row.spawnCount or 0)==1 and '' or 's'))
+    local w=try(panel.mapPoints,'GetStringWidth')
+    panel.mapPointsHover:SetSize(math.min(204,math.max(40,(type(w)=='number' and w or 200)+4)),18)
     -- Farm name: edit and press Enter (or Rename).
     local box=panel.customName
     box:Show();place(box,0,y);box.farmID=f.id
@@ -1218,9 +1397,12 @@ function UI:CustomDetails(row)
     y=y+38
     panel.stats:Show();place(panel.stats,0,y)
     local cards=panel.cards
-    cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour))
-    cards[1].caption:SetText('recorded '..money(row.recordedPerHour)..(row.modelPerHour and ('  •  model '..money(row.modelPerHour)) or ''))
-    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour));cards[2].caption:SetText(thousands(row.xpPerHour)..' XP/h  •  coins '..money(row.coinsPerHour or 0)..'/h')
+    -- Main value, one short caption each; the details are in the cards' tooltips.
+    local share=row.recordedShare or 1
+    cards[1].title:SetText('EST. / HOUR');cards[1].value:SetText(money(row.perHour)..((row.missing or 0)>0 and ' |cffffc470*|r' or ''))
+    cards[1].caption:SetText((row.modelPerHour and share<1) and 'Recording + loot tables' or 'From your recording')
+    cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour))
+    cards[2].caption:SetText((row.xpPerHour or 0)>0 and (thousands(row.xpPerHour)..' XP/h') or ((row.coinsPerHour or 0)>0 and ('coins '..money(row.coinsPerHour)..'/h') or ''))
     cards[3].title:SetText('SAMPLE');cards[3].value:SetText(ns.Recorder.GradeIcon(row.grade,16)..' '..row.grade.name)
     cards[3].caption:SetText(row.routeKills..' kills  •  '..math.floor((f.seconds or 0)/60)..' min')
     -- The active farm: saved + this session (added by itself when the session ends).
@@ -1228,28 +1410,15 @@ function UI:CustomDetails(row)
     if live then
         local g=ns.Recorder.Grade(live.saved+live.session,(f.seconds or 0)+(live.seconds or 0))
         cards[3].value:SetText(ns.Recorder.GradeIcon(g,16)..' '..g.name)
-        cards[3].caption:SetText(string.format('%d saved + %d this session = %d kills',live.saved,live.session,live.saved+live.session))
+        cards[3].caption:SetText(string.format('%d kills  •  %d min',live.saved+live.session,math.floor(((f.seconds or 0)+(live.seconds or 0))/60)))
     end
-    y=y+91
-    panel.availability:Show()
-    local next
-    for i,g in ipairs(ns.Recorder.GRADES) do if g==row.grade and i>1 then next=ns.Recorder.GRADES[i-1] end end
-    local removedText=''
-    if (row.excludedCount or 0)>0 then
-        local hours=math.max(f.seconds or 0,60)/3600
-        removedText=string.format('\nListed items only: %d item%s removed from this farm\'s list are left out of the estimate and the item list (recorded loot %s/h with them, %s/h listed). What you received, kills and drop statistics keep every item.',
-            row.excludedCount,row.excludedCount==1 and ' is' or 's are',money(row.allRecordedPerHour or 0),money(row.recordedPerHour or 0))
-        if hours<=0 then removedText='' end
-    end
-    y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
-        math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
-        ..removedText
-        ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
-        ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE)
-        ..'\n'..UI.DropScopeText(f,row),0,y)+8
+    local tips=UI.CustomCardTips(row,f,live)
+    for i=1,3 do cards[i].tip=tips[i] end
+    y=y+UI:FitCards()+13
+    -- Only what applies to this farm's data right now.
     local warnings={}
-    if row.missing>0 then warnings[#warnings+1]='Incomplete total: missing prices for '..row.missing..' items.' end
-    if row.stale>0 then warnings[#warnings+1]='Outdated AH prices: '..row.stale..' items.' end
+    if row.missing>0 then warnings[#warnings+1]='No price for '..row.missing..' item'..(row.missing==1 and '' or 's')..': the estimate is incomplete.' end
+    if row.stale>0 then warnings[#warnings+1]='Outdated AH price for '..row.stale..' item'..(row.stale==1 and '' or 's')..'.' end
     if #warnings>0 then panel.warnings:Show();y=flow(panel.warnings,table.concat(warnings,'\n'),0,y)+10 end
     if #row.members>0 then y=self:FillMembers(row,y) end
     panel.split:Show()
@@ -1267,10 +1436,9 @@ function UI:CustomDetails(row)
     lootGroup.title:SetText('Loot  |cff8f8f94'..#row.details..' item'..(#row.details==1 and '' or 's')..' listed'
         ..((row.excludedCount or 0)>0 and ('  •  '..row.excludedCount..' removed') or '')..'|r')
     y=self:FillGroup(lootGroup,row.details,'loot',row.loot,y,true,'hour',f.id,
-        (row.excludedCount or 0)>0 and 'No items on this farm\'s list: every item was removed. Restore them under Removed items.' or 'No items recorded on this farm.')
+        (row.excludedCount or 0)>0 and 'No items on this farm\'s list: every item was removed. Restore them under Removed items.' or 'No items recorded on this farm.',
+        UI.DropSample(f,row))
     y=self:FillRemoved(row,y)
-    panel.spotNote:Show()
-    y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
     panel.customExport:Show();place(panel.customExport,230,y);panel.customExport.farmID=f.id
     local Rec=ns.Recorder
@@ -1288,7 +1456,8 @@ end
 function UI:Details(row,emptyMessage)
     if ns.MapOverlay then ns.MapOverlay:SetRow(row) end
     for _,widget in ipairs(panel.detailWidgets) do widget:Hide() end
-    panel.detail:Show()
+    panel.detail:Show();panel.detail:SetWidth(638)
+    for _,card in ipairs(panel.cards) do card.tip=nil end
     if row and row.custom then return self:CustomDetails(row) end
     if not row then
         UI.tooltipCell=nil;GameTooltip:Hide()
@@ -1321,8 +1490,8 @@ function UI:Details(row,emptyMessage)
     panel.cards[3].value:SetText(perLoop and string.format('%d spawns',row.routeKills or 0) or string.format('%.1f pts',row.score))
     panel.cards[1].caption:SetText(perLoop and tostring(row.routeKills or 0)..' locations / loop' or (row.noSkinning and 'Loot only' or 'Loot + Skinning'))
     panel.cards[2].caption:SetText(perLoop and 'Includes travel + waiting' or panel.kph:GetText()..' kills/h • '..(panel.kphMeasured and 'measured' or 'estimate'))
-    panel.cards[3].caption:SetText(perLoop and string.format('%d NPC types • drawn on the map',#(row.members or {})) or string.format('Spawn weight: %.0f%%',row.spawnWeight*100))
-    y=y+91
+    panel.cards[3].caption:SetText(perLoop and string.format('%d NPC types on the map',#(row.members or {})) or string.format('Spawn weight: %.0f%%',row.spawnWeight*100))
+    y=y+UI:FitCards()+13
 
     local availability
     if perLoop then
@@ -1822,9 +1991,20 @@ function UI:CreatePanel()
         card.title=label(card,title,12,-10,180,12);card.title:SetTextColor(.58,.58,.6)
         card.value=label(card,'',12,-31,180,19);card.value:SetTextColor(.95,.95,.95)
         card.caption=label(card,'',12,-57,180,12)
+        -- card.tip(card): the card's own tooltip (custom farms); nil = none.
+        card:EnableMouse(true)
+        card:SetScript('OnEnter',function(self) if self.tip then self.tip(self) end end)
+        card:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.cards[i]=card
     end
     panel.availability=label(panel.content,'',0,0,638,13)
+    -- Custom farm: the number of points drawn on the map, explained in its tooltip.
+    panel.mapPoints=label(panel.content,'',0,0,200,13);panel.mapPoints:SetJustifyH('RIGHT')
+    panel.mapPoints:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3]);try(panel.mapPoints,'SetWordWrap',false)
+    panel.mapPointsHover=CreateFrame('Frame',nil,panel.content);panel.mapPointsHover:SetSize(200,18)
+    panel.mapPointsHover:SetPoint('TOPRIGHT',panel.mapPoints,'TOPRIGHT',2,2);panel.mapPointsHover:EnableMouse(true)
+    panel.mapPointsHover:SetScript('OnEnter',function(self) tooltip(self,'Map points',UI.MapPointLines()) end)
+    panel.mapPointsHover:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.warnings=label(panel.content,'',0,0,638,14);panel.warnings:SetTextColor(1,.70,.48)
     panel.split=label(panel.content,'',0,0,638,14)
     panel.groups={}
@@ -1833,7 +2013,12 @@ function UI:CreatePanel()
         local title=section=='loot' and 'Loot' or 'Skinning'
         group.title=label(group,title,0,-2,300,17);group.title:SetTextColor(unpack(gold))
         group.total=label(group,'',330,-4,308,14);group.total:SetJustifyH('RIGHT')
-        local columns=strip(group,638,26);place(columns,0,29)
+        local columns=strip(group,638,26);place(columns,0,29);group.columns=columns
+        group.sample=label(group,'',0,-25,638,12);group.sample:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3]);group.sample:Hide()
+        local hover=CreateFrame('Frame',nil,group);hover:SetPoint('TOPLEFT',group.sample,'TOPLEFT',-2,1);hover:SetSize(300,16)
+        hover:EnableMouse(true);hover:Hide();group.sampleHover=hover
+        hover:SetScript('OnEnter',function(self) if self.title then tooltip(self,self.title,self.lines or {}) end end)
+        hover:SetScript('OnLeave',function() GameTooltip:Hide() end)
         label(columns,'ITEM',8,-6,196,12)
         group.rateHeader=label(columns,'DROP',212,-6,72,12)
         label(columns,'VENDOR / ITEM',290,-6,104,12):SetJustifyH('RIGHT')
@@ -1890,15 +2075,21 @@ function UI:CreatePanel()
             UI:Refresh()
         end
     end)
-    panel.customContinue:SetScript('OnEnter',function(self) tooltip(self,'Continue recording',{'Records a new session for this farm: its kills, mobs, loot and drop statistics are kept, the new session is added on Save changes (after Stop).',
-        'Rec in the session window offers this too when you stand in the farm again. Needs Options → Your data → Record custom farms.'}) end)
+    panel.customContinue:SetScript('OnEnter',function(self)
+        local Rec=ns.Recorder
+        local lines={'Record a new session of this farm. Save changes after Stop adds it.'}
+        if Rec and not Rec.Enabled() then lines[2]={'Turn on Options → Your data → Record custom farms first.',warn=true}
+        elseif Rec and Rec.IsRecording() then lines[2]={'A recording is already running.',warn=true} end
+        tooltip(self,'Continue recording',lines)
+    end)
     panel.customContinue:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.farmThis=button(panel.content,'Farm this',0,0,118,function(self) if self.row and not self.active then UI:FarmThis(self.row) end end)
     panel.farmThis:SetHeight(24)
-    panel.farmThis:SetScript('OnEnter',function(self) tooltip(self,'Farm this',{
-        self.active and 'This is the active farm: its kills and loot are added to it while you farm. Stop in the session window ends it.'
-            or 'Makes this the active farm: a new session starts (its counters at 0) and the kills and loot of this farm\'s own mobs are added to the farm by themselves. Looking at a farm here does not make it active.',
-        'Only this farm\'s mobs count; passive tracking starts again when the session ends.'}) end)
+    panel.farmThis:SetScript('OnEnter',function(self)
+        if self.active then tooltip(self,'Active farm',{'Kills and loot of this farm\'s mobs are added to it. Stop in the session window ends it.'})
+        elseif ns.Recorder and ns.Recorder.IsRecording() then tooltip(self,'Farm this',{{'Not while recording.',warn=true}})
+        else tooltip(self,'Farm this',{'Start a session for this farm. Kills and loot of its mobs are added to it.'}) end
+    end)
     panel.farmThis:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.waypoint=button(panel.content,'TomTom arrow',0,0,118,function(self)
         local ok,msg=ns.MapOverlay:Waypoint(self.row)
@@ -1907,7 +2098,7 @@ function UI:CreatePanel()
     panel.waypoint:SetHeight(24)
     panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
     panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    panel.detailWidgets={panel.farmThis,panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
+    panel.detailWidgets={panel.farmThis,panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.mapPoints,panel.mapPointsHover,panel.warnings,panel.split,
         panel.groups.loot,panel.groups.skin,panel.removed,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.

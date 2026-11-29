@@ -180,8 +180,40 @@ class SessionHUDTest(unittest.TestCase):
             local f = ns.SessionHUD.frame
             assert(f:IsShown() and f.point[1] == 'TOPRIGHT' and f.point[4] == -40)
             assert(not ns.Session.GetReport().active)
-            f.scripts.OnEnter(f)
-            assert(GameTooltip:IsShown() and #GameTooltip.lines == 7)
+            -- No tooltip over the whole panel: the header explains moving / hiding.
+            assert(f.scripts.OnEnter == nil, 'no panel-wide tooltip')
+            GameTooltip.lines = nil
+            f.head.scripts.OnEnter(f.head)
+            assert(GameTooltip:IsShown() and GameTooltip.text == 'Session' and #GameTooltip.lines == 1
+                and GameTooltip.lines[1] == 'Drag to move. Hiding this window does not stop tracking.')
+            assert(f.head.scripts.OnDragStart, 'the header moves the window')
+            -- Each statistic and button has its own short tooltip (title + one or two lines).
+            local seen = {}
+            for _, h in ipairs(f.hovers) do
+                GameTooltip.lines, GameTooltip.text = nil, nil
+                h.scripts.OnEnter(h)
+                if GameTooltip.text then
+                    seen[h.key] = GameTooltip.text
+                    assert(#GameTooltip.lines <= 2, h.key .. ': ' .. #GameTooltip.lines .. ' lines')
+                    assert(h.scripts.OnDragStart, h.key .. ' hover area moves the window too')
+                end
+            end
+            assert(seen.value == 'Gold / hour' and seen.total == 'Total' and seen.xp == 'XP / hour', tostring(seen.value))
+            for key, title in pairs({startStop = 'Start', stop = 'Stop', reset = 'Reset'}) do
+                GameTooltip.lines, GameTooltip.text = nil, nil
+                f[key].scripts.OnEnter(f[key])
+                assert(GameTooltip.text == title and #GameTooltip.lines == 1, key .. ': ' .. tostring(GameTooltip.text))
+            end
+            GameTooltip.lines = nil; f.startStop.scripts.OnEnter(f.startStop)
+            assert(GameTooltip.lines[1] == 'Start a new session.')
+            f.startStop.scripts.OnClick()
+            GameTooltip.lines = nil; f.startStop.scripts.OnEnter(f.startStop)
+            assert(GameTooltip.text == 'Pause' and GameTooltip.lines[1] == 'Pause this session.')
+            f.startStop.scripts.OnClick()
+            GameTooltip.lines = nil; f.startStop.scripts.OnEnter(f.startStop)
+            assert(GameTooltip.text == 'Resume' and GameTooltip.lines[1] == 'Resume this session.')
+            GameTooltip.lines = nil; f.stop.scripts.OnEnter(f.stop)
+            assert(GameTooltip.lines[1] == 'End the session and print its summary in chat.')
         ''')
 
 

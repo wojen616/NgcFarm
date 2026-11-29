@@ -84,7 +84,7 @@ function HUD:Refresh()
     local tag = HUD.Collapsed() and HUD.ModeTag(r) or ''
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or '') .. tag)
     f.brand.grade = grade
-    set(f.value, money(r.perHour) .. (warning and ' *' or ''))
+    set(f.value, money(r.perHour) .. (warning and ' |cffffc470*|r' or ''))
     local current = ns.Session.Current()
     local autoPaused = r.paused and current and current.autoPaused
     -- What the session counts for: Passive / Recording / Active farm: name (one fixed line).
@@ -102,7 +102,6 @@ function HUD:Refresh()
     else
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
     end
-    set(f.note, warning and 'Items are estimates. * Hover for missing/stale prices.' or 'Coins are real gold; items are AH/vendor estimates.')
     local Rec = ns.Recorder
     local recButton = Rec and Rec.Enabled() and true or false
     local recording = Rec and Rec.IsRecording()
@@ -125,7 +124,7 @@ function HUD:Refresh()
             watch[#watch + 1] = '|cffffc470Crowded' .. (alt and (' - try ' .. alt.name) or ' - consider another farm') .. '|r'
             barWarn = barWarn .. '  |cffffc470• crowded|r'
         end
-        if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight or loot to go on.|r' end
+        if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight to go on.|r' end
     end
     f.watchRows = watch
     set(f.watch, table.concat(watch, '\n'))
@@ -284,7 +283,7 @@ function HUD:ApplyStyle()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
-        total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1, watch = math.max(8, base - 1),
+        total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
         farm1 = base, farm2 = math.max(8, base - 1)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false)
@@ -313,7 +312,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'context', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
+local FULL_ONLY = {'watch', 'rule', 'context', 'title', 'value', 'state', 'total', 'split', 'xp', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -324,6 +323,7 @@ function HUD:Layout()
     if f.bar then
         if collapsed then f.bar:Show(); f.barHit:Show() else f.bar:Hide(); f.barHit:Hide() end
     end
+    if collapsed then for _, h in ipairs(f.hovers or {}) do h:Hide() end end
     if f.collapse and f.collapse.icon then
         try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
@@ -360,8 +360,11 @@ function HUD:Layout()
             f.farm1:Show(); f.farm2:Show(); put('farm1', 2); put('farm2', 4)
         else f.farm1:Hide(); f.farm2:Hide() end
     end
-    put('note', 0)
-    f:SetSize(250, math.floor(y + 46 + .5))
+    -- Hover areas follow their lines (a hidden line takes its area away).
+    for _, h in ipairs(f.hovers or {}) do
+        if h.line:IsShown() then h:Show() else h:Hide() end
+    end
+    f:SetSize(250, math.floor(y + 42 + .5))
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
@@ -403,6 +406,81 @@ function HUD:SetOpacity(value)
     return true
 end
 
+-- ---------------------------------------------------------------- tooltips
+-- Title + one or two short sentences. Colours: the title, plain text, a warning.
+HUD.TIP_TEXT, HUD.TIP_WARN = {1, 1, 1}, {1, .77, .44}
+HUD.HEAD_WIDTH = 100            -- the header's hover area: left of the Rec / resume buttons
+function HUD.Tip(owner, title, lines)
+    GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
+    GameTooltip:SetText(title)
+    for _, line in ipairs(lines or {}) do
+        local text, color = line, HUD.TIP_TEXT
+        if type(line) == 'table' then text, color = line[1], line.warn and HUD.TIP_WARN or HUD.TIP_TEXT end
+        GameTooltip:AddLine(text, color[1], color[2], color[3], true)
+    end
+    GameTooltip:Show()
+end
+local function plural(n, word) return n .. ' ' .. word .. (n == 1 and '' or 's') end
+-- Missing / outdated prices: only when there are some.
+function HUD.PriceWarnings(r, lines)
+    if (r.unknown or 0) > 0 then lines[#lines + 1] = {'* ' .. plural(r.unknown, 'item') .. ' without a price ' .. (r.unknown == 1 and 'adds' or 'add') .. ' nothing.', warn = true} end
+    if (r.stale or 0) > 0 then lines[#lines + 1] = {'* ' .. plural(r.stale, 'item') .. ' with an outdated AH price.', warn = true} end
+    return lines
+end
+-- Mouse-enabled children block the window's own drag: they move it too.
+function HUD.Draggable(area, f)
+    area:EnableMouse(true); area:RegisterForDrag('LeftButton')
+    area:SetScript('OnDragStart', function() f:StartMoving() end)
+    area:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+end
+-- A hover area over one text line (same size as the line, follows it in Layout).
+function HUD.HoverArea(f, line, onEnter)
+    local h = CreateFrame('Frame', nil, f)
+    h.line = line
+    h:SetPoint('TOPLEFT', line, 'TOPLEFT', 0, 0); h:SetPoint('BOTTOMRIGHT', line, 'BOTTOMRIGHT', 0, 0)
+    HUD.Draggable(h, f)
+    h:SetScript('OnEnter', onEnter)
+    h:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    return h
+end
+local MODE_TIPS = {
+    passive = {'Passive', 'Tracks activity without an active farm or recording.'},
+    session = {'Session', 'Statistics of this session only. No farm is changed.'},
+    farm = {'Active farm', 'Kills and loot of this farm\'s mobs are added to the farm.'},
+    recording = {'Recording', 'Your kills, loot and time go into the recording until you stop it.'},
+}
+HUD.LINE_TIPS = {
+    context = function(self, r)
+        local t = MODE_TIPS[r.context]
+        if t then return HUD.Tip(self, t[1], {t[2]}) end
+        local S = ns.Session
+        if S and S.PassiveEnabled and not S.PassiveEnabled() then
+            return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Options -> Session turns passive tracking on.'})
+        end
+    end,
+    value = function(self, r) HUD.Tip(self, 'Gold / hour', HUD.PriceWarnings(r, {'Estimated gold earned per hour.'})) end,
+    total = function(self, r) HUD.Tip(self, 'Total', HUD.PriceWarnings(r, {'Looted gold + estimated item value.'})) end,
+    xp = function(self, r)
+        local lines = {'Experience gained per hour.'}
+        if r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 then lines[2] = 'Time to level: estimated at your current XP rate.' end
+        HUD.Tip(self, 'XP / hour', lines)
+    end,
+}
+-- Start / Pause / Resume is one button: its tooltip follows its label.
+HUD.BUTTON_TIPS = {
+    startStop = function(self, r)
+        if not r.passive and r.running then HUD.Tip(self, 'Pause', {'Pause this session.'})
+        elseif not r.passive and r.paused then HUD.Tip(self, 'Resume', {'Resume this session.'})
+        else HUD.Tip(self, 'Start', {'Start a new session.'}) end
+    end,
+    stop = function(self, r)
+        if ns.Recorder and ns.Recorder.IsRecording() then HUD.Tip(self, 'Stop', {'End the recording and open its save window.'})
+        elseif (r.running or r.paused) and not r.passive then HUD.Tip(self, 'Stop', {'End the session and print its summary in chat.'})
+        else HUD.Tip(self, 'Stop', {{'No session to end: passive tracking runs on its own.', warn = true}}) end
+    end,
+    reset = function(self) HUD.Tip(self, 'Reset', {'Clear current session statistics.'}) end,
+}
+
 function HUD:Create()
     if self.frame then return self.frame end
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
@@ -440,7 +518,6 @@ function HUD:Create()
     f.split = label(f, '', -82, 10); f.split:SetTextColor(.75, .75, .77)
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
     f.watch = label(f, '', -105, 10); f.watch:SetTextColor(.75, .75, .77)
-    f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
     -- What the recording adds to (new farm / continued farm), or the unsaved recording.
     f.farm1 = label(f, '', -120, 11); f.farm1:SetTextColor(.92, .92, .92)
     f.farm2 = label(f, '', -134, 10); f.farm2:SetTextColor(.75, .75, .77)
@@ -539,25 +616,24 @@ function HUD:Create()
     end)
     grip:SetScript('OnLeave', function() GameTooltip:Hide() end)
     f.grip = grip
-    f:SetScript('OnEnter', function(self)
-        local r = ns.Session.GetReport()
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm session')
-        GameTooltip:AddLine('Total = coins looted (real gold) + your items at current vendor/AH prices.', 1, 1, 1, true)
-        GameTooltip:AddLine('Coins: ' .. money(r.coins) .. ' | Loot: ' .. money(r.lootValue)
-            .. (r.showSkins and (' | Skins: ' .. money(r.skinValue)) or '') .. (r.showCloth and (' | Cloth: ' .. money(r.clothValue)) or ''), 1, .86, .53, true)
-        GameTooltip:AddLine(string.format('Kills: %d (%.0f/h) | Skinned: %d | Busy (fight, loot, Skinning): %s', r.kills or 0, r.killsPerHour or 0, r.skins or 0, elapsed(r.busy)), .8, .9, .8, true)
-        GameTooltip:AddLine('Unpriced items: ' .. r.unknown .. ' | Items with stale AH prices: ' .. r.stale, 1, .8, .5, true)
-        GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Farm mobs get a small X beside their nameplate name while the session runs.', .62, .82, 1, true)
-        GameTooltip:AddLine('Pause/Resume keeps the session. Stop ends it and prints a report; Start then begins a new one. Reset clears it and starts tracking again.', 1, 1, 1, true)
-        if r.passive then
-            GameTooltip:AddLine('Passive: no farm or recording is active, so these are session statistics only (no farm is created or changed). Start begins a session; Farm this in the main window makes a farm active. Options -> Session -> Passive tracking.', .62, .83, .66, true)
-        elseif r.farm then
-            GameTooltip:AddLine('Active farm: kills and loot of its own mobs are added to the farm by themselves (This session + saved = Farm total). Stop ends it; passive tracking starts again.', .85, .63, .42, true)
-        end
-        GameTooltip:AddLine('Drag to move. Hiding this window does not stop tracking.', .7, .8, .7, true)
-        GameTooltip:Show()
-    end)
-    f:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    -- Tooltips belong to the element they explain: the header (move / hide), each statistic
+    -- and each button. The panel itself has none.
+    f.head = CreateFrame('Frame', nil, f)
+    f.head:SetPoint('TOPLEFT', 1, -1); f.head:SetSize(HUD.HEAD_WIDTH, 24)
+    HUD.Draggable(f.head, f)
+    f.head:SetScript('OnEnter', function(self) HUD.Tip(self, 'Session', {'Drag to move. Hiding this window does not stop tracking.'}) end)
+    f.head:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    f.hovers = {}
+    for key, fn in pairs(HUD.LINE_TIPS) do
+        local h = HUD.HoverArea(f, f[key], function(self) local r = ns.Session.GetReport(); fn(self, r) end)
+        h.key = key
+        f.hovers[#f.hovers + 1] = h
+    end
+    table.sort(f.hovers, function(a, b) return a.key < b.key end)
+    for key, fn in pairs(HUD.BUTTON_TIPS) do
+        f[key]:SetScript('OnEnter', function(self) fn(self, ns.Session.GetReport()) end)
+        f[key]:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    end
     -- Collapse / expand (chevron pictogram) and the collapsed bar with its hover card.
     f.collapse = flatButton(f, nil, 20)
     f.collapse:SetPoint('TOPRIGHT', -54, -6); f.collapse:SetSize(20, 18)
@@ -570,7 +646,7 @@ function HUD:Create()
     f.collapse:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetText(HUD.Collapsed() and 'Expand' or 'Collapse')
-        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Shrink to a bar with the total and kills; hover it for details.', 1, 1, 1, true)
+        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Show only the total and kills.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -697,7 +773,7 @@ function HUD.SummaryTexts(farm)
             {'Corpses observed', base.drop and tostring(bt.obs) or '|cff8f8f94unknown|r', '+' .. totals.obs, tostring(mt.obs)},
         }
         if not base.drop then
-            t.scope = string.format('Earlier kills of this farm (%d) have no loot observations: drop chances count only sessions recorded since NgcFarm 2.12.', base.killCount or #(base.kills or {}))
+            t.scope = string.format('Earlier kills of this farm (%d) have no loot observations: drop chances count only the sessions that have them.', base.killCount or #(base.kills or {}))
         elseif base.drop.since and base.drop.since > (base.started or 0) + 60 then
             t.scope = 'Drop chances count sessions since ' .. (type(date) == 'function' and date('%d.%m.%Y', base.drop.since) or tostring(base.drop.since)) .. ' (older kills have no loot observations).'
         end
@@ -1262,22 +1338,16 @@ function HUD.ContextText(ctx)
     return n .. ' saved farms ' .. (ctx.areas > 0 and 'here' or 'in this zone')
 end
 
-local REC_DEFAULT = 'Records the mobs you kill (spawn points), your loot, coins and time. Stop saves it to Extended Farm -> Custom, graded gold / silver / bronze / poor by kills and time.'
 function HUD:RecTooltip(owner)
     local Rec = ns.Recorder
-    GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
-    local ctx = Rec and Rec.Enabled() and not Rec.IsRecording() and self:RecContext() or nil
+    if Rec and Rec.IsRecording() then return HUD.Tip(owner, 'Stop recording', {'End the recording and open its save window.'}) end
+    if Rec and Rec.PendingDraft() then return HUD.Tip(owner, 'Rec', {{'An unsaved recording is waiting: Rec opens its save window.', warn = true}}) end
+    local ctx = Rec and Rec.Enabled() and self:RecContext() or nil
     if ctx and ctx.available then
-        GameTooltip:SetText('Record a new session or continue a saved custom farm.', 1, 1, 1, 1, true)
-        GameTooltip:AddLine(HUD.ContextText(ctx), GOLD[1], GOLD[2], GOLD[3], true)
+        HUD.Tip(owner, 'Rec', {'Record a new farm or continue a saved one.', HUD.ContextText(ctx)})
     else
-        GameTooltip:SetText('Record a custom farm')
-        GameTooltip:AddLine(REC_DEFAULT, 1, 1, 1, true)
-        if Rec and not Rec.IsRecording() and Rec.PendingDraft() then
-            GameTooltip:AddLine('An unsaved recording is waiting: Rec opens its save window.', 1, .77, .44, true)
-        end
+        HUD.Tip(owner, 'Rec', {'Record a custom farm.'})
     end
-    GameTooltip:Show()
 end
 
 -- Rec (and the resume pictogram): stop, open the waiting recording, start, or ask first.
