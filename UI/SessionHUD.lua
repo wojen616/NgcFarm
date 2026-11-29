@@ -14,6 +14,8 @@ local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\rec.tga:0|t'
 local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\stop.tga:0|t'
 -- Resume pictogram beside Rec (circular arrow of the game's own UI, present in this client).
 HUD.RESUME_ICON = 'Interface\\Buttons\\UI-RefreshButton'
+-- Show on mouseover switch in the header (2.22).
+HUD.EYE_ICON = 'Interface\\AddOns\\NgcFarm\\Media\\eye.tga'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -29,6 +31,27 @@ local function thousands(value)
 end
 HUD.Thousands = thousands
 
+-- Time to level from the session report (Core S.GetReport: secondsToLevel from the session XP/h).
+-- The one filter for every place that shows it: nil when there is no believable estimate.
+HUD.ETA_MAX = 360000            -- 100 h and more: no estimate
+function HUD.LevelETA(r)
+    local s = r and r.leveling and r.secondsToLevel
+    if type(s) == 'number' and s == s and s >= 0 and s < HUD.ETA_MAX then return s end
+end
+-- Short form for the collapsed bar: 1h 24m, 24m, <1m.
+function HUD.ShortTime(seconds)
+    if seconds < 60 then return '<1m' end
+    local minutes = math.floor(seconds / 60)
+    if minutes < 60 then return minutes .. 'm' end
+    return math.floor(minutes / 60) .. 'h ' .. (minutes % 60) .. 'm'
+end
+-- Time to level as H:MM, no seconds ("level in 1:24" on the XP line and the bar's hover card).
+function HUD.ClockTime(seconds)
+    if seconds < 60 then return '<0:01' end
+    local minutes = math.floor(seconds / 60)
+    return string.format('%d:%02d', math.floor(minutes / 60), minutes % 60)
+end
+
 HUD.MIN_SCALE, HUD.MAX_SCALE = .6, 2
 
 local function savePosition(f)
@@ -36,6 +59,10 @@ local function savePosition(f)
     local saved = settings()
     saved.point, saved.relativePoint, saved.x, saved.y = point, relativePoint, x, y
 end
+-- Moving the window from any of its drag areas. 2.22: f.moving is known, so Show on mouseover
+-- keeps the window while it moves and a fight can end the move cleanly (HUD:EndDrag).
+local function startMove(f) f.moving = true; f:StartMoving() end
+local function stopMove(f) f.moving = false; f:StopMovingOrSizing(); savePosition(f) end
 
 -- Scale the whole window and its contents, keeping the top-left corner in place.
 function HUD:SetScale(scale, save)
@@ -97,7 +124,8 @@ function HUD:Refresh()
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
     if splitChanged then self:FitSplit() end
     if r.leveling then
-        local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
+        local seconds = HUD.LevelETA(r)
+        local eta = seconds and ('  |  level in ' .. HUD.ClockTime(seconds)) or ''
         set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
@@ -107,13 +135,16 @@ function HUD:Refresh()
     local recording = Rec and Rec.IsRecording()
     -- Bags, crowding and auto-pause (Watch.lua) while a session is on.
     local W = ns.Watch
-    local watch, barWarn = {}, ''
+    local watch, barWarn, barWarnShort = {}, '', ''
     if W and (r.running or r.paused) then
         local b, c = W.Bags(), W.Crowd()
         if b then
             watch[#watch + 1] = (b.warn and '|cffff8a7a' or '|cff9a9aa0') .. 'Bags: ' .. b.free .. ' free'
                 .. (b.minutes and string.format(' (full in ~%d min)', math.floor(b.minutes + .5)) or '') .. '|r'
-            if b.warn then barWarn = barWarn .. '  |cffff8a7a• bags ' .. (b.minutes and (math.floor(b.minutes + .5) .. ' min') or b.free .. ' free') .. '|r' end
+            if b.warn then
+                barWarn = barWarn .. '  |cffff8a7a• bags ' .. (b.minutes and (math.floor(b.minutes + .5) .. ' min') or b.free .. ' free') .. '|r'
+                barWarnShort = barWarnShort .. '  |cffff8a7a• bags|r'
+            end
         end
         if c.players > 0 or c.tapped > 0 then
             watch[#watch + 1] = (c.crowded and '|cffffc470' or '|cff9a9aa0') .. c.players .. ' player' .. (c.players == 1 and '' or 's') .. ' nearby'
@@ -123,13 +154,35 @@ function HUD:Refresh()
             local alt = W.Alternative()
             watch[#watch + 1] = '|cffffc470Crowded' .. (alt and (' - try ' .. alt.name) or ' - consider another farm') .. '|r'
             barWarn = barWarn .. '  |cffffc470• crowded|r'
+            barWarnShort = barWarnShort .. '  |cffffc470• crowded|r'
         end
         if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight to go on.|r' end
     end
     f.watchRows = watch
     set(f.watch, table.concat(watch, '\n'))
-    set(f.bar, (recording and not recButton and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or '')
-        .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills' .. barWarn)
+    -- Collapsed bar: the full text, then shorter forms for a narrow slot (FitBar picks one in Layout):
+    -- without the "Total" label, then with short warnings.
+    local prefix = recording and not recButton and (REC_ICON .. ' ') or ''
+    local amount = money(r.total) .. (warning and ' *' or '')
+    local kills = '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills'
+    local variants = {prefix .. '|cffd9a06bTotal|r  ' .. amount .. kills .. barWarn, prefix .. amount .. kills .. barWarn}
+    if barWarnShort ~= barWarn then variants[3] = prefix .. amount .. kills .. barWarnShort end
+    local barKey = table.concat(variants, '\n')
+    if f.barKey ~= barKey then
+        f.barKey, f.barVariants = barKey, variants; dirty = true
+        f.bar:SetText(variants[1]); f.bar.shownText = variants[1]
+    end
+    -- Vertical collapsed layout (2.23): Total and Kills on lines of their own, the same values in a
+    -- compact form; the window's size never follows them (exact values in the hover card).
+    if HUD.Vertical() then
+        local vt = '|cffd9a06bTotal:|r ' .. HUD.CompactMoney(r.total) .. (warning and ' *' or '')
+        local vk = '|cffd9a06bKills:|r ' .. HUD.CompactCount(r.kills)
+        if f.vtotal.shownText ~= vt then f.vtotal:SetText(vt); f.vtotal.shownText = vt end
+        if f.vkills.shownText ~= vk then f.vkills:SetText(vk); f.vkills.shownText = vk end
+    end
+    -- Time to level on the collapsed bar: its text alone changes nothing else; showing or hiding it is a layout.
+    local ttl = HUD.Collapsed() and HUD.TTLValue(r) or nil
+    if (ttl ~= nil) ~= (f.ttlOn == true) then dirty = true elseif ttl then self:SetTTLText(ttl) end
     -- Passive tracking is not paused or stopped by hand: Start begins a session of its own.
     f.startStop:SetText(r.passive and 'Start' or r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
@@ -173,6 +226,35 @@ function HUD:Refresh()
     end
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
     if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
+    if f.ttlHit and f.ttlHit.hovered and f.ttlHit:IsShown() then self:TTLTooltip(f.ttlHit, r) end
+end
+
+-- ---------------------------------------------------------------- time to level (collapsed bar)
+-- Options -> Session window, on by default; independent of Show XP/h (the full window's line).
+function HUD.ShowTTL() return settings().showTTL ~= false end
+function HUD:SetShowTTL(on)
+    settings().showTTL = on and true or false
+    if self.frame then self:Layout(); self:Refresh() end
+end
+-- The value after "TTL:" (1h 24m, 24m, <1m, or — without a believable estimate), nil when hidden:
+-- switched off, max level or XP turned off.
+function HUD.TTLValue(r)
+    if not HUD.ShowTTL() then return nil end
+    local leveling = r and r.leveling
+    if leveling == nil then leveling = ns.Leveling and ns.Leveling.PlayerState() ~= nil or false end    -- no session yet
+    if not leveling then return nil end
+    local seconds = HUD.LevelETA(r)
+    return seconds and HUD.ShortTime(seconds) or '—'
+end
+function HUD:SetTTLText(value)
+    local f = self.frame
+    local text = '|cff9ed1ffTTL:|r ' .. value
+    if f.ttl.shownText ~= text then f.ttl:SetText(text); f.ttl.shownText = text end
+end
+-- Hover over TTL only: the XP/h it comes from.
+function HUD:TTLTooltip(owner, r)
+    r = r or ns.Session.GetReport()
+    HUD.Tip(owner, 'Time to next level', {(r.xpPerHour or 0) > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'Not enough XP data.'})
 end
 
 -- Hover card of the collapsed bar: the whole session at a glance.
@@ -204,7 +286,8 @@ function HUD:ShowDetails(owner, r)
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
     if r.xp and r.xp > 0 then
-        local eta = r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 and ('  (level in ' .. elapsed(r.secondsToLevel) .. ')') or ''
+        local seconds = HUD.LevelETA(r)
+        local eta = seconds and ('  (level in ' .. HUD.ClockTime(seconds) .. ')') or ''
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
     end
     if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end
@@ -297,12 +380,55 @@ function HUD:ApplyStyle()
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
         total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
-        farm1 = base, farm2 = math.max(8, base - 1)}
+        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vtotal = base + 1, vkills = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
-    try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false)
+    try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
+    try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
     self:FitSplit()
+    self:MeasureBar()
     self:Layout()
+end
+
+-- Width of a text as the client draws it (nil where the client cannot tell).
+local function textWidth(line)
+    local w = try(line, 'GetUnboundedStringWidth')
+    if type(w) == 'number' and w == w and w > 0 then return w end
+end
+-- Collapsed bar with TTL, measured once per font size (never from the live values, so a changing
+-- time or total moves nothing): the room TTL takes at its widest and a typical total + kills.
+HUD.TTL_GAP = 10                -- between the total and TTL
+function HUD:MeasureBar()
+    local f = self.frame
+    if not f or not f.sizes or not f.measure then return end
+    local size, m = f.sizes.bar, f.measure
+    local function width(text) m:SetText(text); return textWidth(m) end
+    local reserve = math.max(width('TTL: 88h 88m') or 0, width('TTL: 00h 00m') or 0)
+    f.ttlReserve = math.ceil((reserve > 0 and reserve or size * 6) + 2)
+    f.barLeftMin = math.ceil(width('|cffd9a06bTotal|r  ' .. money(123456) .. '  |cff6f6f74•|r  123 kills') or size * 15.5)
+    -- Vertical layout (2.23): the widest of a typical total (999g 99s 99c, the widest before the
+    -- compact form), a six-digit kill count, TTL's widest text and the title with a grade and the
+    -- mode tag; never narrower than the row of buttons.
+    local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
+        width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22)
+    f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
+    m:SetText('')
+end
+-- The longest bar text that fits the slot; the shortest one (clipped) when none does.
+function HUD:FitBar(slot)
+    local f = self.frame
+    local list = f.barVariants
+    if not list then return end
+    local chosen = list[1]
+    if type(f.bar.GetUnboundedStringWidth) == 'function' then
+        for _, text in ipairs(list) do
+            chosen = text
+            f.bar:SetText(text)
+            local w = textWidth(f.bar)
+            if not w or w <= slot then break end
+        end
+    end
+    f.bar:SetText(chosen); f.bar.shownText = chosen
 end
 
 -- The Loot / Skins / Cloth line shrinks its font (down to 7) to stay on one line.
@@ -330,29 +456,66 @@ function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
     local collapsed = HUD.Collapsed()
+    local vertical = collapsed and HUD.Vertical()
     for _, key in ipairs(FULL_ONLY) do
         if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
     end
     if f.bar then
-        if collapsed then f.bar:Show(); f.barHit:Show() else f.bar:Hide(); f.barHit:Hide() end
+        if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
+        if collapsed then f.barHit:Show() else f.barHit:Hide() end
+    end
+    -- Total and Kills lines of the vertical layout (2.23); every other layout hides them.
+    if f.vtotal then
+        if vertical then f.vtotal:Show(); f.vkills:Show() else f.vtotal:Hide(); f.vkills:Hide() end
+    end
+    -- One set of header buttons for every layout: in their row at the top (the vertical layout
+    -- moves them to a row of their own, LayoutVertical), the header's drag area beside them.
+    if not vertical then
+        self:AnchorHeader(6)
+        if f.head then f.head:SetSize(HUD.HEAD_WIDTH, 24) end
+        if f.barHit and f.bar then try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0) end
+        if f.ttl then try(f.ttl, 'SetJustifyH', 'RIGHT') end
     end
     if collapsed then for _, h in ipairs(f.hovers or {}) do h:Hide() end end
     if f.collapse and f.collapse.icon then
         try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
+    -- TTL (collapsed only): right end of the total's line, under the header buttons.
+    local ttl = collapsed and f.bar and f.ttl and HUD.TTLValue(f.report) or nil
+    f.ttlOn = ttl ~= nil
+    if f.ttl and not f.ttlOn then
+        if f.ttlHit.hovered then f.ttlHit.hovered = false; GameTooltip:Hide() end
+        f.ttl:Hide(); f.ttlHit:Hide()
+    end
+    if vertical and f.vtotal then return self:LayoutVertical(ttl) end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
         try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
         local top = 9 + math.max(f.sizes.brand, 14) + 7
         try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
         local h = math.floor(top + f.sizes.bar + 10 + .5)
-        local w = try(f.bar, 'GetStringWidth')
-        f.barHit:SetSize(math.max(40, math.min(HUD.BAR_WIDTH - 16, type(w) == 'number' and w or HUD.BAR_WIDTH)), f.sizes.bar + 8)
-        f:SetSize(HUD.BAR_WIDTH, h)
-        if f.accent then f.accent:SetSize(HUD.BAR_WIDTH - 2, 2) end
+        -- With TTL the bar is wide enough for a typical total beside TTL's widest text (font size
+        -- only); a longer total uses a shorter text (FitBar), never a smaller font.
+        local width, slot = HUD.BAR_WIDTH, HUD.BAR_WIDTH - 20
+        if f.ttlOn then
+            local reserve = f.ttlReserve or 72
+            width = math.max(HUD.BAR_WIDTH, math.ceil(10 + (f.barLeftMin or 186) + HUD.TTL_GAP + reserve + 10))
+            slot = width - 20 - HUD.TTL_GAP - reserve
+            try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPRIGHT', -10, -top)
+            self:SetTTLText(ttl)
+            f.ttl:Show(); f.ttlHit:Show()
+            -- The header buttons move right with the wider bar: the title may use that room.
+            f.brand:SetWidth(HUD.BrandWidth(true) + width - HUD.BAR_WIDTH)
+        end
+        f.bar:SetWidth(slot)
+        self:FitBar(slot)
+        local w = try(f.bar, 'GetUnboundedStringWidth') or try(f.bar, 'GetStringWidth')
+        f.barHit:SetSize(math.max(40, math.min(slot + 4, type(w) == 'number' and (w + 4) or width)), f.sizes.bar + 8)
+        f:SetSize(width, h)
+        if f.accent then f.accent:SetSize(width - 2, 2) end
         return
     end
-    if f.accent then f.accent:SetSize(248, 2) end
+    if f.accent then f.accent:SetSize(HUD.WIDTH - 2, 2) end
     f.brand:SetWidth(HUD.BrandWidth(false))
     local y = 8
     local function put(key, gap)
@@ -378,11 +541,99 @@ function HUD:Layout()
     for _, h in ipairs(f.hovers or {}) do
         if h.line:IsShown() then h:Show() else h:Hide() end
     end
-    f:SetSize(250, math.floor(y + 42 + .5))
+    f:SetSize(HUD.WIDTH, math.floor(y + 42 + .5))
+end
+
+-- Header buttons from the right: X, main window, collapse, Rec (the eye, the resume pictogram and R
+-- hang on Rec). y: their row's distance from the top. Old anchors are cleared first.
+function HUD:AnchorHeader(y)
+    local f = self.frame
+    for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.collapse, 54}, {f.rec, 78}}) do
+        if b[1] then try(b[1], 'ClearAllPoints'); b[1]:SetPoint('TOPRIGHT', -b[2], -y) end
+    end
+end
+
+-- ---------------------------------------------------------------- vertical collapsed layout (2.23)
+-- Options -> Session -> Collapsed layout: Horizontal (default, the bar above) or Vertical, five
+-- rows: the title (the drag handle), the header buttons, Total, Kills, TTL (only when TTL is
+-- shown: the row and its room go away otherwise). Narrower and taller than the bar; its width
+-- is measured once per font size (MeasureBar), so a kill or a new TTL never resizes it. Large
+-- amounts use a compact form (gold only from 1,000 g, kills as 1.2M from a million); the hover
+-- card over Total / Kills has the exact values. The full window is not touched.
+HUD.V_MIN_WIDTH = 165       -- R, the pictogram, the eye, Rec, collapse, main window and X in one row
+HUD.COMPACT_GOLD = 10000000 -- copper: 1,000 g
+function HUD.CollapsedLayout() return settings().collapsedLayout == 'vertical' and 'vertical' or 'horizontal' end
+function HUD.Vertical() return HUD.Collapsed() and HUD.CollapsedLayout() == 'vertical' end
+function HUD.CompactMoney(copper)
+    local text = money(copper)
+    if type(copper) == 'number' and math.abs(copper) >= HUD.COMPACT_GOLD then text = text:match('^(%S+)') or text end
+    return text
+end
+function HUD.CompactCount(n)
+    n = math.floor(tonumber(n) or 0)
+    if n >= 1000000 then return string.format('%.1fM', math.floor(n / 100000) / 10) end
+    return thousands(n)
+end
+
+function HUD:LayoutVertical(ttl)
+    local f = self.frame
+    local s = f.sizes
+    local width = math.max(HUD.V_MIN_WIDTH, f.vWidth or HUD.V_MIN_WIDTH)
+    -- Row 1: the title with the live grade and the mode tag; the whole row drags the window.
+    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(width - 20)
+    local y = 9 + math.max(s.brand, 14) + 6
+    if f.head then f.head:SetSize(width - 2, y - 2) end
+    -- Row 2: the header buttons, same order and conditions as ever.
+    self:AnchorHeader(y)
+    y = y + 18 + 8
+    local top = y
+    local function row(line)
+        try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y); line:SetWidth(width - 20)
+        y = y + s.bar + HUD.V_GAP
+    end
+    -- Rows 3 and 4: Total and Kills; their hover card (exact values) and drag area.
+    row(f.vtotal); row(f.vkills)
+    try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', 6, -(top - 3))
+    f.barHit:SetSize(width - 12, y - top)
+    -- Row 5: TTL with its own tooltip (XP/h), or nothing at all.
+    if f.ttlOn then
+        try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPLEFT', 10, -y); try(f.ttl, 'SetJustifyH', 'LEFT')
+        self:SetTTLText(ttl)
+        f.ttl:Show(); f.ttlHit:Show()
+        y = y + s.bar + HUD.V_GAP
+    end
+    f:SetSize(width, math.floor(y - HUD.V_GAP + 10 + .5))
+    if f.accent then f.accent:SetSize(width - 2, 2) end
+end
+HUD.V_GAP = 5               -- between the value rows
+
+-- Switching keeps the top-left corner (within the screen: the window is clamped to it), the
+-- buttons and their handlers, the session and its statistics. Changes nothing else: a window
+-- closed or hidden by a fight stays as it is.
+function HUD:SetCollapsedLayout(kind)
+    kind = kind == 'vertical' and 'vertical' or 'horizontal'
+    local saved = settings()
+    local changed = HUD.CollapsedLayout() ~= kind
+    saved.collapsedLayout = kind
+    local f = self.frame
+    if not f or not changed then return end
+    local left, top = try(f, 'GetLeft'), try(f, 'GetTop')
+    if f.barHit then f.barHit.hovered = false end
+    if f.ttlHit then f.ttlHit.hovered = false end
+    GameTooltip:Hide()
+    self:Layout(); self:Refresh()
+    if HUD.Collapsed() and left and top then
+        try(f, 'ClearAllPoints'); f:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', left, top)
+        savePosition(f)
+    end
 end
 
 -- Collapsed: the window shrinks to one bar with the total; hover it for the details.
-HUD.BAR_WIDTH = 250         -- collapsed: title + buttons, then total and kills
+-- 2.22: 19 px wider than before for the eye (3 + 16 px), so R, the pictogram and the title keep
+-- their places from the left edge.
+HUD.EYE_WIDTH = 16
+HUD.WIDTH = 250 + 3 + HUD.EYE_WIDTH     -- the full window
+HUD.BAR_WIDTH = HUD.WIDTH   -- collapsed: title + buttons, then total and kills
 -- The title never runs under the header buttons (R starts at 86 px, collapsed at 114 px).
 -- Without R (other modes) it may reach the resume pictogram's spot.
 function HUD.BrandWidth(collapsed)
@@ -431,8 +682,11 @@ end
 -- ---------------------------------------------------------------- tooltips
 -- Title + one or two short sentences. Colours: the title, plain text, a warning.
 HUD.TIP_TEXT, HUD.TIP_WARN = {1, 1, 1}, {1, .77, .44}
-HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / resume / Rec buttons
-HUD.R_OFFSET = 20               -- R: left of the resume pictogram's spot (3 + 14 + 3 px from Rec)
+HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / eye / resume / Rec buttons
+-- Header from the right: X, main window, collapse, Rec, then (2.22) the eye 3 px left of Rec,
+-- the resume pictogram's spot left of the eye and R left of that. Each is anchored to Rec.
+HUD.RESUME_OFFSET = 3 + HUD.EYE_WIDTH + 3                     -- 22: the pictogram, left of the eye
+HUD.R_OFFSET = HUD.RESUME_OFFSET + 14 + 3                      -- 39: R, left of the pictogram's spot
 function HUD.Tip(owner, title, lines)
     GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title)
@@ -453,8 +707,8 @@ end
 -- Mouse-enabled children block the window's own drag: they move it too.
 function HUD.Draggable(area, f)
     area:EnableMouse(true); area:RegisterForDrag('LeftButton')
-    area:SetScript('OnDragStart', function() f:StartMoving() end)
-    area:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+    area:SetScript('OnDragStart', function() startMove(f) end)
+    area:SetScript('OnDragStop', function() stopMove(f) end)
 end
 -- A hover area over one text line (same size as the line, follows it in Layout).
 function HUD.HoverArea(f, line, onEnter)
@@ -492,7 +746,7 @@ HUD.LINE_TIPS = {
     total = function(self, r) HUD.Tip(self, 'Total', HUD.PriceWarnings(r, {'Looted gold + estimated item value.'})) end,
     xp = function(self, r)
         local lines = {'Experience gained per hour.'}
-        if r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 then lines[2] = 'Time to level: estimated at your current XP rate.' end
+        if HUD.LevelETA(r) then lines[2] = 'Time to level: estimated at your current XP rate.' end
         HUD.Tip(self, 'XP / hour', lines)
     end,
 }
@@ -519,11 +773,12 @@ function HUD:Create()
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
     -- Above the main window (DIALOG strata, 1290 px wide and centred): with MEDIUM
     -- strata the session window opened behind it and looked missing.
-    f:SetSize(250, 190); f:SetFrameStrata('DIALOG'); try(f, 'SetToplevel', true); f:SetClampedToScreen(true)
+    f:SetSize(HUD.WIDTH, 190); f:SetFrameStrata('DIALOG'); try(f, 'SetToplevel', true); f:SetClampedToScreen(true)
     skin(f, {.055, .055, .06, .95}, {.22, .22, .24, 1})
     f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag('LeftButton')
+    f.fade = {alpha = 1, target = 1}            -- Show on mouseover (2.22): see HUD:ApplyVisibility
     if type(f.CreateTexture) == 'function' then
-        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(248, 2)
+        local bar = f:CreateTexture(nil, 'ARTWORK'); bar:SetPoint('TOPLEFT', 1, -1); bar:SetSize(HUD.WIDTH - 2, 2)
         bar:SetColorTexture(.85, .63, .42, 1)
         f.accent = bar
     end
@@ -540,7 +795,7 @@ function HUD:Create()
     self.frame = f
     f.brand = label(f, 'NgcFarm', -8, 12); f.brand:SetTextColor(.85, .63, .42)
     f.rule = type(f.CreateTexture) == 'function' and f:CreateTexture(nil, 'ARTWORK') or nil
-    if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(250, 1) end
+    if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(HUD.WIDTH, 1) end
     -- Mode line (2.17): Passive / Recording / Active farm: name. Always shown, one line.
     f.context = label(f, '', -10, 11); f.context:SetTextColor(.92, .92, .92)
     f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
@@ -586,10 +841,23 @@ function HUD:Create()
     f.rec:SetScript('OnClick', function() HUD:RecClick() end)
     f.rec:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
     f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
-    -- Resume pictogram (a saved custom farm can be continued here): left of Rec, outside the
+    -- 2.22: the eye switches Show on mouseover; directly left of Rec, a fixed spot of its own
+    -- (anchored to Rec like the pictogram and R), shown in every mode.
+    local eye = flatButton(f, nil, HUD.EYE_WIDTH)
+    eye:SetSize(HUD.EYE_WIDTH, 18); eye:SetPoint('RIGHT', f.rec, 'LEFT', -3, 0)
+    if type(eye.CreateTexture) == 'function' then
+        local pic = eye:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
+        try(pic, 'SetTexture', HUD.EYE_ICON)
+        eye.icon = pic
+    end
+    eye:SetScript('OnClick', function() HUD:SetMouseover(not HUD.Mouseover()) end)
+    eye:SetScript('OnEnter', function(self) self.hovered = true; HUD:PaintEye(); HUD:EyeTooltip(self) end)
+    eye:SetScript('OnLeave', function(self) self.hovered = false; HUD:PaintEye(); GameTooltip:Hide() end)
+    f.eye = eye
+    -- Resume pictogram (a saved custom farm can be continued here): left of the eye, outside the
     -- header buttons' anchors. Clicking it is clicking Rec (the choice opens, nothing starts).
     f.resume = CreateFrame('Button', nil, f)
-    f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -3, 0)
+    f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.RESUME_OFFSET, 0)
     if type(f.resume.CreateTexture) == 'function' then
         local pic = f.resume:CreateTexture(nil, 'ARTWORK'); pic:SetAllPoints(f.resume)
         try(pic, 'SetTexture', HUD.RESUME_ICON); try(pic, 'SetDesaturated', true); try(pic, 'SetVertexColor', .85, .63, .42, 1)
@@ -630,11 +898,8 @@ function HUD:Create()
     f.main:SetScript('OnLeave', function() GameTooltip:Hide() end)
     local ok, err = pcall(self.ApplyStyle, self)
     if not ok and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r session window style error: ' .. tostring(err)) end
-    f:SetScript('OnDragStart', function(self) self:StartMoving() end)
-    f:SetScript('OnDragStop', function(self)
-        self:StopMovingOrSizing()
-        savePosition(self)
-    end)
+    f:SetScript('OnDragStart', function(self) startMove(self) end)
+    f:SetScript('OnDragStop', function(self) stopMove(self) end)
     -- Bottom-right grip: drag to scale the window and its contents, right-click resets.
     local grip = CreateFrame('Button', nil, f)
     grip:SetSize(16, 16); grip:SetPoint('BOTTOMRIGHT', -3, 3); grip:SetFrameLevel(f:GetFrameLevel() + 5)
@@ -709,10 +974,35 @@ function HUD:Create()
     f.barHit:EnableMouse(true); f.barHit:RegisterForDrag('LeftButton')
     f.barHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:ShowDetails(self) end)
     f.barHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
-    f.barHit:SetScript('OnDragStart', function() f:StartMoving() end)
-    f.barHit:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
+    f.barHit:SetScript('OnDragStart', function() startMove(f) end)
+    f.barHit:SetScript('OnDragStop', function() stopMove(f) end)
     f.barHit:Hide()
     try(f.bar, 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes.bar or 12)
+    -- TTL at the right end of the bar's second line: sized by its text, growing to the left into
+    -- room kept for it; its own hover area (the tooltip shows only there), which drags the window too.
+    f.ttl = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    f.ttl:SetJustifyH('RIGHT'); try(f.ttl, 'SetWordWrap', false); f.ttl:SetTextColor(.96, .96, .96); f.ttl:Hide()
+    f.ttlHit = CreateFrame('Frame', nil, f)
+    f.ttlHit:SetPoint('TOPLEFT', f.ttl, 'TOPLEFT', -3, 3); f.ttlHit:SetPoint('BOTTOMRIGHT', f.ttl, 'BOTTOMRIGHT', 3, -3)
+    HUD.Draggable(f.ttlHit, f)
+    f.ttlHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:TTLTooltip(self) end)
+    f.ttlHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
+    f.ttlHit:Hide()
+    f.measure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.measure, 'SetWordWrap', false); f.measure:Hide()
+    -- Total and Kills of the vertical collapsed layout (2.23): one line each, never wrapped.
+    for _, key in ipairs({'vtotal', 'vkills'}) do
+        local line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        line:SetJustifyH('LEFT'); try(line, 'SetWordWrap', false); line:SetTextColor(.96, .96, .96); line:Hide()
+        f[key] = line
+    end
+    for _, key in ipairs({'ttl', 'measure', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    -- Everything in the window that takes the mouse: none of it takes clicks while the window is
+    -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
+    f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}
+    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
+    for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
+    self:PaintEye()
+    self:MeasureBar()
     self:Layout()
     -- Visibility is saved only by your own actions (HUD:SetVisible): the game hides
     -- every frame while logging out or reloading, and that must not count.
@@ -721,6 +1011,7 @@ function HUD:Create()
         HUD:MarkRecContext()
         HUD:Refresh()
         self:SetScript('OnUpdate', function(frame, dt)
+            HUD:VisibilityTick(dt)
             frame.elapsedUpdate = frame.elapsedUpdate + dt
             if frame.elapsedUpdate >= 1 then frame.elapsedUpdate = 0; HUD:Refresh() end
         end)
@@ -790,8 +1081,7 @@ function HUD.SummaryTexts(farm)
     local items = (row.allLoot or row.loot or 0) * hours       -- received, whether listed or not
     local total = items + (farm.coins or 0)
     local grade = result.grade
-    local nextGrade
-    for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
+    local nextGrade = R.NextGrade(grade)
     local passive = farm.fromPassive ~= nil
     local t = {continued = base ~= nil, base = base, merged = merged, passive = passive}
     t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"')
@@ -1878,11 +2168,180 @@ function HUD.StatusWord(r, autoPaused)
     return r.running and 'Running' or autoPaused and 'Auto-paused' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready'
 end
 
+-- ---------------------------------------------------------------- visibility (2.22)
+-- One place decides whether the window is seen (HUD:ApplyVisibility), first match wins:
+-- 1. closed with X (or /ngc hud): stays closed, nothing reopens it but opening it again;
+-- 2. Hide in combat and in combat: hidden with Hide(), so no mouse area and nothing to click;
+-- 3. Show on mouseover: shown, faded out until the cursor is over the window's own rectangle;
+-- 4. otherwise shown as usual.
+-- Only the alpha / shown state changes: size, position and collapsed state stay, and sessions,
+-- recording, passive tracking and their timers run in Core whatever the window shows.
+HUD.FADE_IN, HUD.FADE_OUT, HUD.HIDE_DELAY = .15, .2, .3
+function HUD.IsOpen() return settings().visible == true end
+function HUD.Mouseover() return settings().mouseover == true end
+function HUD.HideInCombat() return settings().hideInCombat == true end
+-- Combat from the game itself (login, /reload during a fight); kept by the REGEN events after that.
+function HUD.CombatNow()
+    if type(InCombatLockdown) == 'function' and InCombatLockdown() then return true end
+    if type(UnitAffectingCombat) == 'function' and UnitAffectingCombat('player') then return true end
+    return false
+end
+function HUD.InCombat()
+    if HUD.combat == nil then HUD.combat = HUD.CombatNow() end
+    return HUD.combat
+end
+
+-- The cursor over the window's rectangle: the header, texts and buttons are all inside it, so
+-- moving between them changes nothing (no flicker). Tooltips are not part of it.
+function HUD:CursorOver()
+    local f = self.frame
+    if not f then return false end
+    local over = try(f, 'IsMouseOver')
+    if over == nil and type(MouseIsOver) == 'function' then over = MouseIsOver(f) end
+    return over and true or false
+end
+-- Its own pop-ups (Rec's choice, R's confirmation) keep it shown while open.
+function HUD:MenuOpen()
+    local p, c = self.choice, self.confirm
+    return (p and p:IsShown() or c and c:IsShown()) and true or false
+end
+local function mouseDown()
+    if type(IsMouseButtonDown) ~= 'function' then return false end
+    return (IsMouseButtonDown('LeftButton') or IsMouseButtonDown('RightButton')) and true or false
+end
+
+-- A faded-out window takes no clicks; it takes them again as soon as it starts to fade in.
+function HUD:SetMouseTaken(on)
+    local f = self.frame
+    if not f or f.mouseTaken == on then return end
+    f.mouseTaken = on
+    for _, region in ipairs(f.mouseRegions or {f}) do try(region, 'EnableMouse', on) end
+end
+function HUD:SetFadeAlpha(a)
+    local f = self.frame
+    f.fade.alpha = a
+    try(f, 'SetAlpha', a)
+    self:SetMouseTaken(a > 0)
+    if a == 0 then
+        -- Nothing hovered is left behind on an unseen window.
+        if f.barHit then f.barHit.hovered = false end
+        if f.ttlHit then f.ttlHit.hovered = false end
+    end
+end
+
+-- Every frame while the window is shown (its OnUpdate). Only Show on mouseover does anything:
+-- after the cursor leaves, a short delay, then a fade-out; coming back cancels the delay and fades in.
+-- Held shown while moving, while a mouse button pressed on it is down, and while its pop-up is open.
+function HUD:VisibilityTick(dt)
+    local f = self.frame
+    local v = f and f.fade
+    if not v then return end
+    if not HUD.Mouseover() then
+        if v.alpha ~= 1 or v.wait then v.wait, v.target = nil, 1; self:SetFadeAlpha(1) end
+        return
+    end
+    local over = self:CursorOver()
+    local down = mouseDown()
+    if down and not v.down then v.press = over end      -- a press that began on the window
+    if not down then v.press = false end
+    v.down = down
+    local grip = f.grip and f.grip.start
+    if over or v.press or f.moving or grip or self:MenuOpen() then
+        v.wait, v.target = nil, 1
+    elseif v.target == 1 and not v.wait then
+        v.wait = HUD.HIDE_DELAY
+    end
+    if v.wait then
+        v.wait = v.wait - (dt or 0)
+        if v.wait <= 0 then v.wait, v.target = nil, 0 end
+    end
+    if v.alpha ~= v.target then
+        local a
+        if v.target > v.alpha then a = math.min(v.target, v.alpha + (dt or 0) / HUD.FADE_IN)
+        else a = math.max(v.target, v.alpha - (dt or 0) / HUD.FADE_OUT) end
+        self:SetFadeAlpha(a)
+    end
+end
+
+-- A move or a resize by the grip in progress ends where it is (a fight hiding the window).
+function HUD:EndDrag()
+    local f = self.frame
+    if not f then return end
+    if f.moving then stopMove(f) end
+    local g = f.grip
+    if g and g.start then
+        g:SetScript('OnUpdate', nil); g.start = nil
+        HUD:SetScale(f:GetScale() or 1, true)
+    end
+end
+
+-- reveal: opened or switched on by hand, so the window is seen at first (with Show on mouseover it
+-- fades out after the delay unless the cursor is on it). Otherwise (login, /reload, a fight's end)
+-- it is seen with Show on mouseover only when the cursor is over it.
+function HUD:ApplyVisibility(reveal)
+    local f = self.frame
+    if not f then return end
+    local v = f.fade
+    v.wait, v.press = nil, false
+    if not HUD.IsOpen() or (HUD.HideInCombat() and HUD.InCombat()) then
+        self:EndDrag()
+        v.target = HUD.Mouseover() and 0 or 1
+        self:SetFadeAlpha(v.target)
+        if f:IsShown() then f:Hide() end
+        return
+    end
+    if not HUD.Mouseover() then
+        v.target = 1; self:SetFadeAlpha(1)
+    elseif reveal then
+        v.target = 1; self:SetFadeAlpha(1)
+    elseif f:IsShown() and v.alpha > 0 then
+        v.target = 1                            -- already seen: the tick decides when it fades
+    else
+        -- Seen only with the cursor on it, faded in from nothing.
+        self:SetFadeAlpha(0)
+        v.target = self:CursorOver() and 1 or 0
+        if v.target == 1 then self:SetMouseTaken(true) end
+    end
+    if not f:IsShown() then f:Show() end
+end
+
+-- The eye in the header and Options -> Session window: one setting (NgcFarmDB.hud.mouseover).
+-- Off at once restores the window and cancels a pending fade.
+function HUD:SetMouseover(on)
+    settings().mouseover = on and true or false
+    self:ApplyVisibility(true)
+    self:PaintEye()
+    if self.frame and self.frame.eye and self.frame.eye.hovered then self:EyeTooltip(self.frame.eye) end
+    if ns.UI and ns.UI.RefreshOptions then ns.UI:RefreshOptions() end
+end
+-- Options -> Session window. During a fight it applies at once.
+function HUD:SetHideInCombat(on)
+    settings().hideInCombat = on and true or false
+    self:ApplyVisibility()
+end
+-- Gold border and a gold eye while Show on mouseover is on.
+function HUD:PaintEye()
+    local eye = self.frame and self.frame.eye
+    if not eye then return end
+    local on = HUD.Mouseover()
+    if on then try(eye, 'SetBackdropBorderColor', .85, .63, .42, 1)
+    elseif eye.hovered then try(eye, 'SetBackdropBorderColor', .55, .55, .58, 1)
+    else try(eye, 'SetBackdropBorderColor', .27, .27, .29, 1) end
+    if eye.icon then
+        if on then try(eye.icon, 'SetVertexColor', .85, .63, .42, 1) else try(eye.icon, 'SetVertexColor', .9, .9, .9, 1) end
+    end
+    eye.active = on
+end
+function HUD:EyeTooltip(owner)
+    HUD.Tip(owner, HUD.Mouseover() and 'Show on mouseover: On' or 'Show on mouseover: Off')
+end
+
 -- Show or hide the window and remember it for the next login / reload.
 function HUD:SetVisible(on)
     local f = self:Create()
     settings().visible = on and true or false
-    if on then f:Show(); try(f, 'Raise') else f:Hide() end
+    self:ApplyVisibility(on)
+    if on and f:IsShown() then try(f, 'Raise') end
 end
 
 -- /ngc hud reset: default position, size, font and opacity.
@@ -1895,8 +2354,10 @@ function HUD:ResetLayout()
     self:SetVisible(true)
 end
 
+-- Opened / closed by hand: hidden by a fight or faded out still counts as open.
 function HUD:Toggle()
-    self:SetVisible(not self:Create():IsShown())
+    self:Create()
+    self:SetVisible(not HUD.IsOpen())
 end
 
 -- A saved farm changed (its item list in the main window, a mob removed ...): an open save
@@ -1922,9 +2383,18 @@ events:RegisterEvent('PLAYER_ENTERING_WORLD')
 events:RegisterEvent('ZONE_CHANGED')
 events:RegisterEvent('ZONE_CHANGED_INDOORS')
 events:RegisterEvent('ZONE_CHANGED_NEW_AREA')
+-- Entering / leaving combat (2.22, Hide in combat).
+events:RegisterEvent('PLAYER_REGEN_DISABLED')
+events:RegisterEvent('PLAYER_REGEN_ENABLED')
 events:SetScript('OnEvent', function(_, event)
+    if event == 'PLAYER_REGEN_DISABLED' or event == 'PLAYER_REGEN_ENABLED' then
+        HUD.combat = event == 'PLAYER_REGEN_DISABLED'
+        if HUD.HideInCombat() then HUD:ApplyVisibility() end
+        return
+    end
     HUD:MarkRecContext()
     if event ~= 'PLAYER_LOGIN' and event ~= 'PLAYER_ENTERING_WORLD' then HUD:Refresh(); return end
+    HUD.combat = HUD.CombatNow()            -- a /reload during a fight starts in combat
     -- The very first start of the addon shows the session window once; after that
     -- it opens as you left it.
     if settings().visible == nil then settings().visible = true end
@@ -1933,7 +2403,7 @@ events:SetScript('OnEvent', function(_, event)
         HUD:ShowRecordSummary(NgcFarmDB.recordDraft)
     end
     if settings().visible == true then
-        local f = HUD:Create()
-        if not f:IsShown() then f:Show() end
+        HUD:Create()
+        HUD:ApplyVisibility()
     end
 end)

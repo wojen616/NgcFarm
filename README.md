@@ -49,7 +49,9 @@ you are really making while you farm.
 - **Kills** from nameplate deaths and loot windows - only mobs you fought (your target, on your
   threat table or targeting you, not tapped by others).
 - **Collapse** (chevron) to a two-line bar with the total and kills; hover it for a live card
-  with every detail. Total-only, XP/h, font size and opacity in Options.
+  with every detail. While levelling the bar also shows **TTL** (time to next level, e.g.
+  `TTL: 1h 24m`) at its right end; hover TTL for the XP/h it comes from. Total-only, XP/h,
+  time to level on the bar, font size and opacity in Options.
 - A small gold **X** beside farm mobs on nameplates and tooltips while a farm runs.
 - Options → Session: **auto-pause** when idle (on, 3 min; idle time not counted, fighting
   resumes), **auto-start** in the chosen farm, **bag space** (free slots and when they will be
@@ -106,8 +108,8 @@ you are really making while you farm.
   loot), e.g. `20.0% — 6/30 obs. • 11 pcs`; raw counts are merged, never percentages. Kills not
   looted, corpses opened in a group, chests and quest rewards count as received loot only. Farms
   recorded before 2.12 keep everything but have no loot observations until continued.
-- Extended Farm → **Custom**: grade icons (gold 150+ kills & 45+ min, silver 75 & 20, bronze 30
-  & 10, poor), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
+- Extended Farm → **Custom**: grade icons (bronze 20+ kills & 5+ min, silver 75 & 15, gold 200
+  & 30, poor below bronze), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
   farm marks only its own mobs. Estimates blend the recording with the database loot tables at
   your kill rate, weighted by the grade.
 - **Remove items from a farm's list**: a red **X** beside each item, in the save window before
@@ -129,8 +131,11 @@ you are really making while you farm.
   tables of the same mobs at your kill rate; the recording's share follows the sample grade (gold
   85%, silver 65%, bronze 45%, poor 25%), or 100% when the database knows under half of the kills.
   The card's tooltip shows the real share and, only when there are some, the removed items.
-- **Sample** grades: gold 150+ kills and 45+ min, silver 75 and 20, bronze 30 and 10, otherwise
-  poor. The card's tooltip shows the next grade with your kills and minutes against its needs.
+- **Sample** grades (2.20): bronze 20+ kills and 5+ min, silver 75+ and 15+, gold 200+ and 30+,
+  otherwise poor. Both are needed (qualifying kills and recorded/active time); a value equal to a
+  threshold counts. The grade is never stored: saved farms are graded from their own kills and time,
+  so they follow the thresholds at once, without a burst of notices. The card's tooltip shows the
+  next grade with your kills and minutes against its needs, and all thresholds.
 - **Points on the map**: kills and sightings of one mob within 15 yd are one point; a sighting is
   where you stood when its nameplate appeared, so points are approximate, not confirmed spawns.
 - **Drop chances** (line over the loot table): corpses that had the item / corpses observed; under

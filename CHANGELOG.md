@@ -1,5 +1,98 @@
 # NgcFarm changelog
 
+## 2.23.0 — vertical layout for the collapsed session window (2026-11-29)
+- **Option** Options -> Session -> *Collapsed layout*: *Horizontal* (the bar so far, default) or
+  *Vertical*, saved in `NgcFarmDB.hud.collapsedLayout`. It applies at once (no /reload) and only
+  to the collapsed window; the full window is unchanged.
+- **Vertical:** five rows. `NgcFarm  Passive` (the tag only while the passive session is the
+  current mode; the grade icon as before), the header buttons in their usual order and
+  conditions (R, eye, Rec, collapse, main window, X; the same buttons, moved to a row of their
+  own), `Total:` with the coin icons, `Kills:`, `TTL:`. The values are the horizontal bar's own.
+- **TTL** follows *Show time to level when collapsed*: off or at max level the fifth row and its
+  room go away; no data shows `TTL: —`. Its tooltip still shows XP/h; no XP/h row.
+- **Size:** narrower and taller than the bar, measured once per font size (a typical total, a
+  six-digit kill count, TTL's widest text, the title; at least the row of buttons), so kills and
+  TTL updates never resize it. From 1,000 g the total shows gold only and from a million kills
+  `1.2M`; the hover card over Total / Kills has the exact values. The title row drags the window.
+- **Switching** keeps the top-left corner (clamped to the screen), clears the old anchors, keeps
+  the buttons, handlers, session and statistics, and never shows a window closed with X or hidden
+  by a fight. Show on mouseover uses the window's current rectangle.
+- Tests in tools/test_visibility.lua (rows and order, both layouts, switching during a session,
+  collapse / expand, passive / recording, TTL on / off / max level / no data, large values, font
+  sizes and scale, top-left corner, mouseover and Hide in combat, /reload) and test_routes.lua.
+
+## 2.22.0 — Show on mouseover and Hide in combat for the session window (2026-11-29)
+- **Eye in the header** between R and Rec (order: R, eye, Rec, the other buttons; the resume
+  pictogram sits between R and the eye when shown). It switches *Show on mouseover*: off, the window
+  is shown as usual; on, the whole window (header too, collapsed or not) fades out 0.3 s after the
+  cursor leaves it (0.2 s fade) and fades back in (0.15 s) when the cursor is over its rectangle.
+  Coming back within the delay cancels the hide. Gold border and icon while on; tooltips
+  "Show on mouseover: On / Off". The window is 19 px wider for the eye, so R, the pictogram and
+  the title keep their places.
+- **No overlay.** The cursor is checked against the window's own rectangle (its current size and
+  place, header, texts and buttons included), so moving between them never flickers. A faded-out
+  window takes no clicks; it takes them again as soon as it fades in. Size, place and collapsed
+  state never change. Kept shown while you move it, while a mouse button pressed on it is held and
+  while Rec's choice or R's confirmation is open; tooltips never keep it.
+- **Hide in combat** (Options -> Session, off by default): the window is hidden for the whole
+  fight, with no mouse area, and comes back by the other settings when the fight ends. A move or a
+  resize in progress ends where it is (the place is saved). Switching it mid-fight applies at once.
+- **One visibility rule** (`SessionHUD:ApplyVisibility`): closed with X stays closed (the cursor
+  never reopens it, opening it again keeps Show on mouseover), then Hide in combat during a fight,
+  then Show on mouseover, then normal. Checked at login, /reload (also during a fight), reopening
+  and the combat events; no timers, so nothing can show the window during a fight.
+- **Options** -> Session: *Show session window on mouseover* (in step with the eye) and *Hide in
+  combat*, saved in `NgcFarmDB.hud.mouseover` / `hideInCombat`. Turning mouseover off restores the
+  window at once. Sessions, recording, passive tracking, the active farm and their timers run on
+  while the window is out of sight.
+- Tests: tools/test_visibility.lua (eye, fades, delay, holds, X, combat with every combination,
+  fights during fades / moves / resizes, settings changed mid-fight, /reload in combat, statistics
+  while hidden, no mouse area while unseen) and the options switches in test_routes.lua.
+
+## 2.21.0 — time to level on the collapsed session bar (2026-11-29)
+- **TTL on the collapsed bar.** The second line of the collapsed session window shows
+  `TTL: 1h 24m` (`TTL: 24m` under an hour, `TTL: <1m` under a minute) at its right end, under the
+  header buttons. Without a believable estimate (no XP yet, 0 XP/h, 100 h or more) it shows
+  `TTL: —`, never 0 or infinity. Hidden at max level and with XP turned off.
+- **One estimate.** TTL uses the session report's time to level (Core `secondsToLevel` from the
+  session XP/h), through the same filter (`SessionHUD.LevelETA`) as the full window's XP line and
+  the bar's hover card. Pause freezes it with the session, Reset clears it, a level-up starts on
+  the next level. It refreshes with the window's existing one-second update (no new OnUpdate).
+- **Time to level without seconds.** The full window's XP line and the bar's hover card show
+  "level in 1:24" (H:MM) instead of H:MM:SS.
+- **Tooltip only over TTL:** "Time to next level" and the XP/h it comes from, or "Not enough XP
+  data." The total keeps its session card; TTL's area also drags the window.
+- **Option:** Options -> Session -> *Show time to level when collapsed* (on by default, saved in
+  `NgcFarmDB.hud.showTTL`). It applies at once and is independent of *Show XP/h*.
+- **Layout.** Room for TTL's widest text is measured once per font size, so a changing time or total
+  never moves the bar. With TTL the collapsed bar is wider (room for a typical total and kills
+  beside TTL; it grows with the font size), its height is unchanged and the font is never shrunk.
+  A total that is still too long drops the "Total" label, then shortens the bag warning. With TTL
+  off (or at max level) the bar is as before. The full window is unchanged. The title on the
+  wider bar uses the extra room (a passive "Passi..." tag is cut later), still left of R and Rec.
+- Tests: formats, no data / 0 XP/h / slow rate, XP gain and level-up, pause and reset, max level,
+  collapse and expand, the option (also with Show XP/h off), long gold and kill counts, font sizes
+  and window scale, tooltips kept apart.
+
+## 2.20.0 — lower sample grade thresholds (2026-11-29)
+- **Lower sample grades.** Bronze needs 20 kills and 5 min (was 30 and 10), Silver 75 and 15 (was
+  75 and 20), Gold 200 and 30 (was 150 and 45). Both are still needed, a value equal to a threshold
+  counts, and Poor stays the starting grade below Bronze. The counts are unchanged: qualifying kills
+  of the farm and its recorded time (the active time of a saved recent location).
+- **One table.** `Recorder.GRADES` is the only place with the thresholds; the grade, the session
+  window title and tooltip, the SAMPLE card and its next-grade tooltip, the recording and *Save
+  recent location* summaries, the grade-up notice and the new thresholds line in the SAMPLE card and
+  notice option tooltips all read it (the summary no longer has its own next-grade loop).
+- **Saved farms regraded, nothing replayed.** The grade is never stored, so every saved farm is
+  graded from its saved kills and time with the new thresholds; no data is changed or reset. A farm
+  that was Gold with 150-199 kills is Silver now (Gold needs 200 kills). Loading, opening a farm,
+  choosing an active farm or a /reload shows no grade-up notice: a recording or active farm starts
+  from the grade it already has, and only a real step up afterwards shows one.
+- The passive tracking option's description is shorter (under the 70-character limit).
+- Tests: every threshold below, exactly at and above, kills alone and time alone, notices by kill
+  and by time, saved farms regraded without notices after login, choosing and /reload, the Save
+  recent location summary.
+
 ## 2.19.0 — passive locations, Rec saves a recent location, R resets the passive session (2026-11-29)
 - **Passive tracking goes on everywhere.** Changing zone or subzone never resets the passive
   session. Each stay in one place is a *location* (segment): map id and subzone (the map itself

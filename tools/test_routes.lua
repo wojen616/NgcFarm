@@ -771,6 +771,10 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     assert(GameTooltip.text == 'Sample: Poor' and GameTooltip.lines[1] == 'Next: ' .. nextGrade.name
         and GameTooltip.lines[2] == 'Kills: 2 / ' .. nextGrade.kills and GameTooltip.lines[3] == 'Time: 30 / ' .. nextGrade.minutes .. ' min',
         table.concat(GameTooltip.lines, ' | '))
+    -- 2.20: 30 min but 2 kills is still Poor (time alone); the tooltip lists the thresholds from the table.
+    assert(nextGrade.key == 'bronze' and nextGrade.kills == 20 and nextGrade.minutes == 5)
+    assert(GameTooltip.lines[#GameTooltip.lines] == 'Grades (kills and minutes): Bronze 20+ kills & 5+ min, Silver 75 & 15, Gold 200 & 30.',
+        tostring(GameTooltip.lines[#GameTooltip.lines]))
     GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
     local estTip = table.concat(GameTooltip.lines, '\n')
     assert(GameTooltip.text == 'Est. / hour' and not estTip:find('removed', 1, true), estTip)
@@ -863,13 +867,15 @@ test('custom farm details: red X takes an item off the list, Removed items resto
     -- Options: the notice switch (on by default), off hides the notice at once.
     assert(loadchunk(read('SampleToast.lua'), '@SampleToast.lua'))('NgcFarm', ns)
     panel.tabs.options.scripts.OnClick()
-    ns.SampleToast:Show(ns.Recorder.GRADES[3], 30, 600)
+    ns.SampleToast:Show(ns.Recorder.GRADES[3], 20, 300)
     assert(ns.SampleToast:IsShown())
     panel.sampleToast:SetChecked(false); panel.sampleToast.scripts.OnClick(panel.sampleToast)
     assert(NgcFarmDB.sampleToast == false and not ns.SampleToast:IsShown())
-    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 1200) and not ns.SampleToast:IsShown())
+    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 900) and not ns.SampleToast:IsShown())
     panel.sampleToast:SetChecked(true); panel.sampleToast.scripts.OnClick(panel.sampleToast)
     assert(NgcFarmDB.sampleToast == true and not ns.SampleToast:IsShown())
+    GameTooltip.lines = nil; panel.sampleToast.scripts.OnEnter(panel.sampleToast)
+    assert(GameTooltip.lines[2] == 'Grades (kills and minutes): ' .. ns.Recorder.GradeThresholds() .. '.', tostring(GameTooltip.lines[2]))
     panel.tabs.farming.scripts.OnClick()
     NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, nil
 end)
@@ -1618,6 +1624,41 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(NgcFarmDB.hud.showXP == false and not ns.SessionHUD.frame.xp:IsShown() and ns.SessionHUD.frame.height < h)
     panel.hudXP:SetChecked(true); panel.hudXP.scripts.OnClick(panel.hudXP)
     assert(ns.SessionHUD.frame.xp:IsShown())
+    -- 2.21: time to level on the collapsed bar, a switch of its own (on by default) with a short tooltip.
+    assert(panel.hudTTL:GetChecked() and ns.SessionHUD.ShowTTL())
+    GameTooltip.lines = nil; panel.hudTTL.scripts.OnEnter(panel.hudTTL)
+    assert(GameTooltip.text == 'Show time to level when collapsed' and #GameTooltip.lines == 1
+        and GameTooltip.lines[1] == 'Show TTL on the collapsed session bar.', tostring(GameTooltip.text))
+    panel.hudTTL:SetChecked(false); panel.hudTTL.scripts.OnClick(panel.hudTTL)
+    assert(NgcFarmDB.hud.showTTL == false and not ns.SessionHUD.ShowTTL() and NgcFarmDB.hud.showXP ~= false, 'independent of Show XP/h')
+    ns.UI:RefreshOptions(); assert(not panel.hudTTL:GetChecked())
+    panel.hudTTL:SetChecked(true); panel.hudTTL.scripts.OnClick(panel.hudTTL)
+    assert(NgcFarmDB.hud.showTTL == true and ns.SessionHUD.ShowTTL())
+    -- 2.22: Show on mouseover (the same setting as the eye in the header) and Hide in combat, both off.
+    local H = ns.SessionHUD
+    assert(not panel.hudMouseover:GetChecked() and not panel.hudCombat:GetChecked() and not H.Mouseover() and not H.HideInCombat())
+    GameTooltip.lines = nil; panel.hudCombat.scripts.OnEnter(panel.hudCombat)
+    assert(GameTooltip.text == 'Hide in combat' and #GameTooltip.lines == 1 and GameTooltip.lines[1] == 'Hide the session window during combat.')
+    panel.hudMouseover:SetChecked(true); panel.hudMouseover.scripts.OnClick(panel.hudMouseover)
+    assert(NgcFarmDB.hud.mouseover == true and H.frame.eye.active, 'the eye follows the option')
+    H.frame.eye.scripts.OnClick(H.frame.eye)
+    assert(NgcFarmDB.hud.mouseover == false and not panel.hudMouseover:GetChecked(), 'the option follows the eye')
+    panel.hudCombat:SetChecked(true); panel.hudCombat.scripts.OnClick(panel.hudCombat)
+    assert(NgcFarmDB.hud.hideInCombat == true and H.HideInCombat())
+    ns.UI:RefreshOptions(); assert(panel.hudCombat:GetChecked() and not panel.hudMouseover:GetChecked())
+    panel.hudCombat:SetChecked(false); panel.hudCombat.scripts.OnClick(panel.hudCombat)
+    assert(NgcFarmDB.hud.hideInCombat == false)
+    -- 2.23: Collapsed layout, Horizontal (default) or Vertical, at once and only when collapsed.
+    assert(panel.layoutButtons.horizontal:GetText():find('» Horizontal', 1, true) and H.CollapsedLayout() == 'horizontal')
+    local fullWidth = H.frame.width
+    panel.layoutButtons.vertical.scripts.OnClick(panel.layoutButtons.vertical)
+    assert(NgcFarmDB.hud.collapsedLayout == 'vertical' and panel.layoutButtons.vertical:GetText():find('» Vertical', 1, true)
+        and not panel.layoutButtons.horizontal:GetText():find('»', 1, true))
+    assert(H.frame.width == fullWidth and not H.Vertical(), 'the full window is not touched')
+    H:SetCollapsed(true); assert(H.Vertical() and H.frame.vtotal:IsShown())
+    H:SetCollapsed(false)
+    panel.layoutButtons.horizontal.scripts.OnClick(panel.layoutButtons.horizontal)
+    assert(NgcFarmDB.hud.collapsedLayout == 'horizontal')
     -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
     assert(not panel.hudTotal:GetChecked())
     local h2 = ns.SessionHUD.frame.height
