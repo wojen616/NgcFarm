@@ -49,7 +49,9 @@ you are really making while you farm.
 - **Kills** from nameplate deaths and loot windows - only mobs you fought (your target, on your
   threat table or targeting you, not tapped by others).
 - **Collapse** (chevron) to a two-line bar with the total and kills; hover it for a live card
-  with every detail. Total-only, XP/h, font size and opacity in Options.
+  with every detail. While levelling the bar also shows **TTL** (time to next level, e.g.
+  `TTL: 1h 24m`) at its right end; hover TTL for the XP/h it comes from. Total-only, XP/h,
+  time to level on the bar, font size and opacity in Options.
 - A small gold **X** beside farm mobs on nameplates and tooltips while a farm runs.
 - Options → Session: **auto-pause** when idle (on, 3 min; idle time not counted, fighting
   resumes), **auto-start** in the chosen farm, **bag space** (free slots and when they will be

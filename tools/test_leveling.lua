@@ -281,6 +281,111 @@ test('session window collapses to a bar with the total and a hover card', functi
     SlashCmdList.NGCFARM('stop')
 end)
 
+test('collapsed bar: time to level, its tooltip, the option and the room kept for it', function()
+    local HUD, S = ns.SessionHUD, ns.Session
+    local function plain(text) return ((text or ''):gsub('|T.-|t', '@'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+    local function tip(area)
+        GameTooltip.lines, GameTooltip.text = nil, nil
+        area.scripts.OnEnter(area)
+        return GameTooltip.text, GameTooltip.lines or {}
+    end
+    -- Formats.
+    assert(HUD.ShortTime(5040) == '1h 24m' and HUD.ShortTime(1440) == '24m' and HUD.ShortTime(59) == '<1m' and HUD.ShortTime(0) == '<1m')
+    assert(HUD.ShortTime(3600) == '1h 0m' and HUD.ShortTime(359999) == '99h 59m')
+    assert(HUD.LevelETA({leveling = true, secondsToLevel = 360000}) == nil and HUD.LevelETA({leveling = false, secondsToLevel = 60}) == nil)
+    SlashCmdList.NGCFARM('hud')
+    local f = HUD.frame
+    f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown(), 'the full window has no TTL')
+    local fullXP = f.xp:GetText()
+    f.collapse.scripts.OnClick()
+    -- No XP yet: a dash, never 0 or infinity; the tooltip says why.
+    assert(f.ttl:IsShown() and f.ttlHit:IsShown() and plain(f.ttl:GetText()) == 'TTL: —', plain(f.ttl:GetText()))
+    assert(f.ttl.point[1] == 'TOPRIGHT' and f.ttl.point[2] == -10 and f.ttl.point[3] == f.bar.point[3], 'right end of the total line')
+    assert(f.ttl.point[3] < f.close.point[3], 'under the header buttons')
+    local title, lines = tip(f.ttlHit)
+    assert(title == 'Time to next level' and #lines == 1 and lines[1] == 'Not enough XP data.', tostring(lines[1]))
+    assert(f.ttlHit.scripts.OnDragStart, 'TTL drags the window like the rest of the bar')
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    local width, height = f.width, f.height
+    assert(width > HUD.BAR_WIDTH and height <= 60, 'room for TTL, not a taller bar: ' .. width .. 'x' .. height)
+    local slot = f.bar.width
+    assert(slot + HUD.TTL_GAP + f.ttlReserve + 20 == width, 'total slot + gap + TTL fill the bar')
+    assert(f.barHit.width <= slot + 4, 'the hover card area stops before TTL')
+    -- XP: the same estimate as the full window (Core secondsToLevel from the session XP/h).
+    xp(400); clock = clock + 1800; f.scripts.OnUpdate(f, 1)        -- +300 in 30 min: 600 XP/h, 600 to go
+    local r = S.GetReport()
+    assert(r.secondsToLevel == 3600 and plain(f.ttl:GetText()) == 'TTL: 1h 0m', plain(f.ttl:GetText()))
+    title, lines = tip(f.ttlHit)
+    assert(title == 'Time to next level' and #lines == 1 and lines[1] == 'XP/h: 600', tostring(lines[1]))
+    GameTooltip.lines = nil; f.scripts.OnUpdate(f, 1)
+    assert(GameTooltip.lines and GameTooltip.lines[1] == 'XP/h: 600', 'the TTL tooltip stays live while hovered')
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    assert(f.width == width and f.bar.width == slot, 'a new time moves nothing')
+    -- Level-up: the next level's estimate.
+    xp(50, 11, 1100); f.scripts.OnUpdate(f, 1)                      -- 950 XP in 30 min: 1,900 XP/h, 1,050 to go
+    assert(plain(f.ttl:GetText()) == 'TTL: 33m', plain(f.ttl:GetText()))
+    -- Paused: frozen with the session's XP/h; Reset: no data again.
+    S.Pause(); clock = clock + 600; f.scripts.OnUpdate(f, 1)
+    assert(plain(f.ttl:GetText()) == 'TTL: 33m', 'paused: ' .. plain(f.ttl:GetText()))
+    S.Start(false); S.Reset(); f.scripts.OnUpdate(f, 1)
+    assert(plain(f.ttl:GetText()) == 'TTL: —' and select(2, tip(f.ttlHit))[1] == 'Not enough XP data.')
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    -- A very slow rate (100 h and more): no believable estimate, the rate is still in the tooltip.
+    xp(51); clock = clock + 3600; f.scripts.OnUpdate(f, 1)
+    assert(plain(f.ttl:GetText()) == 'TTL: —' and select(2, tip(f.ttlHit))[1] == 'XP/h: 1', select(2, tip(f.ttlHit))[1])
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    xp(1000); f.scripts.OnUpdate(f, 1)
+    -- Tooltips stay apart: the total shows the session card, TTL only its own.
+    title = tip(f.barHit); assert(title == 'NgcFarm session', tostring(title)); f.barHit.scripts.OnLeave(f.barHit)
+    for _, h in ipairs(f.hovers) do assert(h.key ~= 'ttl' and not h:IsShown()) end
+    -- The option: off removes TTL and its room at once, on brings both back (no /reload).
+    assert(HUD.ShowTTL() and NgcFarmDB.hud.showTTL == nil, 'on by default')
+    HUD:SetShowTTL(false)
+    assert(NgcFarmDB.hud.showTTL == false and not f.ttl:IsShown() and not f.ttlHit:IsShown())
+    assert(f.width == HUD.BAR_WIDTH and f.bar.width == HUD.BAR_WIDTH - 20 and f.height == height, 'no room kept')
+    HUD:SetShowTTL(true)
+    assert(f.ttl:IsShown() and f.width == width and f.bar.width == slot)
+    -- Show XP/h (the full window's line) does not turn TTL or its tooltip off.
+    HUD:SetShowXP(false); f.scripts.OnUpdate(f, 1)
+    assert(f.ttl:IsShown() and plain(f.ttl:GetText()):find('^TTL: %d') and select(2, tip(f.ttlHit))[1]:find('^XP/h: '))
+    f.ttlHit.scripts.OnLeave(f.ttlHit)
+    HUD:SetShowXP(true)
+    -- Long gold and kill counts with client-like widths: the shorter text, never under TTL.
+    local FS = getmetatable(f.bar)
+    local function px(fs, s) return #plain(s) * (fs.fontSize or 12) * .54 end
+    FS.SetFont = function(self, _, size) self.fontSize = size end
+    FS.GetUnboundedStringWidth = function(self) return px(self, self.text) end
+    HUD:ApplyStyle(); f.scripts.OnUpdate(f, 1)
+    width, slot = f.width, f.bar.width
+    assert(slot + HUD.TTL_GAP + f.ttlReserve + 20 == width and plain(f.bar:GetText()):find('^Total'), 'a short total keeps its label')
+    S.Current().copper, S.Current().kills = 123456789, 12345; f.scripts.OnUpdate(f, 1)
+    local text = plain(f.bar:GetText())
+    assert(not text:find('Total', 1, true) and text:find('12345 kills', 1, true), text)
+    assert(f.width == width and f.bar.width == slot and px(f.bar, f.bar:GetText()) <= slot, 'the bar keeps its size; the text fits: ' .. px(f.bar, f.bar:GetText()) .. ' / ' .. slot)
+    assert(10 + slot + HUD.TTL_GAP <= f.width - 10 - f.ttlReserve, 'no overlap')
+    -- Font sizes: the room follows the font (measured), the font is never shrunk; window scale changes nothing.
+    HUD:SetFontSize(20)
+    assert(f.width > width and f.bar.width + HUD.TTL_GAP + f.ttlReserve + 20 == f.width and f.sizes.ttl == 21 and f.sizes.bar == 21)
+    HUD:SetFontSize(11); assert(f.width == width)
+    HUD:SetScale(1.5, true); f.scripts.OnUpdate(f, 1); assert(f.width == width); HUD:SetScale(1, true)
+    S.Current().copper, S.Current().kills = 0, 0
+    FS.GetUnboundedStringWidth, FS.SetFont = nil, function() end
+    -- Max level: no TTL and no room for it.
+    player.level = 60; f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.BAR_WIDTH)
+    player.level = 11; f.scripts.OnUpdate(f, 1)
+    assert(f.ttl:IsShown())
+    -- No timer of its own: refreshed by the session window's one-second update.
+    assert(f.ttlHit.scripts.OnUpdate == nil and f.ttl.scripts.OnUpdate == nil)
+    -- Expanded: no TTL, the full window as before.
+    f.collapse.scripts.OnClick()
+    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == 250 and f.xp:IsShown())
+    assert(f.xp:GetText():find('^XP/h: '), f.xp:GetText())
+    SlashCmdList.NGCFARM('stop')
+    assert(fullXP:find('^XP/h: '))
+end)
+
 test('an unsaved recording summary comes back after a reload', function()
     NgcFarmDB.customFarms, NgcFarmDB.customNextID = {}, 3
     NgcFarmDB.recordDraft = {name = 'Kobold Vermin', zone = 'Elwynn Forest', map = 0, seconds = 300, xp = 0, coins = 120,

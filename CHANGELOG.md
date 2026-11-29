@@ -1,5 +1,27 @@
 # NgcFarm changelog
 
+## 2.21.0 — time to level on the collapsed session bar (2026-11-29)
+- **TTL on the collapsed bar.** The second line of the collapsed session window shows
+  `TTL: 1h 24m` (`TTL: 24m` under an hour, `TTL: <1m` under a minute) at its right end, under the
+  header buttons. Without a believable estimate (no XP yet, 0 XP/h, 100 h or more) it shows
+  `TTL: —`, never 0 or infinity. Hidden at max level and with XP turned off.
+- **One estimate.** TTL uses the session report's time to level (Core `secondsToLevel` from the
+  session XP/h), through the same filter (`SessionHUD.LevelETA`) as the full window's XP line and
+  the bar's hover card. Pause freezes it with the session, Reset clears it, a level-up starts on
+  the next level. It refreshes with the window's existing one-second update (no new OnUpdate).
+- **Tooltip only over TTL:** "Time to next level" and the XP/h it comes from, or "Not enough XP
+  data." The total keeps its session card; TTL's area also drags the window.
+- **Option:** Options -> Session -> *Show time to level when collapsed* (on by default, saved in
+  `NgcFarmDB.hud.showTTL`). It applies at once and is independent of *Show XP/h*.
+- **Layout.** Room for TTL's widest text is measured once per font size, so a changing time or total
+  never moves the bar. With TTL the collapsed bar is wider (room for a typical total and kills
+  beside TTL; it grows with the font size), its height is unchanged and the font is never shrunk.
+  A total that is still too long drops the "Total" label, then shortens the bag warning. With TTL
+  off (or at max level) the bar is as before. The full window is unchanged.
+- Tests: formats, no data / 0 XP/h / slow rate, XP gain and level-up, pause and reset, max level,
+  collapse and expand, the option (also with Show XP/h off), long gold and kill counts, font sizes
+  and window scale, tooltips kept apart.
+
 ## 2.20.0 — lower sample grade thresholds (2026-11-29)
 - **Lower sample grades.** Bronze needs 20 kills and 5 min (was 30 and 10), Silver 75 and 15 (was
   75 and 20), Gold 200 and 30 (was 150 and 45). Both are still needed, a value equal to a threshold

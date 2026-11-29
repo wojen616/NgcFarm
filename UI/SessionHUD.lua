@@ -29,6 +29,21 @@ local function thousands(value)
 end
 HUD.Thousands = thousands
 
+-- Time to level from the session report (Core S.GetReport: secondsToLevel from the session XP/h).
+-- The one filter for every place that shows it: nil when there is no believable estimate.
+HUD.ETA_MAX = 360000            -- 100 h and more: no estimate
+function HUD.LevelETA(r)
+    local s = r and r.leveling and r.secondsToLevel
+    if type(s) == 'number' and s == s and s >= 0 and s < HUD.ETA_MAX then return s end
+end
+-- Short form for the collapsed bar: 1h 24m, 24m, <1m.
+function HUD.ShortTime(seconds)
+    if seconds < 60 then return '<1m' end
+    local minutes = math.floor(seconds / 60)
+    if minutes < 60 then return minutes .. 'm' end
+    return math.floor(minutes / 60) .. 'h ' .. (minutes % 60) .. 'm'
+end
+
 HUD.MIN_SCALE, HUD.MAX_SCALE = .6, 2
 
 local function savePosition(f)
@@ -97,7 +112,8 @@ function HUD:Refresh()
         .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
     if splitChanged then self:FitSplit() end
     if r.leveling then
-        local eta = r.secondsToLevel and r.secondsToLevel < 360000 and ('  |  level in ' .. elapsed(r.secondsToLevel)) or ''
+        local seconds = HUD.LevelETA(r)
+        local eta = seconds and ('  |  level in ' .. elapsed(seconds)) or ''
         set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
         set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
@@ -107,13 +123,16 @@ function HUD:Refresh()
     local recording = Rec and Rec.IsRecording()
     -- Bags, crowding and auto-pause (Watch.lua) while a session is on.
     local W = ns.Watch
-    local watch, barWarn = {}, ''
+    local watch, barWarn, barWarnShort = {}, '', ''
     if W and (r.running or r.paused) then
         local b, c = W.Bags(), W.Crowd()
         if b then
             watch[#watch + 1] = (b.warn and '|cffff8a7a' or '|cff9a9aa0') .. 'Bags: ' .. b.free .. ' free'
                 .. (b.minutes and string.format(' (full in ~%d min)', math.floor(b.minutes + .5)) or '') .. '|r'
-            if b.warn then barWarn = barWarn .. '  |cffff8a7a• bags ' .. (b.minutes and (math.floor(b.minutes + .5) .. ' min') or b.free .. ' free') .. '|r' end
+            if b.warn then
+                barWarn = barWarn .. '  |cffff8a7a• bags ' .. (b.minutes and (math.floor(b.minutes + .5) .. ' min') or b.free .. ' free') .. '|r'
+                barWarnShort = barWarnShort .. '  |cffff8a7a• bags|r'
+            end
         end
         if c.players > 0 or c.tapped > 0 then
             watch[#watch + 1] = (c.crowded and '|cffffc470' or '|cff9a9aa0') .. c.players .. ' player' .. (c.players == 1 and '' or 's') .. ' nearby'
@@ -123,13 +142,27 @@ function HUD:Refresh()
             local alt = W.Alternative()
             watch[#watch + 1] = '|cffffc470Crowded' .. (alt and (' - try ' .. alt.name) or ' - consider another farm') .. '|r'
             barWarn = barWarn .. '  |cffffc470• crowded|r'
+            barWarnShort = barWarnShort .. '  |cffffc470• crowded|r'
         end
         if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight to go on.|r' end
     end
     f.watchRows = watch
     set(f.watch, table.concat(watch, '\n'))
-    set(f.bar, (recording and not recButton and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or '')
-        .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills' .. barWarn)
+    -- Collapsed bar: the full text, then shorter forms for a narrow slot (FitBar picks one in Layout):
+    -- without the "Total" label, then with short warnings.
+    local prefix = recording and not recButton and (REC_ICON .. ' ') or ''
+    local amount = money(r.total) .. (warning and ' *' or '')
+    local kills = '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills'
+    local variants = {prefix .. '|cffd9a06bTotal|r  ' .. amount .. kills .. barWarn, prefix .. amount .. kills .. barWarn}
+    if barWarnShort ~= barWarn then variants[3] = prefix .. amount .. kills .. barWarnShort end
+    local barKey = table.concat(variants, '\n')
+    if f.barKey ~= barKey then
+        f.barKey, f.barVariants = barKey, variants; dirty = true
+        f.bar:SetText(variants[1]); f.bar.shownText = variants[1]
+    end
+    -- Time to level on the collapsed bar: its text alone changes nothing else; showing or hiding it is a layout.
+    local ttl = HUD.Collapsed() and HUD.TTLValue(r) or nil
+    if (ttl ~= nil) ~= (f.ttlOn == true) then dirty = true elseif ttl then self:SetTTLText(ttl) end
     -- Passive tracking is not paused or stopped by hand: Start begins a session of its own.
     f.startStop:SetText(r.passive and 'Start' or r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
@@ -173,6 +206,35 @@ function HUD:Refresh()
     end
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
     if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
+    if f.ttlHit and f.ttlHit.hovered and f.ttlHit:IsShown() then self:TTLTooltip(f.ttlHit, r) end
+end
+
+-- ---------------------------------------------------------------- time to level (collapsed bar)
+-- Options -> Session window, on by default; independent of Show XP/h (the full window's line).
+function HUD.ShowTTL() return settings().showTTL ~= false end
+function HUD:SetShowTTL(on)
+    settings().showTTL = on and true or false
+    if self.frame then self:Layout(); self:Refresh() end
+end
+-- The value after "TTL:" (1h 24m, 24m, <1m, or — without a believable estimate), nil when hidden:
+-- switched off, max level or XP turned off.
+function HUD.TTLValue(r)
+    if not HUD.ShowTTL() then return nil end
+    local leveling = r and r.leveling
+    if leveling == nil then leveling = ns.Leveling and ns.Leveling.PlayerState() ~= nil or false end    -- no session yet
+    if not leveling then return nil end
+    local seconds = HUD.LevelETA(r)
+    return seconds and HUD.ShortTime(seconds) or '—'
+end
+function HUD:SetTTLText(value)
+    local f = self.frame
+    local text = '|cff9ed1ffTTL:|r ' .. value
+    if f.ttl.shownText ~= text then f.ttl:SetText(text); f.ttl.shownText = text end
+end
+-- Hover over TTL only: the XP/h it comes from.
+function HUD:TTLTooltip(owner, r)
+    r = r or ns.Session.GetReport()
+    HUD.Tip(owner, 'Time to next level', {(r.xpPerHour or 0) > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'Not enough XP data.'})
 end
 
 -- Hover card of the collapsed bar: the whole session at a glance.
@@ -204,7 +266,8 @@ function HUD:ShowDetails(owner, r)
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
     if r.xp and r.xp > 0 then
-        local eta = r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 and ('  (level in ' .. elapsed(r.secondsToLevel) .. ')') or ''
+        local seconds = HUD.LevelETA(r)
+        local eta = seconds and ('  (level in ' .. elapsed(seconds) .. ')') or ''
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
     end
     if r.unknown > 0 or r.stale > 0 then row('* Prices', r.unknown .. ' unpriced, ' .. r.stale .. ' stale', 1, .8, .5) end
@@ -297,12 +360,48 @@ function HUD:ApplyStyle()
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
         total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
-        farm1 = base, farm2 = math.max(8, base - 1)}
+        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
-    try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false)
+    try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
     self:FitSplit()
+    self:MeasureBar()
     self:Layout()
+end
+
+-- Width of a text as the client draws it (nil where the client cannot tell).
+local function textWidth(line)
+    local w = try(line, 'GetUnboundedStringWidth')
+    if type(w) == 'number' and w == w and w > 0 then return w end
+end
+-- Collapsed bar with TTL, measured once per font size (never from the live values, so a changing
+-- time or total moves nothing): the room TTL takes at its widest and a typical total + kills.
+HUD.TTL_GAP = 10                -- between the total and TTL
+function HUD:MeasureBar()
+    local f = self.frame
+    if not f or not f.sizes or not f.measure then return end
+    local size, m = f.sizes.bar, f.measure
+    local function width(text) m:SetText(text); return textWidth(m) end
+    local reserve = math.max(width('TTL: 88h 88m') or 0, width('TTL: 00h 00m') or 0)
+    f.ttlReserve = math.ceil((reserve > 0 and reserve or size * 6) + 2)
+    f.barLeftMin = math.ceil(width('|cffd9a06bTotal|r  ' .. money(123456) .. '  |cff6f6f74•|r  123 kills') or size * 15.5)
+    m:SetText('')
+end
+-- The longest bar text that fits the slot; the shortest one (clipped) when none does.
+function HUD:FitBar(slot)
+    local f = self.frame
+    local list = f.barVariants
+    if not list then return end
+    local chosen = list[1]
+    if type(f.bar.GetUnboundedStringWidth) == 'function' then
+        for _, text in ipairs(list) do
+            chosen = text
+            f.bar:SetText(text)
+            local w = textWidth(f.bar)
+            if not w or w <= slot then break end
+        end
+    end
+    f.bar:SetText(chosen); f.bar.shownText = chosen
 end
 
 -- The Loot / Skins / Cloth line shrinks its font (down to 7) to stay on one line.
@@ -340,16 +439,36 @@ function HUD:Layout()
     if f.collapse and f.collapse.icon then
         try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
+    -- TTL (collapsed only): right end of the total's line, under the header buttons.
+    local ttl = collapsed and f.bar and f.ttl and HUD.TTLValue(f.report) or nil
+    f.ttlOn = ttl ~= nil
+    if f.ttl and not f.ttlOn then
+        if f.ttlHit.hovered then f.ttlHit.hovered = false; GameTooltip:Hide() end
+        f.ttl:Hide(); f.ttlHit:Hide()
+    end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
         try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
         local top = 9 + math.max(f.sizes.brand, 14) + 7
         try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
         local h = math.floor(top + f.sizes.bar + 10 + .5)
-        local w = try(f.bar, 'GetStringWidth')
-        f.barHit:SetSize(math.max(40, math.min(HUD.BAR_WIDTH - 16, type(w) == 'number' and w or HUD.BAR_WIDTH)), f.sizes.bar + 8)
-        f:SetSize(HUD.BAR_WIDTH, h)
-        if f.accent then f.accent:SetSize(HUD.BAR_WIDTH - 2, 2) end
+        -- With TTL the bar is wide enough for a typical total beside TTL's widest text (font size
+        -- only); a longer total uses a shorter text (FitBar), never a smaller font.
+        local width, slot = HUD.BAR_WIDTH, HUD.BAR_WIDTH - 20
+        if f.ttlOn then
+            local reserve = f.ttlReserve or 72
+            width = math.max(HUD.BAR_WIDTH, math.ceil(10 + (f.barLeftMin or 186) + HUD.TTL_GAP + reserve + 10))
+            slot = width - 20 - HUD.TTL_GAP - reserve
+            try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPRIGHT', -10, -top)
+            self:SetTTLText(ttl)
+            f.ttl:Show(); f.ttlHit:Show()
+        end
+        f.bar:SetWidth(slot)
+        self:FitBar(slot)
+        local w = try(f.bar, 'GetUnboundedStringWidth') or try(f.bar, 'GetStringWidth')
+        f.barHit:SetSize(math.max(40, math.min(slot + 4, type(w) == 'number' and (w + 4) or width)), f.sizes.bar + 8)
+        f:SetSize(width, h)
+        if f.accent then f.accent:SetSize(width - 2, 2) end
         return
     end
     if f.accent then f.accent:SetSize(248, 2) end
@@ -492,7 +611,7 @@ HUD.LINE_TIPS = {
     total = function(self, r) HUD.Tip(self, 'Total', HUD.PriceWarnings(r, {'Looted gold + estimated item value.'})) end,
     xp = function(self, r)
         local lines = {'Experience gained per hour.'}
-        if r.leveling and r.secondsToLevel and r.secondsToLevel < 360000 then lines[2] = 'Time to level: estimated at your current XP rate.' end
+        if HUD.LevelETA(r) then lines[2] = 'Time to level: estimated at your current XP rate.' end
         HUD.Tip(self, 'XP / hour', lines)
     end,
 }
@@ -713,6 +832,19 @@ function HUD:Create()
     f.barHit:SetScript('OnDragStop', function() f:StopMovingOrSizing(); savePosition(f) end)
     f.barHit:Hide()
     try(f.bar, 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes.bar or 12)
+    -- TTL at the right end of the bar's second line: sized by its text, growing to the left into
+    -- room kept for it; its own hover area (the tooltip shows only there), which drags the window too.
+    f.ttl = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+    f.ttl:SetJustifyH('RIGHT'); try(f.ttl, 'SetWordWrap', false); f.ttl:SetTextColor(.96, .96, .96); f.ttl:Hide()
+    f.ttlHit = CreateFrame('Frame', nil, f)
+    f.ttlHit:SetPoint('TOPLEFT', f.ttl, 'TOPLEFT', -3, 3); f.ttlHit:SetPoint('BOTTOMRIGHT', f.ttl, 'BOTTOMRIGHT', 3, -3)
+    HUD.Draggable(f.ttlHit, f)
+    f.ttlHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:TTLTooltip(self) end)
+    f.ttlHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
+    f.ttlHit:Hide()
+    f.measure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.measure, 'SetWordWrap', false); f.measure:Hide()
+    for _, key in ipairs({'ttl', 'measure'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    self:MeasureBar()
     self:Layout()
     -- Visibility is saved only by your own actions (HUD:SetVisible): the game hides
     -- every frame while logging out or reloading, and that must not count.

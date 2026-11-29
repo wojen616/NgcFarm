@@ -1098,6 +1098,10 @@ function UI:CreateOptions()
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
     label(look,'Total only',836,-2,120,14)
+    -- 2.21: time to level on the collapsed bar (on by default, independent of Show XP/h).
+    check('hudTTL','Show time to level when collapsed','',
+        function(self) if ns.SessionHUD then ns.SessionHUD:SetShowTTL(self:GetChecked() and true or false) end end,
+        {'Show TTL on the collapsed session bar.'})
     -- Session automation and warnings (each off unless noted).
     heading('WHILE YOU FARM')
     local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity. Resume when combat starts.',
@@ -1207,6 +1211,7 @@ function UI:RefreshOptions()
         panel.hudOpacity:SetValueQuiet(opacity);panel.hudOpacityValue:SetText(opacity..'%')
         panel.hudXP:SetChecked(H.ShowXP())
         panel.hudTotal:SetChecked(H.TotalOnly())
+        if panel.hudTTL then panel.hudTTL:SetChecked(H.ShowTTL()) end
         if panel.passive then panel.passive:SetChecked(NgcFarmDB.passive~=false) end
     end
     if panel.styleButtons and ns.MapOverlay then

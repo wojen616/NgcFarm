@@ -1624,6 +1624,16 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     assert(NgcFarmDB.hud.showXP == false and not ns.SessionHUD.frame.xp:IsShown() and ns.SessionHUD.frame.height < h)
     panel.hudXP:SetChecked(true); panel.hudXP.scripts.OnClick(panel.hudXP)
     assert(ns.SessionHUD.frame.xp:IsShown())
+    -- 2.21: time to level on the collapsed bar, a switch of its own (on by default) with a short tooltip.
+    assert(panel.hudTTL:GetChecked() and ns.SessionHUD.ShowTTL())
+    GameTooltip.lines = nil; panel.hudTTL.scripts.OnEnter(panel.hudTTL)
+    assert(GameTooltip.text == 'Show time to level when collapsed' and #GameTooltip.lines == 1
+        and GameTooltip.lines[1] == 'Show TTL on the collapsed session bar.', tostring(GameTooltip.text))
+    panel.hudTTL:SetChecked(false); panel.hudTTL.scripts.OnClick(panel.hudTTL)
+    assert(NgcFarmDB.hud.showTTL == false and not ns.SessionHUD.ShowTTL() and NgcFarmDB.hud.showXP ~= false, 'independent of Show XP/h')
+    ns.UI:RefreshOptions(); assert(not panel.hudTTL:GetChecked())
+    panel.hudTTL:SetChecked(true); panel.hudTTL.scripts.OnClick(panel.hudTTL)
+    assert(NgcFarmDB.hud.showTTL == true and ns.SessionHUD.ShowTTL())
     -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
     assert(not panel.hudTotal:GetChecked())
     local h2 = ns.SessionHUD.frame.height
