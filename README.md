@@ -16,7 +16,8 @@ you are really making while you farm.
   loot; with both off every farm is listed as loot only.
 - **Single Mob**: compare mobs by loot + Skinning value per kill and spawn availability.
 - **Extended Farm**: a farm area around each spot. It starts with the main mob and adds nearby
-  mobs only when they raise modeled gold/hour, including walking and respawn waiting.
+  mobs only when they raise modeled gold/hour, including walking (respawn times are not
+  modeled: every spawn is assumed to be up).
 - Filters for level, Skinning skill and faction; a per-item breakdown (drop chance, vendor and
   AH price, value per kill or loop).
 - **Right-click a farm**: the world map opens at its zone with the farm's spawn area drawn.
@@ -147,8 +148,7 @@ window size is set with **Window Scale** in the header (saved).
 
 ## Data and accuracy
 
-- Spawn positions, respawn times (used only for the Extended Farm gold/hour model) and drop
-  rates are a **Classic baseline**
+- Spawn positions and drop rates are a **Classic baseline**
   (wowforeverfriends.org / Questie), not verified Forever data. Your own drop rates
   and kill rate can refine the values.
 - Item values use your latest AH scan. Repairs and failed auctions are not included.

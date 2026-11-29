@@ -114,9 +114,9 @@ test('route data covers every spot with sane nodes', function()
         local isSpot = {}
         for _, other in ipairs(ns.Spots) do isSpot[other.id] = true end
         for _, n in ipairs(ns.Routes.Nodes(s.id)) do
-            local id, x, y, respawn = n.npc, n.x, n.y, n.respawn
+            local id, x, y = n.npc, n.x, n.y
             assert(x == x and y == y and math.sqrt(x * x + y * y) <= 800.1, 'node outside candidate radius')
-            assert(respawn > 0 and respawn <= 86400)
+            assert(n.respawn == nil, 'route nodes carry no respawn time')
             assert(isSpot[id] or RD.npcs[id], 'unknown NPC ' .. id)
             if id == s.id and math.sqrt(x * x + y * y) <= 300 then core = core + 1 end
         end
@@ -163,12 +163,10 @@ test('route cycle, value and members are consistent', function()
         local set, n = nodeSet(row)
         assert(n == row.routeKills)
         for node in pairs(set) do assert(node.distance <= (coreOnly and 300 or 800)) end
-        local longest = 0
-        for node in pairs(set) do longest = math.max(longest, node.respawn) end
         assert(close(row.distanceYards, ns.Routes.LoopLength(row.order)))
         assert(close(row.travelSeconds, row.distanceYards / ns.Routes.SPEED))
-        assert(close(row.cycleSeconds, math.max(row.travelSeconds + n * 60, longest)))
-        assert(close(row.waitSeconds, row.cycleSeconds - row.travelSeconds - n * 60))
+        assert(close(row.cycleSeconds, math.max(row.travelSeconds + n * 60, 1)), 'walking + kills only')
+        assert(row.waitSeconds == nil, 'no respawn waiting')
         assert(close(row.perHour, row.routeValue * 3600 / row.cycleSeconds))
         assert(close(row.routeValue, row.loot + row.skin))
         local sum = 0
@@ -218,14 +216,32 @@ test('ultimate only adds locations that improve gold per hour', function()
     end
 end)
 
-test('ultimate brings in nearby mobs worth killing when respawn waiting dominates', function()
-    -- At 1000 kills/h the anchor core alone mostly waits for respawns, so extra
-    -- locations are nearly free and the greedy step must take some of them.
-    local row = ns.Routes.Evaluate(spot(5425), P60H, {mode = 'ultimate', killsPerHour = 1000})
-    assert(row.addedKills > 0)
-    local others = 0
-    for _, m in ipairs(row.members) do if m.id ~= 5425 then others = others + 1 end end
-    assert(others > 0, 'no neighbouring NPC was added')
+test('Extended Farm ignores respawn times: the same farm whatever the respawn data says', function()
+    local function run()
+        local rows = {}
+        for _, id in ipairs({5425, 113, 3256}) do
+            for _, kph in ipairs({60, 1000}) do
+                rows[#rows + 1] = ns.Routes.Evaluate(spot(id), P60H, {mode = 'ultimate', killsPerHour = kph})
+            end
+        end
+        return rows
+    end
+    local base = run()
+    -- Fresh addon, every stored respawn set to a full day before any route is built.
+    fresh()
+    for _, flat in pairs(ns.RouteData.spawns) do
+        for i = 3, #flat, 4 do flat[i] = 86400 end
+    end
+    local slow = run()
+    for i, row in ipairs(base) do
+        local other = slow[i]
+        assert(close(row.perHour, other.perHour) and row.routeKills == other.routeKills and close(row.cycleSeconds, other.cycleSeconds),
+            'respawn data changed the farm of ' .. row.spot.id)
+        assert(row.cycleSeconds < 86400 and not row.assumptions:find('waiting covers', 1, true))
+        assert(row.assumptions:find('Respawn times are not modeled', 1, true))
+    end
+    -- A faster kill rate still shortens the loop (nothing waits for respawns any more).
+    assert(base[2].cycleSeconds < base[1].cycleSeconds)
 end)
 
 test('neighbours above the level limit are excluded and low skill means loot only', function()
@@ -1563,15 +1579,15 @@ test('respawn timers removed: old saved data migrates once, nothing else is touc
     coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'NgcFarm')
     assert(old.observed[113].kills == 40 and old.useObserved == true)
     assert(S.MigrateSavedVariables(nil) == 0 and S.MigrateSavedVariables({observed = 'x'}) == 0)
-    -- Drop rates still blend in; the route model keeps the Classic baseline respawn wait.
+    -- Drop rates still blend in; route nodes carry no respawn time (2.15.1).
     assert(T.Observed(113) and T.Observed(113).kills == 40)
     local base = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
     ns.Routes.ClearCache()
     local mine = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000, observed = true})
-    assert(#base.order > 0 and #mine.order > 0 and mine.cycleSeconds == base.cycleSeconds, "own drop rates do not change the respawn wait")
+    assert(#base.order > 0 and #mine.order > 0)
     local flat = ns.RouteData.spawns[113]
     for _, n in ipairs(mine.order) do
-        assert(n.baseRespawn == nil and n.respawn > 0, 'no learned respawn on route nodes')
+        assert(n.baseRespawn == nil and n.respawn == nil, 'no respawn on route nodes')
     end
     -- A recording still keeps its kills (spawn points, times) for continuing.
     assert(type(Rec.Build) == 'function' and type(flat) == 'table')
