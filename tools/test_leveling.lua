@@ -312,6 +312,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     local slot = f.bar.width
     assert(slot + HUD.TTL_GAP + f.ttlReserve + 20 == width, 'total slot + gap + TTL fill the bar')
     assert(f.barHit.width <= slot + 4, 'the hover card area stops before TTL')
+    assert(f.brand.width == HUD.BrandWidth(true) + width - HUD.BAR_WIDTH, 'the title uses the extra width, still left of the buttons')
     -- XP: the same estimate as the full window (Core secondsToLevel from the session XP/h).
     xp(400); clock = clock + 1800; f.scripts.OnUpdate(f, 1)        -- +300 in 30 min: 600 XP/h, 600 to go
     local r = S.GetReport()
@@ -344,6 +345,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     HUD:SetShowTTL(false)
     assert(NgcFarmDB.hud.showTTL == false and not f.ttl:IsShown() and not f.ttlHit:IsShown())
     assert(f.width == HUD.BAR_WIDTH and f.bar.width == HUD.BAR_WIDTH - 20 and f.height == height, 'no room kept')
+    assert(f.brand.width == HUD.BrandWidth(true), 'the title as before')
     HUD:SetShowTTL(true)
     assert(f.ttl:IsShown() and f.width == width and f.bar.width == slot)
     -- Show XP/h (the full window's line) does not turn TTL or its tooltip off.

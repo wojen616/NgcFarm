@@ -462,6 +462,8 @@ function HUD:Layout()
             try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPRIGHT', -10, -top)
             self:SetTTLText(ttl)
             f.ttl:Show(); f.ttlHit:Show()
+            -- The header buttons move right with the wider bar: the title may use that room.
+            f.brand:SetWidth(HUD.BrandWidth(true) + width - HUD.BAR_WIDTH)
         end
         f.bar:SetWidth(slot)
         self:FitBar(slot)

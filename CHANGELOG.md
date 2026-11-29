@@ -17,7 +17,8 @@
   never moves the bar. With TTL the collapsed bar is wider (room for a typical total and kills
   beside TTL; it grows with the font size), its height is unchanged and the font is never shrunk.
   A total that is still too long drops the "Total" label, then shortens the bag warning. With TTL
-  off (or at max level) the bar is as before. The full window is unchanged.
+  off (or at max level) the bar is as before. The full window is unchanged. The title on the
+  wider bar uses the extra room (a passive "Passi..." tag is cut later), still left of R and Rec.
 - Tests: formats, no data / 0 XP/h / slow rate, XP gain and level-up, pause and reset, max level,
   collapse and expand, the option (also with Show XP/h off), long gold and kill counts, font sizes
   and window scale, tooltips kept apart.
