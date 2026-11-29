@@ -892,9 +892,18 @@ function UI:CreateOptions()
     panel.recordingNote=note('',52,-560,940)
 
     heading('NAMEPLATES',-604)
-    check('killPlates','Show kill counts on nameplates',-630,'K: 127 beside a mob\'s nameplate: kills of that NPC (by NPC id) NgcFarm recorded for this character, in and out of sessions. Off only hides the labels; counting goes on.',
+    check('killPlates','Show kill counts on nameplates',-630,'Show your recorded kills beside enemy nameplates.',
         function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end)
-    panel.killNote=note('',52,-672,940)
+    do  -- Tooltip over the switch and its name (the summary below stays out of it).
+        local function enter(self) tooltip(self,'Show kill counts on nameplates',{'Counts are saved per character. Hiding the labels does not stop tracking.'}) end
+        local function leave() GameTooltip:Hide() end
+        panel.killPlates:SetScript('OnEnter',enter);panel.killPlates:SetScript('OnLeave',leave)
+        local hover=CreateFrame('Frame',nil,o);hover:SetPoint('TOPLEFT',72,-630);hover:SetSize(280,20)
+        hover:EnableMouse(true);hover:SetScript('OnEnter',enter);hover:SetScript('OnLeave',leave)
+        if hover.SetMouseClickEnabled then pcall(hover.SetMouseClickEnabled,hover,false) end
+        panel.killPlatesHover=hover
+    end
+    panel.killNote=note('',72,-656,600)
 
     o=panel.optionPages.session
     heading('SESSION WINDOW',-584)
@@ -980,6 +989,12 @@ function UI:ShowOptionsPage(key)
     end
 end
 
+-- "Recorded: 5 kills • 1 NPC type" (Options -> Your data, under the nameplate switch).
+function UI.KillSummary(total,types)
+    total,types=math.floor(tonumber(total) or 0),math.floor(tonumber(types) or 0)
+    return ('Recorded: %d %s • %d NPC %s'):format(total,total==1 and 'kill' or 'kills',types,types==1 and 'type' or 'types')
+end
+
 function UI:RefreshOptions()
     if not panel or not panel.options then return end
     if panel.recordingNote and ns.Recorder and ns.Recorder.StoreStats then
@@ -1022,10 +1037,7 @@ function UI:RefreshOptions()
         end
     end
     if panel.killNote and ns.Kills then
-        local total,types,since=ns.Kills.Summary()
-        local from=since and type(date)=='function' and date('%d.%m.%Y',since) or nil
-        panel.killNote:SetText(string.format('This character: %d kills of %d NPC types recorded%s. Only kills NgcFarm saw (2.13 and later; nothing older is added), not your whole history. Farm statistics and drop chances are separate.',
-            total,types,from and (' since '..from) or ''))
+        panel.killNote:SetText(UI.KillSummary(ns.Kills.Summary()))
     end
     if panel.calibrationNote and ns.Tracker then
         local c=ns.Tracker.Calibration()

@@ -1,5 +1,33 @@
 # NgcFarm changelog
 
+## 2.15.2 — kill counts on nameplates shown again (2026-11-29)
+- **Fixed: `K: n` never appeared beside mobs** although the option was on and kills were recorded.
+  The counting and the saved counts were fine (per character, by NPC id, number keys). The label
+  was made, but before it was shown it measured the room right of the health bar, and on this
+  client (12.x engine) positions of nameplate pieces can come back as secret values (the aura
+  rows of EllesmereUINameplates' plates, among others). Comparing a secret value raises an error,
+  so the update stopped before the label was shown, on every nameplate. Now every position read
+  is checked (secret, missing or refused counts as unknown and is never compared), the room comes
+  from Ellesmere's own number or WoW Forever's level box (5 + 28) when it cannot be measured, and
+  the label is shown even when placing it fails (then beside the nameplate itself).
+- Lifecycle: a nameplate frame given to another unit drops the old unit's NPC id, text and
+  position first; an NPC id that is hidden for now shows no label (never the last unit's count).
+  Turning the option on labels the nameplates already on screen at once; off hides them at once;
+  kills keep being counted. Still one label per frame and no per-frame scanning. Friendly
+  Ellesmere plates and Blizzard's `HealthBarsContainer` bar are found too. The label is a little
+  larger and brighter (10 pt, outlined).
+- Counts saved under a string NPC id key (a hand-edited file) are read too and merged into the
+  number key on the next kill; nothing is reset.
+- **Options → Your data**: the switch keeps its name; the description is now *Show your recorded
+  kills beside enemy nameplates.*, the tooltip *Counts are saved per character. Hiding the labels
+  does not stop tracking.*, and the statistics are one short line under it: *Recorded: 5 kills •
+  1 NPC type* (singular and plural).
+- **`/ngc plates`** lists the nameplates on screen with their NPC id, count and label state;
+  **`/ngc debug`** (saved, off by default) prints one line per label placement (unit, NPC id,
+  count, which bar it is anchored to and how far right) and per counted kill, never per frame.
+- Tests: secret positions on Ellesmere and Blizzard plates, string keys, option on with plates
+  already shown, frame reuse without a guessed id, debug lines, the new option texts and summary.
+  Mocked WoW APIs only; not yet checked in the game client.
 ## 2.15.1 — Extended Farm without respawn waiting (2026-11-29)
 - **Removed (obsolete): respawn waiting in the Extended Farm model.** Like the respawn timers in
   2.14.0, it relied on Classic-baseline respawn times, which dynamic respawns make unreliable.

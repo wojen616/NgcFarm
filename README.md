@@ -93,10 +93,16 @@ you are really making while you farm.
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
 
 **Kill counts on nameplates** (Options → Your data → *Show kill counts on nameplates*, on by default)
-- `K: 127` beside a mob's nameplate: your kills of that NPC id on this character, in and out of
-  sessions (your or your pet's kills that you fought, or corpses you opened; each corpse once by
-  its GUID). Only kills NgcFarm recorded since 2.13, not the character's whole history; farm
-  statistics and drop chances are separate. Turning it off hides the labels; counting goes on.
+- `K: 5` beside an enemy NPC's nameplate (`K: 0` for one you have no recorded kills of): your
+  kills of that NPC on this character, in and out of sessions (your or your pet's kills that you
+  fought, or corpses you opened; each corpse once). NPCs with the same name but a different NPC id
+  are counted apart; players get no label. Only kills NgcFarm recorded (2.13 and later), not the
+  character's whole history; farm statistics and drop chances are separate. Turning it off hides
+  the labels; counting goes on. Below the switch: *Recorded: 5 kills • 1 NPC type*.
+- Works with Blizzard's nameplates and with EllesmereUINameplates (the label sits right of the
+  health bar, past WoW Forever's level box). Other nameplate addons are not tested.
+- `/ngc plates` lists the nameplates on screen with their labels; `/ngc debug` turns on a chat
+  line for every label placement and every counted kill (for a test in the game).
 
 **Modules** (sidebar → Modules)
 - Separate addons that add a page to NgcFarm, e.g. **NgcFarm Mailer**. A module lists
@@ -141,6 +147,7 @@ you are really making while you farm.
 | `/ngc fee PERCENT` | Auction House cut (default 5%) |
 | `/ngc price ID [COUNT]` | price of an item |
 | `/ngc map` | explains the map drawing and nameplate markers |
+| `/ngc plates`, `/ngc debug` | kill labels on nameplates: what is shown now; debug lines on/off |
 
 The main window has a sidebar with the pages (**Farming**, **History**, **Options**) and the modes
 (Single Mob, Extended Farm). Options has sub-pages: Prices & results, Map, Session, Your data. The
