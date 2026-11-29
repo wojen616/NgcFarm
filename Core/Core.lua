@@ -39,6 +39,13 @@ function S.IsRecording() return ns.Recorder ~= nil and ns.Recorder.IsRecording()
 --   recording - Rec (Recorder:Start): a new session of its own, saved through the save window.
 -- Every session has an id (session.id); a new context always begins a new session, so its
 -- current counters start at 0 and nothing from before is carried over.
+-- 2.19: the passive session is not dropped by another context any more. It waits (suspended:
+-- its clock stopped, its current location closed) while a session, an active farm or a recording
+-- runs, and goes on with its counters and recent locations when that ends. Only R (Reset passive
+-- session), turning passive tracking off or a long break (Passive.lua, RESTORE_SECONDS) end it.
+-- Its locations (segments) are kept in Passive.lua, fed by the same handlers as the totals.
+local passiveSession
+function S.PassiveSession() return passiveSession end
 function S.PassiveEnabled() return type(NgcFarmDB) ~= 'table' or NgcFarmDB.passive ~= false end
 function S.IsPassive() return session ~= nil and session.passive == true and not session.finished end
 -- The farm chosen for farming ({key, name, npcs, custom}) while its session is on, else nil.
@@ -75,6 +82,7 @@ function S.UpdateXP()
             gained = now.xp - before.xp
         end
         session.xp = session.xp + gained
+        if session.passive and gained > 0 and ns.Passive then ns.Passive.XP(session, gained) end
     end
     session.xpSnap = now
 end
@@ -126,14 +134,27 @@ local function newSession(passive, farm)
         startedAt = time and time() or 0, zone = zone(),
         spot = farm and farm.name or (not passive and spotName() or nil),
         mode = farm and farm.custom and 'custom' or (NgcFarmDB and NgcFarmDB.mode or 'single')}
+    if passive then
+        passiveSession = session
+        if ns.Passive then ns.Passive.Update(session) end      -- its first location
+    end
     S.Invalidate()
 end
 
--- Closes the current session without starting another: a passive one is dropped, any other is
--- stopped and archived (a custom farm's increment is merged then, see Recorder:Finish).
+-- The passive session waits while another session runs: its clock stops, its location closes.
+local function suspendPassive()
+    if not (session and session.passive) then return end
+    if not session.minutes then S.Stop() end
+    if ns.Passive then ns.Passive.Close(session) end
+    session.suspended = true
+    session = nil
+end
+
+-- Closes the current session without starting another: a passive one waits (suspended), any other
+-- is stopped and archived (a custom farm's increment is merged then, see Recorder:Finish).
 local function closeSession()
     if not session or session.archived then return end
-    if session.passive then session.finished, session.archived = true, true; return end
+    if session.passive then suspendPassive(); return end
     if not session.minutes then S.Stop() end
     S.Archive()
 end
@@ -152,17 +173,79 @@ function S.Start(reset)
     elseif session.minutes then
         session.started = GetTime() - session.minutes * 60
         session.minutes = nil
+        if session.passive and ns.Passive then ns.Passive.Resume(session) end
     end
     if ns.Tracker then ns.Tracker.Resync() end
     session.xpSnap = xpSnapshot()
     changed()
 end
 
--- A new passive session when nothing else is on (option on, no session, no recording).
+-- Passive tracking when nothing else is on (option on, no session, no recording): the passive
+-- session that waited goes on (its counters and recent locations kept, a new location opened),
+-- otherwise a new one begins.
 function S.ResumePassive()
     if not S.PassiveEnabled() then return false end
-    if session and not session.finished and not session.archived then return false end
+    if session and not session.finished and not session.archived and not session.suspended then return false end
     if ns.Recorder and ns.Recorder.IsRecording() then return false end
+    local p = passiveSession
+    if p and not p.finished then
+        session = p
+        p.suspended, p.autoPaused = nil, nil
+        if p.minutes then p.started = GetTime() - p.minutes * 60; p.minutes = nil end
+        -- Corpses killed meanwhile (by the recording or farm session) are not its kills.
+        p.startedMark = ns.Tracker and ns.Tracker.Mark and ns.Tracker.Mark() or p.startedMark
+        if ns.Passive then ns.Passive.Update(p) end
+        S.Invalidate()
+    else
+        newSession(true)
+    end
+    if ns.Tracker then ns.Tracker.Resync() end
+    session.xpSnap = xpSnapshot()
+    changed()
+    return true
+end
+
+-- Options -> Session -> Passive tracking. Off ends only the passive session (also one waiting
+-- behind a farm session or a recording); those and the kill counts on nameplates go on.
+function S.SetPassiveEnabled(on)
+    if type(NgcFarmDB) ~= 'table' then return end
+    NgcFarmDB.passive = on and true or false
+    if on then S.ResumePassive() return end
+    if passiveSession then passiveSession.finished, passiveSession.archived = true, true end
+    passiveSession = nil
+    if type(NgcFarmCharDB) == 'table' then NgcFarmCharDB.passive = nil end
+    if session and session.passive then
+        session = nil
+        S.Invalidate()
+        changed()
+    end
+end
+
+-- Auto-pause took idle minutes off the session: the passive locations lose them too.
+function S.TakeIdle(seconds)
+    if session and session.passive and ns.Passive then ns.Passive.TakeIdle(session, seconds) end
+end
+
+-- A summary of a recent location is open (its farm not saved or cancelled yet).
+function S.SnapshotPending()
+    local d = ns.Recorder and ns.Recorder.PendingDraft and ns.Recorder.PendingDraft()
+    return type(d) == 'table' and d.fromPassive ~= nil
+end
+
+-- R (Reset passive session), after its confirmation. expected: the id of the passive session the
+-- confirmation was opened for - a different session (another mode, a reset meanwhile) is never
+-- reset by an old dialog. Refused while a recent location's summary is open (it would be lost).
+-- The passive session ends: its counters and recent locations are cleared and a new one begins
+-- here with a new id. Saved farms, K counts, history, drop data, settings and excluded items stay.
+-- Returns ok, reason ('mode' | 'changed' | 'summary').
+function S.ResetPassive(expected)
+    if not S.IsPassive() or (ns.Recorder and ns.Recorder.IsRecording()) then return false, 'mode' end
+    if expected ~= nil and session.id ~= expected then return false, 'changed' end
+    if S.SnapshotPending() then return false, 'summary' end
+    if ns.Passive then ns.Passive.Close(session) end
+    session.finished, session.archived = true, true
+    passiveSession = nil
+    if type(NgcFarmCharDB) == 'table' then NgcFarmCharDB.passive = nil end
     newSession(true)
     if ns.Tracker then ns.Tracker.Resync() end
     session.xpSnap = xpSnapshot()
@@ -170,18 +253,25 @@ function S.ResumePassive()
     return true
 end
 
--- Options -> Session -> Passive tracking. Off stops only the passive session; a farm session,
--- a recording and the kill counts on nameplates go on.
-function S.SetPassiveEnabled(on)
-    if type(NgcFarmDB) ~= 'table' then return end
-    NgcFarmDB.passive = on and true or false
-    if on then S.ResumePassive()
-    elseif S.IsPassive() then
-        session.finished, session.archived = true, true
-        session = nil
-        S.Invalidate()
-        changed()
-    end
+-- Save recent location: the segment to save (Passive.Recent) of the passive session, also while
+-- it waits behind another session. Returns segment, passive session (nil when there is none).
+function S.RecentLocation()
+    local p = passiveSession
+    if not (p and not p.finished and ns.Passive) then return nil end
+    return ns.Passive.Recent(p), p
+end
+-- Freeze that segment and return its farm (the summary's stable copy), or nil.
+function S.SnapshotRecent()
+    local g, p = S.RecentLocation()
+    if not g then return nil end
+    return ns.Passive.Snapshot(p, g)
+end
+-- The summary closed: saved as farmID, or cancelled (nil). Another passive session (reset,
+-- turned off) has nothing to mark.
+function S.ReleaseSnapshot(source, farmID)
+    local p = passiveSession
+    if type(source) ~= 'table' or not (p and ns.Passive) or p.id ~= source.session then return false end
+    return ns.Passive.Release(p, source.segment, farmID)
 end
 
 -- Farm this (main window), Auto-start in the chosen farm, or the farm that was active before a
@@ -221,6 +311,13 @@ local restored = false
 function S.Restore()
     if restored then return end
     restored = true
+    -- 2.19: the passive session of this character from before a /reload or a short break waits
+    -- to go on (an active farm restored below starts in front of it).
+    local char = type(NgcFarmCharDB) == 'table' and NgcFarmCharDB or nil
+    if char and char.passive ~= nil then
+        if S.PassiveEnabled() and ns.Passive and not passiveSession then passiveSession = ns.Passive.Unpack(char.passive) end
+        char.passive = nil
+    end
     local saved = type(NgcFarmDB) == 'table' and NgcFarmDB.activeFarm
     if type(saved) == 'table' and saved.key ~= nil and not (session and not session.finished) then
         local valid = false
@@ -238,6 +335,7 @@ function S.Stop()
     if session and not session.minutes then
         S.UpdateXP()
         if ns.Tracker then ns.Tracker.Busy() end
+        if session.passive and ns.Passive then ns.Passive.Pause(session) end
         session.minutes = math.max((GetTime() - session.started) / 60, 1 / 60)
     end
     changed()
@@ -266,15 +364,9 @@ function S.IsPaused()
 end
 
 -- Reset: a new session of the same kind (passive stays passive, the active farm stays active).
+-- Passive: S.ResetPassive (the session window asks first, see SessionHUD R).
 function S.Reset()
-    if S.IsPassive() then
-        session.finished, session.archived = true, true
-        newSession(true)
-        if ns.Tracker then ns.Tracker.Resync() end
-        session.xpSnap = xpSnapshot()
-        changed()
-        return
-    end
+    if S.IsPassive() then return S.ResetPassive(session.id) end
     local farm = S.ActiveFarm()
     if farm and not (ns.Recorder and ns.Recorder.IsRecording()) then
         closeSession()
@@ -308,6 +400,7 @@ function S.GetReport()
     for key, value in pairs(cached) do result[key] = value end
     result.active, result.running = true, session.minutes == nil
     result.passive, result.context, result.farm, result.id = session.passive == true, S.Context(), session.farm, session.id
+    result.segment = session.passive and ns.Passive and ns.Passive.Current(session) or nil     -- where you are (passive)
     result.paused, result.finished = session.minutes ~= nil and not session.finished, session.finished == true
     result.elapsed, result.minutes = elapsed, elapsed / 60
     -- Total = item value + coins looted; items split into Skinning materials and corpse loot.
@@ -433,6 +526,10 @@ frame:RegisterEvent('GET_ITEM_INFO_RECEIVED')
 frame:RegisterEvent('PLAYER_XP_UPDATE')
 frame:RegisterEvent('PLAYER_LOGOUT')
 frame:RegisterEvent('PLAYER_ENTERING_WORLD')
+-- 2.19: the passive session's location (subzone stays, Passive.lua). Nothing is counted here.
+frame:RegisterEvent('ZONE_CHANGED')
+frame:RegisterEvent('ZONE_CHANGED_INDOORS')
+frame:RegisterEvent('ZONE_CHANGED_NEW_AREA')
 frame:SetScript('OnEvent', function(_, event, arg)
     if event == 'ADDON_LOADED' and arg == name then
         -- 2.0 rename: take over the settings, history and data saved by Skinning Gold
@@ -446,7 +543,15 @@ frame:SetScript('OnEvent', function(_, event, arg)
         if ns.History then ns.History.Validate() end
     elseif event == 'PLAYER_ENTERING_WORLD' then
         S.Restore()            -- passive tracking, or the farm active before a /reload (once per login)
+        if S.IsPassive() and ns.Passive then ns.Passive.Update(session) end
+    elseif event == 'ZONE_CHANGED' or event == 'ZONE_CHANGED_INDOORS' or event == 'ZONE_CHANGED_NEW_AREA' then
+        if S.IsPassive() and ns.Passive then ns.Passive.Update(session) end
     elseif event == 'PLAYER_LOGOUT' then
+        -- The passive session (current or waiting) is kept per character for the next login
+        -- (Passive.lua: after a /reload or a short break it goes on).
+        if passiveSession and not passiveSession.finished and S.PassiveEnabled() and ns.Passive and type(NgcFarmCharDB) == 'table' then
+            NgcFarmCharDB.passive = ns.Passive.Pack(passiveSession)
+        end
         -- A session open at logout is saved as it stands (a passive one is only closed). The
         -- active farm stays chosen (NgcFarmDB.activeFarm): after login it starts a new session.
         if session and not session.archived then S.Stop(); S.Archive() end
@@ -486,11 +591,15 @@ frame:SetScript('OnEvent', function(_, event, arg)
                 session.clothItems = session.clothItems or {}
                 session.clothItems[id] = (session.clothItems[id] or 0) + n
             end
+            if session.passive and ns.Passive then ns.Passive.Received(session, id, n) end
             S.Invalidate()
         end
     elseif event == 'CHAT_MSG_MONEY' and session and not session.minutes then
         local copper = ns.Tracker and ns.Tracker.MoneyFromChat(arg) or 0
-        if copper > 0 then session.copper = (session.copper or 0) + copper end
+        if copper > 0 then
+            session.copper = (session.copper or 0) + copper
+            if session.passive and ns.Passive then ns.Passive.Money(session, copper) end
+        end
     end
 end)
 

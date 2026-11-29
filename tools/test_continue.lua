@@ -205,6 +205,12 @@ local function newVia(f)
     if p and p:IsShown() then p.new.scripts.OnClick() end
     assert(ns.Recorder.IsRecording() and ns.Recorder.Current().continues == nil, 'a new, independent recording')
 end
+-- 2.19: in passive mode Rec asks first (Record a farm); Start new recording is the plain start.
+function startRec(f)
+    f.rec.scripts.OnClick()
+    local p = ns.SessionHUD.choice
+    if p and p:IsShown() and not ns.Recorder.IsRecording() then p.new.scripts.OnClick() end
+end
 local function tipText(owner)
     GameTooltip.lines = {}
     owner.scripts.OnEnter(owner)
@@ -215,7 +221,7 @@ end
 local function recordFirst(kills)
     local f = hud()
     local Rec = ns.Recorder
-    f.rec.scripts.OnClick()
+    startRec(f)
     assert(Rec.IsRecording(), 'recording')
     for i = 1, kills do corpse(113, (i % 3 == 0) and {{769, i == 3 and 2 or 1}} or nil) end
     f.rec.scripts.OnClick()
@@ -235,18 +241,18 @@ test('new farm: 21 kills, leave, come back, Continue recording, 9 more: 30 kills
     -- Away from the farm: nothing offered. Back: the resume pictogram beside Rec, nothing starts by itself.
     px = -7000; refresh()
     assert(not f.farmShown and not f.resume:IsShown() and f.cont == nil, 'nothing offered away from the farm, no Continue button')
-    assert(find(tipText(f.rec), 'Record a custom farm'), 'standard Rec tooltip')
+    assert(find(tipText(f.rec), 'Record a new farm or save recent activity.') and not find(tipText(f.rec), 'Saved farm'), 'standard Rec tooltip')
     px = -9020; refresh()
     assert(f.resume:IsShown() and not f.farmShown, 'pictogram, no extra lines in the window')
     local tip = tipText(f.rec)
-    assert(find(tip, 'Record a new session or continue a saved custom farm.') and find(tip, 'Saved farm here: ' .. farm.name), tip)
+    assert(find(tip, 'Record a new farm or save recent activity.') and find(tip, 'Saved farm here: ' .. farm.name), tip)
     assert(tipText(f.resume) == tip, 'the pictogram explains the same')
     assert(not Rec.IsRecording(), 'entering the farm does not record')
     f.resume.scripts.OnClick()
     local p = choice()
     assert(p:IsShown() and not Rec.IsRecording(), 'the pictogram opens the choice, nothing starts')
-    assert(p.title:GetText() == 'Start recording' and p.sub:GetText() == 'A saved custom farm is available here.', p.sub:GetText())
-    assert(p.new:GetText() == 'New session' and p.cont:GetText() == 'Continue farm' and p.cancel:GetText() == 'Cancel')
+    assert(p.title:GetText() == 'Record a farm' and p.sub:GetText() == 'A saved custom farm is available here.', p.sub:GetText())
+    assert(p.new:GetText() == 'Start new recording' and p.recent:GetText() == 'Save recent location' and p.cont:GetText() == 'Continue farm' and p.cancel:GetText() == 'Cancel')
     assert(p.selected == farm.id and find(p.target:GetText(), farm.name) and p.cont.enabled and p.new.enabled, 'one farm: it is the one named')
     assert(p.rows[1]:IsShown() and find(p.rows[1].right:GetText(), '21 kills') and find(p.rows[1].right:GetText(), 'yd'))
     p.cont.scripts.OnClick()
@@ -324,11 +330,13 @@ test('several saved farms here: you choose; a zone-only match says so; nothing i
     assert(p:IsShown() and p.sub:GetText() == 'A saved custom farm is available in this zone.' and find(p.rows[1].right:GetText(), 'in this zone'), p.sub:GetText())
     p.cancel.scripts.OnClick()
     assert(not p:IsShown() and not Rec.IsRecording() and #Rec.List() == 3)
-    -- Another zone: nothing; Rec starts at once.
+    -- Another zone: nothing to continue; in passive mode Rec still asks (no farm rows, no Continue farm).
     mapID = 1430; refresh()
-    assert(not f.resume:IsShown() and find(tipText(f.rec), 'Record a custom farm'))
+    assert(not f.resume:IsShown() and not find(tipText(f.rec), 'Saved farm'))
     f.rec.scripts.OnClick()
-    assert(Rec.IsRecording() and Rec.Current().continues == nil and not p:IsShown(), 'no question without a saved farm here')
+    assert(p:IsShown() and not Rec.IsRecording() and not p.cont:IsShown() and not p.rows[1]:IsShown(), 'no farm to continue')
+    p.new.scripts.OnClick()
+    assert(Rec.IsRecording() and Rec.Current().continues == nil and not p:IsShown(), 'a new recording')
 end)
 
 test('Later keeps the session, Discard needs two clicks and leaves the farm as it was', function()

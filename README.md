@@ -27,8 +27,15 @@ you are really making while you farm.
 - Gold/h, total, kills, XP/h and time to level; Pause / Resume / Stop; every session goes to History.
 - **Passive tracking** (Options → Session → *Passive tracking*, on by default): when no farm is
   active and nothing is recorded, the window still counts kills (by NPC id), loot, coins, XP and
-  time - shown as **Passive**. Session statistics only: no farm is created or changed, no history
-  entry, no drop data per NPC. Turning it off stops only this; farms, recordings and `K: n` go on.
+  time wherever you are - shown as **Passive** with the place you are in. Changing places never
+  resets it: each stay in a subzone is kept as a recent location (map and subzone, time, active
+  time, kills per mob, loot, coins, where the mobs were); coming back is a new stay. A session, an
+  active farm or a recording pauses it, and it goes on afterwards with its counters; it also comes
+  back after a /reload. Session statistics only: no farm is changed, no history entry, no drop data
+  per NPC. Turning it off stops only this; farms, recordings and `K: n` go on.
+- **R** (header, passive mode only) resets the passive session after a confirmation: its counters
+  and recent locations are cleared and a new one starts here. Saved farms, `K: n`, history and
+  settings stay. Blocked while a recent location's summary is open.
 - **Active farm**: *Farm this* on a farm's details (looking at a farm never activates it) starts a
   new session (counters at 0) for that farm. The mode line shows *Active farm: name*; kills and
   loot of the farm's own mobs are added to the farm by themselves - **This session** and **Farm
@@ -76,8 +83,16 @@ you are really making while you farm.
   killed by default), take mobs out (their kills and loot go too) and **Save**, **Later** (keep it
   unsaved, also over /reload) or **Discard** (click twice). A recording in progress at /reload or
   logout comes back unsaved after login.
-- **Rec starts or continues**: with no saved custom farm here, Rec starts a new recording at once.
-  Standing in a saved farm again (within 100 yd of its spawn points, same instance; a farm known
+- **Rec in passive mode** asks: **Start new recording** (from now on, nothing from before), **Save
+  recent location** (the newest place with kills - where you are, or the last place you left - with
+  its time, kills and active time shown first; greyed out with a reason when there is none),
+  **Continue farm** when a saved farm is here, or **Cancel**. Save recent location opens the summary
+  of a fixed copy of that place: mobs, loot, drop counts, sample grade, **Save** / **Cancel**. Take
+  out mobs or items first if you like (only the farm changes, never your session data). The farm
+  gets the real sample: kills, active time, observed corpses, items and positions. A saved place is
+  never offered or saved twice; kills there afterwards are offered as a new part.
+- **Rec starts or continues**: outside passive mode, with no saved custom farm here, Rec starts a
+  new recording at once. Standing in a saved farm again (within 100 yd of its spawn points, same instance; a farm known
   only by its zone counts "in this zone") a small arrow appears beside Rec, and Rec asks: **New
   session** (a separate recording, saved as a new farm; saved farms are not changed), **Continue
   farm** (adds this session to the named farm) or **Cancel**. Several farms there: you choose one,
@@ -107,6 +122,25 @@ you are really making while you farm.
   its saved kills and time). No sound; it takes no clicks.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
+
+**Reading the numbers** (the window keeps them short; the details are here and in tooltips)
+- **Est. / hour** of a custom farm: the value of the listed items per recorded hour at current
+  prices (coins are separate, under Kills / hour). It blends your recording with the database loot
+  tables of the same mobs at your kill rate; the recording's share follows the sample grade (gold
+  85%, silver 65%, bronze 45%, poor 25%), or 100% when the database knows under half of the kills.
+  The card's tooltip shows the real share and, only when there are some, the removed items.
+- **Sample** grades: gold 150+ kills and 45+ min, silver 75 and 20, bronze 30 and 10, otherwise
+  poor. The card's tooltip shows the next grade with your kills and minutes against its needs.
+- **Points on the map**: kills and sightings of one mob within 15 yd are one point; a sighting is
+  where you stood when its nameplate appeared, so points are approximate, not confirmed spawns.
+- **Drop chances** (line over the loot table): corpses that had the item / corpses observed; under
+  20 observed corpses it is marked as a small sample.
+- **Session window**: Total = coins looted + items at current prices; a `*` beside Gold/h means
+  items without a price (they add nothing) or outdated AH prices (over 48 h); hover Gold/h.
+- **While you farm**: auto-pause after the set minutes without kills, loot or combat (the idle time
+  is not counted) and only entering combat resumes it; bag space projects the loot rate of the last
+  15 minutes; players nearby counts nameplates of the last minute and mobs tapped by others in the
+  last 5 minutes. The AH cut defaults to 5% (also `/ngc fee PERCENT`).
 
 **Kill counts on nameplates** (Options → Your data → *Show kill counts on nameplates*, on by default)
 - `K: 5` beside an enemy NPC's nameplate (`K: 0` for one you have no recorded kills of): your

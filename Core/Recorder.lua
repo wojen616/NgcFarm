@@ -517,6 +517,7 @@ local function npcName(id)
     local npc = ns.RouteData and ns.RouteData.npcs and ns.RouteData.npcs[id]
     return npc and npc.name
 end
+R.NPCName = npcName
 
 -- Same corpse twice? With a readable GUID the GUID decides (each corpse once,
 -- so Skinning it later is not a new kill). Without one (hidden by the client), a
@@ -1232,7 +1233,7 @@ function R.Commit(farm, name)
     local excluded = farm.id == nil and (farm.excludeAdd or farm.excludeDel) and R.Excluded(farm) or farm.excluded
     farm.excluded, farm.excludeAdd, farm.excludeDel = cleanExcluded(excluded), nil, nil
     farm.id = nextID()
-    farm.continues, farm.recovered = nil, nil
+    farm.continues, farm.recovered, farm.fromPassive = nil, nil, nil
     if farm.sessionID then farm.mergedSessions = {farm.sessionID} end
     if farm.killCount == nil then farm.killCount = #(farm.kills or {}) end
     farm.schema = R.SCHEMA
@@ -1279,11 +1280,14 @@ end
 -- into the continued farm), select it, redraw. Returns the farm and how it was saved.
 function R.SaveDraft(farm, name)
     local saved, how
+    local passive = type(farm) == 'table' and farm.fromPassive or nil
     if type(farm) == 'table' and farm.continues then saved, how = R.CommitChanges(farm, name)
     else saved, how = R.Commit(farm, name), 'new' end
+    -- A recent location (2.19): its segment is marked with the farm, never offered or saved again.
+    if passive and saved and ns.Session and ns.Session.ReleaseSnapshot then ns.Session.ReleaseSnapshot(passive, saved.id) end
     -- The recorded session is already in the history: give it the farm's name.
     local last = saved and ns.History and ns.History.List()[1]
-    if last and last.mode == 'custom' and not last.spot then last.spot = saved.name end
+    if last and not passive and last.mode == 'custom' and not last.spot then last.spot = saved.name end
     if saved and ns.UI and ns.UI.ShowRecorded then pcall(ns.UI.ShowRecorded, ns.UI, saved) end
     changed()
     R.RefreshViews()
@@ -1687,6 +1691,7 @@ function R.Evaluate(farm, options)
     local w = row.grade.weight
     if valued < row.routeKills * .5 then w = 1 end            -- mostly unknown mobs: the recording only
     row.perHour = row.modelPerHour and (w * row.recordedPerHour + (1 - w) * row.modelPerHour) or row.recordedPerHour
+    row.recordedShare = row.modelPerHour and w or 1            -- display only: the recording's share of perHour
     row.total, row.score = row.perHour, row.perHour
     row.spawnCount = #(farm.spawns or R.SpawnPoints(farm.kills))
     return row

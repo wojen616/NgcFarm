@@ -1,5 +1,91 @@
 # NgcFarm changelog
 
+## 2.19.0 — passive locations, Rec saves a recent location, R resets the passive session (2026-11-29)
+- **Passive tracking goes on everywhere.** Changing zone or subzone never resets the passive
+  session. Each stay in one place is a *location* (segment): map id and subzone (the map itself
+  when no subzone name is known, never the zone name alone), start and end, active time (auto-pause
+  takes idle time off), kills per NPC id with where they died, loot windows per corpse (raw drop
+  counts), items, coins and XP received there. Coming back to a place is a new location; a moment
+  without a subzone name, a loading screen or the same zone event twice change nothing. The newest
+  12 locations are kept (the oldest without kills go first); trimming never lowers the session
+  totals. Locations are counted by the session's own handlers (Core.lua, Tracker.lua) - no new
+  listener counts kills or loot, and nothing scans in OnUpdate (zone events only).
+- **The passive session waits instead of ending.** Start, an active farm or a recording pauses it
+  (clock stopped, location closed); Stop brings it back with its counters and locations. Corpses
+  killed meanwhile are not its kills. It is saved per character at logout and comes back after a
+  /reload or a short break (30 min); later a new one starts.
+- **Rec in passive mode** opens *Record a farm*: **Start new recording** (counts from now on;
+  nothing from before is imported or deleted), **Save recent location** (the newest location with
+  kills: the current one, or the last one you left; its place, time, kills and active time are shown
+  first; disabled with a short reason when there is none), **Continue farm** when a saved custom
+  farm is here (as before), **Cancel** (nothing changes). Stopping a recording with Rec is unchanged.
+  Outside passive mode Rec behaves as in 2.16.
+- **Save recent location** freezes that location and opens the summary with a fixed copy: name,
+  place, time range, active time, kills, mobs, loot with drop chances, sample grade, **Save** /
+  **Cancel**. Mobs (their kills, loot and coins exactly, XP by share; time is never cut) and items
+  (off the list, statistics kept) can be removed first, and later in the farm's details - only the
+  farm changes, never the passive data, `K: n` or other farms. The farm gets the real sample: kills,
+  active time of that location only, observed corpses, items and kill positions (spawn points).
+  Loot without a known corpse is shown as unverified, never given a source; a mob not looted is not
+  an empty observation (only a corpse the client says has no loot). New kills while the summary is
+  open go into a new location; Cancel joins it back. A saved location is marked (never offered
+  again); the same snapshot is never stored twice (double click, window opened again).
+- **R** (new, header, left of the resume arrow's spot beside Rec; passive mode only, does not move
+  or resize anything, collapsed too): *Reset passive session.* - *Clear current counters and recent
+  locations. Saved farms and lifetime kills remain.* It asks *Reset passive session?* - *Current
+  counters and recent-location data will be cleared.* - **Reset** / **Cancel**. Reset ends the
+  passive session (time, kills, loot, coins, XP and locations at 0) and starts a new one here with a
+  new id; passive tracking stays on. Saved farms, their samples, `K: n`, history, drop data,
+  settings and excluded items are not touched. The confirmation belongs to one passive session: a
+  mode change closes it, and a stale one never resets a newer session or a recording. While a
+  recent location's summary is open R is disabled (*Finish or close the farm summary first.*).
+  After a reset Rec offers nothing from before it; a corpse killed before it adds no kill or
+  observation afterwards (its items count as received, without a source); delayed checks of the
+  old session are ignored. A /reload after a reset keeps the new session. The bottom Reset button
+  in passive mode asks the same.
+- Texts: Rec - *Record a new farm or save recent activity.*; the mode line shows the place you are
+  in; the Passive tooltip and the hover card show the place and lifetime kills (`K: n`, kept by R).
+- tools: test_passive.lua adds locations over several subzones, separate visits, blips and loading
+  screens, bounded locations and auto-pause, the Rec choice (new recording, recent location,
+  cancel), current vs last finished location, sample data, removing mobs and items, snapshot
+  stability and no double save, Cancel joining back, R with confirm / cancel / double click, reset
+  with an open summary, a mode change under the confirmation, late loot and timers after a reset,
+  /reload (with and without reset, long break), an active farm in front, header layout at several
+  scales and collapsed. test_continue / test_exclusions follow the new Rec choice. Mocked WoW API
+  only: not run in the game client.
+
+## 2.18.0 — shorter tooltips and descriptions, options layout fixed (2026-11-29)
+- **Session window**: the tooltip over the whole window (statistics, prices, XP, buttons, passive
+  mode and moving in one card) is gone. The header has its own: *Session - Drag to move. Hiding this
+  window does not stop tracking.* Each element explains itself in a title and one or two lines:
+  Gold/h, Total, XP/h (with time to level), the mode line (Passive / Session / Active farm /
+  Recording), Start / Pause / Resume (follows the button), Stop, Reset, Rec (new farm, continue a
+  saved one, stop recording, unsaved recording). Missing or outdated prices appear only when there
+  are some (an orange `*` beside Gold/h, explained in its tooltip); the permanent note line under the
+  statistics is gone. The hover areas move the window too.
+- **Custom farm details**: the paragraph under EST. / HOUR, KILLS / HOUR and SAMPLE is gone. Each card
+  shows its value and one short caption; its tooltip has the details: the real recorded / loot-table
+  share and the removed items (only when there are some), kills/h and coins/h, the next grade with
+  kills and minutes against its needs (from the grade table). The second, near-identical "recorded"
+  amount is gone. *N points on the map* sits at the right of the farm's summary, with how points are
+  made in its tooltip (no longer called spawn points). Drop chances: one line over the loot table
+  (*Drop chances: 27 corpses observed*, *small sample* only under 20), meaning and limits in its
+  tooltip. Price warnings appear only for affected items. MOBS IN THIS ROUTE follows the cards
+  directly; the cards grow with a caption that wraps instead of running out of them.
+- **Options**: one short sentence per setting (e.g. *Show a brief notice when your sample reaches
+  a higher grade.*); aggregation periods, the grade list, defaults and "Off hides it at once" moved
+  to the README or the setting's tooltip (over its switch and name).
+- **Options layout**: rows used fixed 30 px steps, so a description that wrapped to two or three
+  lines ran into the next setting (Show sample grade-up notice over Passive tracking). Every page is
+  now a list of blocks stacked by measured height: a row is as tall as its tallest part (switch,
+  name or wrapped description) plus a fixed gap, the next row starts where it ends, and the page
+  is as tall as its content. Descriptions get their own column on a wide page and go under the
+  name on a narrow one; the columns never overlap. The layout is redone when texts, the page size
+  or the UI scale change, not per frame.
+- Texts corrected to match the code: auto-pause resumes when combat starts (loot does not resume
+  it); Stop prints the summary in chat (or opens the save window while recording).
+- README: new section *Reading the numbers* with the technical details taken out of the window.
+
 ## 2.17.0 — passive tracking and the active farm (2026-11-29)
 - **Passive tracking** (Options → Session → *Passive tracking*, on by default; tooltip *Track session
   statistics when no farm or recording is active.*, saved as `NgcFarmDB.passive`). When no farm is
