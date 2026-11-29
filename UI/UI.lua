@@ -805,14 +805,12 @@ function UI:CreateOptions()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.styleButtons[entry[1]]=b
     end
-    check('respawnTimers','Respawn timers',-388,'After you kill a mob, its spawn point on the world map and the minimap counts down to the respawn (Classic baseline timer, or your recorded one when shorter). Off by default.',
-        function(self) NgcFarmDB.respawnTimers=self:GetChecked() and true or false;if ns.MapOverlay and ns.MapOverlay.ClearTimers and not NgcFarmDB.respawnTimers then ns.MapOverlay:ClearTimers() end end)
 
     o=panel.optionPages.data
     heading('YOUR DATA',-390)
     check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
+    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC).',
         function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
     panel.calibrationNote=note('',52,-476,940)
 
@@ -888,7 +886,6 @@ function UI:CreateOptions()
     panel.recording:SetChecked(NgcFarmDB.recording==true)
     panel.measuredKPH:SetChecked(NgcFarmDB.useMeasuredKPH==true)
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
-    panel.respawnTimers:SetChecked(NgcFarmDB.respawnTimers==true)
     self:ShowOptionsPage(NgcFarmDB.optionsPage)
     root:Hide()
 end
@@ -1192,7 +1189,7 @@ function UI:Details(row,emptyMessage)
             row.assumptions or '',
             '',
             '|cffd9a06bData coverage and sources|r',
-            'Coordinates, respawn timers, and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
+            'Coordinates, respawn times, and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
             row.source or '',
             'Click any NPC name above to copy its Bind on Forever link.',
         } or {

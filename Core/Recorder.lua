@@ -201,7 +201,6 @@ function R:Stop(keepSession, ask, quiet)
     if ns.Session and ns.Session.UpdateXP then ns.Session.UpdateXP() end
     local hud = ns.SessionHUD and ns.SessionHUD.ShowRecordSummary
     local summary = (ask or quiet or current.continues) and hud
-    R.LearnRespawns(current.kills)        -- respawn timers are learned whether or not the farm is saved
     local farm
     if summary then farm = R.Build(current, s) else farm = self:Save(current, s) end
     local continued = current.continues
@@ -609,35 +608,6 @@ function R.FarmName(rec, farms, stamp)
     local name, n = first, 1
     while taken[name] do n = n + 1; name = first .. ' ' .. n end
     return name
-end
-
--- Respawns from a recording: consecutive kills of one NPC at the same spot (within
--- SPAWN_MERGE yards) give the time it took to come back. Returns the intervals learned.
-function R.LearnRespawns(kills)
-    local T = ns.Tracker
-    if not (T and T.LearnRespawn) then return 0 end
-    local byNpc = {}
-    for _, k in ipairs(kills or {}) do
-        if k.id and k.id ~= 0 and k.x and k.t then
-            local list = byNpc[k.id] or {}; byNpc[k.id] = list; list[#list + 1] = k
-        end
-    end
-    local learned = 0
-    for npc, list in pairs(byNpc) do
-        table.sort(list, function(a, b) return a.t < b.t end)
-        for i = 2, #list do
-            local b = list[i]
-            for j = i - 1, 1, -1 do                                    -- the last earlier kill at this spot
-                local a = list[j]
-                if (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 <= R.SPAWN_MERGE ^ 2 then
-                    if T.LearnRespawn(npc, b.t - a.t) then learned = learned + 1 end
-                    break
-                end
-            end
-        end
-    end
-    if learned > 0 and ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
-    return learned
 end
 
 -- The farm a recording makes (not stored yet; R.Commit stores it). nil: nothing recorded.

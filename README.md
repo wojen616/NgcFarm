@@ -38,14 +38,11 @@ you are really making while you farm.
 **Learns from your play**
 - **Your kill rate**: kills and fight/loot/Skinning time per session (*Use my kill rate*).
 - **Your drop rates**: drops counted per mob, shown next to the baseline (green *you 38% (34)*);
-  *Use my drop rates* blends them in and uses the **respawn timers** seen in your recordings when
-  they are shorter than the baseline.
+  *Use my drop rates* blends them in.
 
 **Maps**
 - The farm area on the world map (OpenMap supported) and the minimap: one connected outline
   (default) or a circle per spawn, adjustable radius.
-- **Respawn timers** (Options → Map, off by default): after a kill the spawn point counts down to
-  the respawn on the world map and the minimap.
 
 **History**
 - Every session: date, duration, farm, value (coins + items), gold/h, kills and XP; totals, best
@@ -134,7 +131,8 @@ window size is set with **Window Scale** in the header (saved).
 
 ## Data and accuracy
 
-- Spawn positions, respawn timers and drop rates are a **Classic baseline**
+- Spawn positions, respawn times (used only for the Extended Farm gold/hour model) and drop
+  rates are a **Classic baseline**
   (wowforeverfriends.org / Questie), not verified Forever data. Your own drop rates
   and kill rate can refine the values.
 - Item values use your latest AH scan. Repairs and failed auctions are not included.
@@ -160,11 +158,11 @@ Main modules:
 | `Core/Prices.lua`, `Data/ImportedPrices.lua` | AH and vendor prices |
 | `Data/SpotsExtra.lua`, `Data/RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
 | `Core/Recommendations.lua`, `Core/Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
+| `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
 | `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `Core/History.lua`, `Core/Recorder.lua` | saved sessions and recorded custom farms |
 | `Core/Modules.lua` | module registry and the global `NgcFarmAPI` |
-| `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
+| `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, TomTom), main window |
 
 ## Development
 

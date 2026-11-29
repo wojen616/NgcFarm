@@ -185,28 +185,6 @@ local function samples()
 end
 
 local killed = {}        -- GUID -> true once counted as a kill (loot window or nameplate death)
--- Respawn timers seen in your recordings: the shortest time between two kills of the
--- same mob at the same spawn point is an upper bound of its respawn (it was back by
--- then). Kept per NPC in NgcFarmDB.observed[npc].respawn = {best = s, samples = n};
--- used (with "Use my drop rates") when it is shorter than the Classic baseline.
-T.MIN_RESPAWN, T.MAX_RESPAWN, T.RESPAWN_SAMPLES = 60, 3600, 2
-function T.LearnRespawn(npc, seconds)
-    if not number(seconds) or seconds < T.MIN_RESPAWN or seconds > T.MAX_RESPAWN then return false end
-    local o = observedEntry(npc)
-    if not o then return false end
-    local r = type(o.respawn) == 'table' and o.respawn or {samples = 0}
-    r.best = math.min(r.best or math.huge, math.floor(seconds + .5))
-    r.samples = (r.samples or 0) + 1
-    o.respawn = r
-    return true
-end
-function T.ObservedRespawn(npc)
-    local d = db()
-    local o = d and type(d.observed) == 'table' and d.observed[npc]
-    local r = o and type(o.respawn) == 'table' and o.respawn
-    if r and number(r.best) and (r.samples or 0) >= T.RESPAWN_SAMPLES then return r.best, r.samples end
-end
-
 -- Kills of a session: corpses looted and nameplate deaths, each GUID once. With
 -- hidden GUIDs the two cannot be matched, so the larger of the two counts is used.
 function T.SessionKills(s)
@@ -280,10 +258,6 @@ function T:CheckDeath(unit)
     end
     if call(UnitIsPlayer, unit) == true then return false end
     if not T.WasEngaged(unit) then return false end
-    -- Respawn timer on the map (Options -> Map).
-    local M = ns.MobMarkers
-    local npc = M and M.UnitNPCID and M:UnitNPCID(unit)
-    if npc and ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] then return false end
@@ -418,7 +392,6 @@ function T:OnLoot()
         local o = observedEntry(npc)
         if newKill then
             if o then o.kills = o.kills + 1 end
-            if ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
             if hidden then
                 s.kills = (s.kills or 0) + 1
                 s.hiddenLoot = (s.hiddenLoot or 0) + 1

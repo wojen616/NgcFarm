@@ -1,5 +1,21 @@
 # NgcFarm changelog
 
+## 2.14.0 — respawn timers removed (2026-11-29)
+- **Removed (obsolete): respawn timers.** Dynamic respawns on the server make respawn forecasts
+  unreliable, so the feature is gone rather than left as an option:
+  - the *Respawn timers* toggle (Options -> Map) and the countdowns it drew at spawn points on the
+    world map and the minimap, with their update loop;
+  - learning respawn intervals from recordings (time between two kills at one spawn point) and
+    their use in the Extended Farm model with *Use my drop rates* (that option now blends in your
+    drop rates only).
+- The Map options page ends with the circle radius / style row; nothing else moved.
+- Kills (session counts, nameplate deaths, *My kills* per NPC id), recording and continuing custom
+  farms, drop statistics and spawn locations work as before. The Extended Farm gold/hour model
+  still waits for the Classic-baseline respawn time of the slowest selected mob.
+- Saved variables: on login the leftovers of the feature are removed - `NgcFarmDB.respawnTimers`
+  and `respawn` inside each `NgcFarmDB.observed[npc]` entry. Kill, skin, coin and loot counts,
+  custom farms and all other settings are kept; running it again changes nothing.
+
 ## 2.12.0 — continue custom farms, my kills, my drop chances (2026-11-29)
 - **Continue recording** a saved custom farm. Back in a saved farm (your position within 100 yd of
   one of its spawn points, on the same instance) the session window shows the farm, your kills
