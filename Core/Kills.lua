@@ -70,7 +70,8 @@ function K.Prune(s, t)
     end
 end
 
-local counted = {}        -- GUID -> true: counted in this login (the saved list is pruned)
+local counted = {}        -- GUID -> order number of the kill in this login; true: counted before this login
+local order = 0           -- kills counted in this login, in order (session boundaries compare with it)
 local recentCount = 0
 
 local listeners = {}
@@ -94,6 +95,23 @@ function K.Summary()
     return total, types, s.since
 end
 
+-- Mark of "now" in the order of kills: a session keeps the mark of its start, and a corpse whose
+-- kill has a mark up to it was counted before the session began (Tracker.OldCorpse).
+function K.Mark() return order end
+-- When a corpse was counted as a kill of yours: its order number in this login, -math.huge for a
+-- kill counted before this login (saved recent list), nil when it never was. Read by the sessions;
+-- nothing here changes.
+function K.KilledAt(guid)
+    if not readable(guid) then return nil end
+    local t = counted[guid]
+    if t == nil then
+        local s = loaded and NgcFarmCharDB and NgcFarmCharDB.kills
+        if type(s) == 'table' and type(s.recent) == 'table' and s.recent[guid] then return -math.huge end
+        return nil
+    end
+    return type(t) == 'number' and t or -math.huge
+end
+
 -- One kill of yours: counted once per GUID. Returns true when it was new.
 function K.Credit(guid, npc)
     if not readable(guid) then return false end
@@ -101,10 +119,14 @@ function K.Credit(guid, npc)
     if type(npc) ~= 'number' then return false end
     local s = store()
     if not s or counted[guid] or s.recent[guid] then return false end
-    counted[guid] = true
+    order = order + 1
+    counted[guid] = order
     s.recent[guid] = stamp()
     recentCount = recentCount + 1
-    if recentCount > K.RECENT_MAX then recentCount = 0; K.Prune(s) end
+    if recentCount > K.RECENT_MAX then
+        recentCount = 0; K.Prune(s)
+        for g in pairs(counted) do if not s.recent[g] then counted[g] = nil end end   -- bounded like the saved list
+    end
     local key = tostring(npc)
     if s.npc[key] ~= nil then                     -- a string key from an edited file: merged into the number key
         s.npc[npc] = (tonumber(s.npc[npc]) or 0) + (tonumber(s.npc[key]) or 0); s.npc[key] = nil
@@ -186,4 +208,4 @@ end)
 K.events = events
 
 -- Test hooks.
-function K._Reset() counted, deadPlates, recentCount, loaded = {}, {}, 0, true end
+function K._Reset() counted, deadPlates, recentCount, loaded, order = {}, {}, 0, true, 0 end

@@ -83,8 +83,13 @@ function W.CheckIdle(t)
     Session.Pause()
     s.minutes = math.max(1 / 60, (s.minutes or 0) - idle / 60)
     s.autoPaused = true
+    -- The farm / recording time follows the session's: the idle minutes are not counted there either.
+    if ns.Recorder and ns.Recorder.TakeIdle then ns.Recorder.TakeIdle(idle) end
     if Session.Invalidate then Session.Invalidate() end
-    say(string.format('session paused after %d min without kills or loot (that time is not counted). Fight or loot to go on.', W.IdleMinutes()))
+    -- Passive tracking pauses quietly (no chat line every time you stand in town).
+    if not s.passive then
+        say(string.format('session paused after %d min without kills or loot (that time is not counted). Fight or loot to go on.', W.IdleMinutes()))
+    end
     if ns.SessionHUD then ns.SessionHUD:Refresh() end
     return true
 end
@@ -110,18 +115,45 @@ function W.InChosenFarm()
     return r ~= nil and r.map == instance and (r.x - x) ^ 2 + (r.y - y) ^ 2 <= radius ^ 2
 end
 
+-- The chosen farm (NgcFarmDB.mapSpot) as Session.ActivateFarm takes it: {key, name, npcs}.
+-- NPC ids: a custom farm's recorded mobs, a database farm's own NPC (Single Mob) or the
+-- members of its route (NgcFarmDB.routeNPCs, set when the farm was shown).
+function W.ChosenFarm()
+    local id = db().mapSpot
+    if id == nil then return nil end
+    local name, npcs = nil, {}
+    if type(id) == 'string' and ns.Recorder then
+        local farm = ns.Recorder.Get(tonumber(id:match('^c(%d+)$')))
+        if not farm then return nil end
+        name = farm.name
+        for _, n in ipairs(farm.npcs or {}) do if type(n.id) == 'number' and n.id > 0 then npcs[#npcs + 1] = n.id end end
+    else
+        for _, spot in ipairs(ns.Spots or {}) do if spot.id == id then name = spot.name; break end end
+        if type(id) == 'number' then npcs[1] = id end
+        if db().mode == 'ultimate' then
+            for _, n in ipairs(type(db().routeNPCs) == 'table' and db().routeNPCs or {}) do
+                if type(n) == 'number' and n ~= id then npcs[#npcs + 1] = n end
+            end
+        end
+    end
+    return {key = id, name = name, npcs = npcs}
+end
+
 -- Entering combat: resume an auto-paused session, or start one in the chosen farm.
 function W.OnCombat(t)
     W.Activity(t)
     local Session = S()
     if not Session then return end
     local s = Session.Current()
-    if s and s.autoPaused and Session.IsPaused() then
+    local passive = Session.IsPassive and Session.IsPassive()
+    if s and s.autoPaused and Session.IsPaused() and not (passive and db().autoStart == true and W.InChosenFarm()) then
         s.autoPaused = nil
         Session.Start(false)
-        say('session resumed.')
-    elseif db().autoStart == true and not Session.IsRunning() and not Session.IsPaused() and W.InChosenFarm() then
-        Session.Start(true)
+        if not passive then say('session resumed.') end
+    elseif db().autoStart == true and (passive or (not Session.IsRunning() and not Session.IsPaused())) and W.InChosenFarm() then
+        -- Fighting in the chosen farm makes it the active farm (a new session; the passive one ends).
+        local ok = Session.ActivateFarm and W.ChosenFarm and Session.ActivateFarm(W.ChosenFarm())
+        if not ok then Session.Start(true) end
         say('session started (you are fighting in the chosen farm).')
     else return end
     if ns.SessionHUD then ns.SessionHUD:Refresh() end

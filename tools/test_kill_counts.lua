@@ -195,7 +195,8 @@ local function setup() fightMocks(); K = ns.Kills; events('PLAYER_LOGIN'); event
 
 test('a kill out of any session is counted per NPC id and shown as K: n', function()
     setup()
-    assert(not ns.Session.IsRunning() and not ns.Recorder.IsRecording())
+    -- 2.17: passive tracking runs after login (no farm, no recording, no farming session).
+    assert(not ns.Session.IsFarming() and ns.Session.IsPassive() and not ns.Recorder.IsRecording())
     local p = show('nameplate1', 113, 1, 'Stonetusk Boar')
     assert(labelText(p) == 'K: 0', 'new mob type: ' .. tostring(labelText(p)))
     local l = labelOf(p)
@@ -205,9 +206,11 @@ test('a kill out of any session is counted per NPC id and shown as K: n', functi
     kill('nameplate1')
     assert(K.Count(113) == 1 and NgcFarmCharDB.kills.npc[113] == 1)
     assert(labelText(p) == 'K: 1', tostring(labelText(p)))
-    -- Farm statistics untouched: no session kills, no observed drops / denominators.
+    -- Farm statistics untouched: no observed drops / denominators. Passive tracking counts the kill
+    -- in its own session statistics only (2.17).
     assert(NgcFarmDB.observed == nil or NgcFarmDB.observed[113] == nil, 'drop-chance denominators unchanged')
-    assert(ns.Session.Current() == nil or (ns.Session.Current().kills or 0) == 0)
+    local s = ns.Session.Current()
+    assert(s.passive and (s.kills or 0) <= 1 and #ns.Recorder.List() == 0)
 end)
 
 test('all visible plates of the NPC id refresh; same name with another NPC id is separate', function()

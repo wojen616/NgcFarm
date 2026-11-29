@@ -79,13 +79,17 @@ function HUD:Refresh()
     local warning = r.unknown > 0 or r.stale > 0
     -- Title: the live grade of the recording sample (poor -> bronze -> silver -> gold).
     -- A continued farm: its saved kills and time plus this session (the grade after saving).
-    local grade = ns.Recorder and ns.Recorder.IsRecording() and ns.Recorder.LiveGrade() or nil
-    set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or ''))
+    -- An active custom farm: its grade with this session included (the same sums as a recording).
+    local grade = ns.Recorder and (ns.Recorder.IsRecording() or (ns.Recorder.IsTracking and ns.Recorder.IsTracking())) and ns.Recorder.LiveGrade() or nil
+    local tag = HUD.Collapsed() and HUD.ModeTag(r) or ''
+    set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or '') .. tag)
     f.brand.grade = grade
     set(f.value, money(r.perHour) .. (warning and ' *' or ''))
     local current = ns.Session.Current()
     local autoPaused = r.paused and current and current.autoPaused
-    set(f.state, (r.running and 'Running' or autoPaused and 'Auto-paused' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  |  ' .. elapsed(r.elapsed)
+    -- What the session counts for: Passive / Recording / Active farm: name (one fixed line).
+    set(f.context, HUD.ModeText(r))
+    set(f.state, HUD.StatusWord(r, autoPaused) .. '  |  ' .. elapsed(r.elapsed)
         .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
     set(f.total, 'Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
@@ -127,7 +131,8 @@ function HUD:Refresh()
     set(f.watch, table.concat(watch, '\n'))
     set(f.bar, (recording and not recButton and (REC_ICON .. ' ') or '') .. '|cffd9a06bTotal|r  ' .. money(r.total) .. (warning and ' *' or '')
         .. '  |cff6f6f74•|r  ' .. (r.kills or 0) .. ' kills' .. barWarn)
-    f.startStop:SetText(r.running and 'Pause' or r.paused and 'Resume' or 'Start')
+    -- Passive tracking is not paused or stopped by hand: Start begins a session of its own.
+    f.startStop:SetText(r.passive and 'Start' or r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
         if recButton then
             f.rec:Show()
@@ -147,7 +152,7 @@ function HUD:Refresh()
     end
     -- Rec stopped being a start (recording began elsewhere, recording turned off): no choice left open.
     if self.choice and self.choice:IsShown() and (recording or not recButton) then self:HideStartChoice() end
-    f.stop:SetEnabled((r.running or r.paused) and true or false)
+    f.stop:SetEnabled((r.running or r.paused) and not r.passive and true or false)
     -- Recording status (new farm / continued farm) or an unsaved recording: two fixed lines (no wrapping).
     if f.farm1 then
         local okRow, fr = pcall(HUD.FarmRow)
@@ -171,13 +176,15 @@ function HUD:ShowDetails(owner, r)
         if type(tip.AddDoubleLine) == 'function' then tip:AddDoubleLine(left, right, .7, .7, .72, red or 1, green or 1, blue or 1)
         else tip:AddLine(left .. ': ' .. right) end
     end
+    row('Mode', (HUD.ModeText(r):gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')), .85, .63, .42)
     if ns.Recorder and ns.Recorder.IsRecording() then
         row('Farm', 'Custom (recording)', 1, .36, .36)              -- no chosen farm while recording
-    else
+    elseif not r.farm and not r.passive then
         local ok, _, spot = pcall(function() return ns.MobMarkers:NearbyRoute() end)
         if ok and type(spot) == 'table' and spot.name then row('Farm', spot.name .. (spot.zone and (' (' .. spot.zone .. ')') or ''), .85, .63, .42) end
     end
-    row('Status', (r.running and 'Running' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready') .. '  ' .. elapsed(r.elapsed))
+    local current = ns.Session.Current()
+    row('Status', HUD.StatusWord(r, r.paused and current and current.autoPaused) .. '  ' .. elapsed(r.elapsed))
     row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
     row('Total', money(r.total), 1, .86, .53)
     row('Coins', money(r.coins))
@@ -201,12 +208,23 @@ function HUD:ShowDetails(owner, r)
         if c.crowded then local alt = W.Alternative(); if alt then row('Try', alt.name .. (alt.zone and (' (' .. alt.zone .. ')') or ''), 1, .77, .44) end end
     end
     local okRow, fr = pcall(HUD.FarmRow)
-    if okRow and fr then
+    local function plain(text) return (text:gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+    if okRow and fr and fr[4] == 'farm' then
+        local a, b = plain(fr[1]):match('^(.-):%s*(.*)$')
+        local c, d = plain(fr[2]):match('^(.-):%s*(.*)$')
+        row(a or '', b or plain(fr[1]), .85, .63, .42)
+        row(c or '', d or plain(fr[2]), 1, .86, .53)
+    elseif okRow and fr then
         row(fr[4] == 'draft' and 'Unsaved' or 'Farm', (fr[1]:gsub('|T.-|t%s*', '')), .85, .63, .42)
         row('', (fr[2]:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')))
     else
         local okCtx, ctx = pcall(HUD.RecContext, HUD)
         if okCtx and ctx and ctx.available then row('Rec', HUD.ContextText(ctx), .85, .63, .42) end
+    end
+    -- The session that ended last (kept while passive tracking runs).
+    local last = (r.passive or not r.active) and ns.Session.LastFinished and ns.Session.LastFinished()
+    if last and last.report then
+        row('Last session', elapsed(last.report.elapsed) .. '  ' .. money(last.report.total) .. '  (' .. money(last.report.perHour) .. '/h)', .75, .75, .77)
     end
     if ns.Recorder and ns.Recorder.IsRecording() then
         local rec = ns.Recorder.Current()
@@ -265,11 +283,11 @@ function HUD:ApplyStyle()
     local base, alpha = HUD.FontSize(), HUD.Opacity()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
-    f.sizes = {brand = base + 1, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
+    f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
         total = base, split = math.max(8, base - 1), xp = base, note = math.max(8, base - 2), bar = base + 1, watch = math.max(8, base - 1),
         farm1 = base, farm2 = math.max(8, base - 1)}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
-    try(f.split, 'SetWordWrap', false)
+    try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false)
     self:FitSplit()
     self:Layout()
@@ -295,7 +313,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
+local FULL_ONLY = {'watch', 'rule', 'context', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -332,7 +350,7 @@ function HUD:Layout()
     end
     put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
-    put('title', 3); put('value', 7); put('state'); put('total')
+    put('context', 4); put('title', 3); put('value', 7); put('state'); put('total')
     if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
@@ -412,6 +430,8 @@ function HUD:Create()
     f.brand = label(f, 'NgcFarm', -8, 12); f.brand:SetTextColor(.85, .63, .42)
     f.rule = type(f.CreateTexture) == 'function' and f:CreateTexture(nil, 'ARTWORK') or nil
     if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(250, 1) end
+    -- Mode line (2.17): Passive / Recording / Active farm: name. Always shown, one line.
+    f.context = label(f, '', -10, 11); f.context:SetTextColor(.92, .92, .92)
     f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
     f.title:SetTextColor(.58, .58, .6)
     f.value = label(f, '', -27, 20); f.value:SetTextColor(.96, .96, .96)
@@ -428,7 +448,8 @@ function HUD:Create()
     f.startStop:SetPoint('BOTTOMLEFT', 10, 9)
     f.startStop:SetScript('OnClick', function()
         local r = ns.Session.GetReport()
-        if r.running then ns.Session.Pause() else ns.Session.Start(not r.paused) end
+        if r.passive then ns.Session.Start(true)
+        elseif r.running then ns.Session.Pause() else ns.Session.Start(not r.paused) end
         HUD:Refresh()
     end)
     f.stop = flatButton(f, 'Stop', 74)
@@ -528,6 +549,11 @@ function HUD:Create()
         GameTooltip:AddLine('Unpriced items: ' .. r.unknown .. ' | Items with stale AH prices: ' .. r.stale, 1, .8, .5, true)
         GameTooltip:AddLine('XP gained this session: ' .. thousands(r.xp) .. '. Level-up time assumes the current XP/h. Farm mobs get a small X beside their nameplate name while the session runs.', .62, .82, 1, true)
         GameTooltip:AddLine('Pause/Resume keeps the session. Stop ends it and prints a report; Start then begins a new one. Reset clears it and starts tracking again.', 1, 1, 1, true)
+        if r.passive then
+            GameTooltip:AddLine('Passive: no farm or recording is active, so these are session statistics only (no farm is created or changed). Start begins a session; Farm this in the main window makes a farm active. Options -> Session -> Passive tracking.', .62, .83, .66, true)
+        elseif r.farm then
+            GameTooltip:AddLine('Active farm: kills and loot of its own mobs are added to the farm by themselves (This session + saved = Farm total). Stop ends it; passive tracking starts again.', .85, .63, .42, true)
+        end
         GameTooltip:AddLine('Drag to move. Hiding this window does not stop tracking.', .7, .8, .7, true)
         GameTooltip:Show()
     end)
@@ -1485,25 +1511,78 @@ function HUD:ChooseContinue()
 end
 
 -- The farm lines of the session window: {line1, line2, nil, action} or nil: what the recording
--- adds to (new farm / continued farm with saved + session kills), or the unsaved recording
--- ('draft': Rec opens its save window).
+-- adds to (new farm / continued farm with saved + session kills), the active farm ("This
+-- session" and "Farm total"), or the unsaved recording ('draft': Rec opens its save window).
 function HUD.FarmRow()
     local Rec = ns.Recorder
-    if not (Rec and Rec.Enabled()) then return nil end
-    local status = Rec.KillStatus()
-    if status then
+    local status = Rec and Rec.KillStatus and Rec.KillStatus()
+    if status and status.auto and status.farm then
+        local g = Rec.Grade(status.saved + status.session, (status.savedSeconds or 0) + (status.seconds or 0))
+        return {string.format('This session: |cffececec%d kill%s|r  |cff6f6f74•|r  %s', status.session, status.session == 1 and '' or 's', elapsed(status.seconds)),
+            string.format('Farm total: |cffffdb87%d kills|r  |cff6f6f74•|r  %s %s', status.saved + status.session, Rec.GradeIcon(g, 12), g.name), nil, 'farm'}
+    end
+    if status and not status.auto and Rec.Enabled() then
         if status.continues and status.farm then
             return {REC_ICON .. ' |cffd9a06bContinuing|r  ' .. status.farm.name,
                 string.format('%d saved + %d this session = |cffffdb87%d kills|r', status.saved, status.session, status.saved + status.session)}
         end
         return {REC_ICON .. ' |cffd9a06bNew farm|r  (recording)', string.format('%d kills this session', status.session)}
     end
-    local draft = Rec.PendingDraft()
+    -- A database farm: kills of its own NPCs this session, and your looted kills of them so far
+    -- (NgcFarmDB.observed, written live by farming sessions: the saved part plus this session).
+    local S = ns.Session
+    local farm = S and S.ActiveFarm and S.ActiveFarm()
+    if farm and not farm.custom then
+        local T, s = ns.Tracker, S.Current()
+        local this = T and T.SessionNPCKills and T.SessionNPCKills(s, farm.npcs) or 0
+        local all = T and T.SessionKills and T.SessionKills(s) or 0
+        local total = 0
+        for _, id in ipairs(farm.npcs or {}) do
+            local o = T and T.Observed and T.Observed(id)
+            total = total + (o and tonumber(o.kills) or 0)
+        end
+        return {string.format('This session: |cffececec%d farm kill%s|r%s', this, this == 1 and '' or 's', all > this and string.format('  |cff8f8f94(%d in all)|r', all) or ''),
+            string.format('Farm total: |cffffdb87%d looted kills|r  |cff8f8f94(your drop data)|r', total), nil, 'farm'}
+    end
+    local draft = Rec and Rec.Enabled() and Rec.PendingDraft()
     if draft then
         local base = HUD.DraftBase(draft)
         return {'|cffffc470Unsaved recording|r  ' .. ((base and base.name) or draft.name or ''), 'Not saved yet: Rec opens the save window.', nil, 'draft'}
     end
     return nil
+end
+
+-- The mode line: what the current session counts for.
+function HUD.ModeText(r)
+    local S = ns.Session
+    local context = r and r.context or (S and S.Context and S.Context()) or 'idle'
+    if context == 'recording' then
+        local status = ns.Recorder and ns.Recorder.KillStatus and ns.Recorder.KillStatus()
+        return REC_ICON .. ' |cffff5c5cRecording|r' .. (status and status.continues and status.farm and ('  |cff8f8f94' .. status.farm.name .. '|r') or '  |cff8f8f94new custom farm|r')
+    elseif context == 'farm' then
+        local farm = r and r.farm or (S and S.ActiveFarm and S.ActiveFarm())
+        return '|cffd9a06bActive farm:|r ' .. tostring(farm and farm.name or '?')
+    elseif context == 'passive' then
+        return '|cff9fd3a8Passive|r  |cff8f8f94no farm or recording active|r'
+    elseif context == 'session' then
+        return '|cffecececSession|r  |cff8f8f94no farm active|r'
+    end
+    if S and S.PassiveEnabled and not S.PassiveEnabled() then return '|cff8f8f94Passive tracking off|r' end
+    return '|cff8f8f94Ready|r'
+end
+
+-- Short tag beside the title of the collapsed bar.
+function HUD.ModeTag(r)
+    local context = r and r.context
+    if context == 'passive' then return '  |cff9fd3a8Passive|r' end
+    if context == 'farm' then return '  |cffd9a06bFarm|r' end
+    return ''
+end
+
+-- Status word of the state line.
+function HUD.StatusWord(r, autoPaused)
+    if r.passive then return autoPaused and 'Passive (idle)' or 'Passive' end
+    return r.running and 'Running' or autoPaused and 'Auto-paused' or r.paused and 'Paused' or r.active and 'Stopped' or 'Ready'
 end
 
 -- Show or hide the window and remember it for the next login / reload.

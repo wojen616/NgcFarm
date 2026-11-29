@@ -1,5 +1,54 @@
 # NgcFarm changelog
 
+## 2.17.0 — passive tracking and the active farm (2026-11-29)
+- **Passive tracking** (Options → Session → *Passive tracking*, on by default; tooltip *Track session
+  statistics when no farm or recording is active.*, saved as `NgcFarmDB.passive`). When no farm is
+  active and nothing is recorded, a passive session collects what any session does - kills (also per
+  NPC id, `session.npcKills`), loot and its value, coins, Skinning, XP and time - with the same
+  definitions and filters (same event handlers: Core.lua for chat loot/coins/XP, Tracker.lua for
+  loot windows and nameplate deaths; nothing new listens). The window shows **Passive**. It never
+  writes farm data: no custom farm is created or changed, no drop observations per NPC
+  (`NgcFarmDB.observed`), no calibration sample, no history entry. Off stops only the passive session;
+  a farm session, a recording and the per-character `K: n` counts go on. Auto-pause pauses it quietly.
+  UNIT_HEALTH is listened to during passive tracking only while fighting (as without a session).
+- **Session model**: every session has an id (`session.id`) and a context - Passive, Session (Start
+  without a farm), Active farm, Recording. A new context always begins a new session: the current
+  counters start at 0, the previous session is closed (passive: dropped; others: archived as before).
+  Saved farm statistics, history, `K: n` and other farms are never reset.
+- **Active farm**: *Farm this* (top right of a farm's details, database or custom) makes it the active
+  farm; looking at a farm does not, and clicking the active farm again changes nothing (no reset).
+  *Auto-start in the chosen farm* activates the chosen farm too. The window shows *Active farm: name*,
+  **This session** and **Farm total**; Reset starts a new session of the same farm; Stop ends it and
+  returns to Passive. Recording ends an active farm first (its increment merged).
+- **Custom farm, automatic**: the recording collector follows the active custom farm (Recorder:Track):
+  only its own mobs (NPC ids of its recorded kills) count - kills, corpses, loot and coins of their
+  corpses, raw drop observations, Skinning - plus the session's time (auto-pause idle time taken off)
+  and XP. No spawn points, sightings or path are added (the farm's definition stays). Saved result,
+  this session's increment and the combined total are kept apart; the increment is merged into the
+  farm by itself when the session ends (Stop, another farm, a recording, Reset, logout or /reload),
+  once per session id (`mergedSessions`). After a /reload the farm is active again with a new
+  session (`NgcFarmDB.activeFarm`). Raw counts are added and the rates computed again (never averaged).
+  Removed items stay removed (their raw counts grow). A farm deleted while active gets nothing and
+  passive tracking starts. Sample grade and the grade-up notice include this session; only a real
+  step up shows the notice (choosing the farm, a reload or the merge never do).
+- **Database farm**: the session counts its NPCs' kills (This session) and the farm total is your
+  looted kills of those NPCs (`NgcFarmDB.observed`, written by farming sessions as before). The
+  database definitions are not changed.
+- **Session boundaries**: a corpse whose kill was counted before the session (or recording) began -
+  known from the per-character kill counts, which see every kill of yours - adds no kill and no drop
+  observation to the new session or farm; its items still count in the new session's earnings when
+  received. Loot without a readable source is never attributed to a mob by an active farm.
+- **Bounded memory**: the Tracker's corpse GUID lists keep at most 600 entries (30 min); the kill
+  counts' in-login list follows its saved 30-minute list.
+- **Stop report**: `/ngc stop` and the hover card (*Last session*) show the session that just ended,
+  not the passive one after it; the recording's save window is separate as before.
+- tools: new test_passive.lua (+ .py): default on, option off/on/saved, passive → recording, passive
+  → active farm (100 saved + 8 = 108), no reset on a second click, Reset, switching farms, /reload
+  (nothing lost or twice), late loot of an earlier kill, unattributed loot, discarded recording,
+  removed items, K counts, grade-up notice only on a real step, database farm, bounded GUIDs, no
+  UNIT_HEALTH while passive. Existing suites updated where Stop now returns to Passive. Mocked WoW
+  API only: not run in the game client.
+
 ## 2.16.0 — Rec starts or continues a custom farm (2026-11-29)
 - **Rec is the one start for recording.** The separate *Continue recording* button and its lines
   ("Saved farm here / my kills") are gone from the session window; the window keeps its size

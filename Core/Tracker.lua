@@ -184,8 +184,62 @@ local function samples()
     return d.calibration.samples
 end
 
-local killed = {}        -- GUID -> true once counted as a kill (loot window or nameplate death)
+local killed = {}        -- GUID -> GetTime once counted as a kill (loot window or nameplate death)
 local combatEndedAt      -- GetTime when you last left combat (see T.Fighting)
+
+-- GUID memory is bounded (2.17): corpses older than RECENT_GUID_SECONDS are forgotten, and at
+-- most MAX_GUIDS of each list are kept (the oldest go first). Only what deduplication and the
+-- session boundary need: no combat log, no per-GUID history.
+T.MAX_GUIDS, T.RECENT_GUID_SECONDS = 600, 1800
+local function remember(set, guid, t)
+    set[guid] = t or now()
+    set.n = (set.n or 0) + 1
+    if set.n <= T.MAX_GUIDS then return end
+    local list, cut = {}, (t or now()) - T.RECENT_GUID_SECONDS
+    for key, at in pairs(set) do
+        if key ~= 'n' then
+            if type(at) ~= 'number' or at < cut then set[key] = nil else list[#list + 1] = {key, at} end
+        end
+    end
+    table.sort(list, function(a, b) return a[2] < b[2] end)
+    for i = 1, #list - math.floor(T.MAX_GUIDS / 2) do set[list[i][1]] = nil end
+    set.n = math.min(#list, math.floor(T.MAX_GUIDS / 2))
+end
+T.Remember = remember
+function T.GUIDCount(which)
+    local n = 0
+    for key in pairs(which == 'seen' and T._seen() or killed) do if key ~= 'n' then n = n + 1 end end
+    return n
+end
+
+-- Session boundary (2.17): a corpse whose kill was counted before this session began (by the
+-- kill counts per NPC, Kills.lua, which see every kill of yours with or without a session) belongs
+-- to the earlier session: opening it now adds no kill and no drop observation to this one. Its
+-- items still reach this session's earnings when you receive them (they are received now), never
+-- a farm's statistics. Unknown (hidden GUID, never seen dying): counted as before.
+-- mark: Kills.Mark() when the session (or collector) began.
+function T.OldCorpse(guid, mark)
+    local K = ns.Kills
+    if not (K and K.KilledAt) or type(mark) ~= 'number' then return false end
+    local at = K.KilledAt(guid)
+    return at ~= nil and at <= mark
+end
+function T.Mark() return ns.Kills and ns.Kills.Mark and ns.Kills.Mark() or 0 end
+
+-- Kills of the session per NPC id (readable GUIDs only; hidden ones are counted in the total).
+local function creditNPC(s, npc)
+    if not npc then return end
+    s.npcKills = s.npcKills or {}
+    s.npcKills[npc] = (s.npcKills[npc] or 0) + 1
+end
+-- Kills of this session of the given NPC ids (all NPCs when ids is nil).
+function T.SessionNPCKills(s, ids)
+    local n = 0
+    if type(s) ~= 'table' then return 0 end
+    if ids == nil then for _, k in pairs(s.npcKills or {}) do n = n + k end return n end
+    for _, id in ipairs(ids) do n = n + ((s.npcKills or {})[id] or 0) end
+    return n
+end
 -- Kills of a session: corpses looted and nameplate deaths, each GUID once. With
 -- hidden GUIDs the two cannot be matched, so the larger of the two counts is used.
 function T.SessionKills(s)
@@ -262,8 +316,9 @@ function T:CheckDeath(unit)
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] then return false end
-        killed[guid] = true
+        remember(killed, guid)
         s.kills = (s.kills or 0) + 1
+        creditNPC(s, T.NPCOf(guid))
     else
         s.hiddenDeaths = (s.hiddenDeaths or 0) + 1
     end
@@ -338,6 +393,7 @@ local function npcOf(guid)
     local M = ns.MobMarkers
     return M and M.NPCID and M:NPCID(guid) or tonumber(guid:match('^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)'))
 end
+T.NPCOf = npcOf
 
 -- Called on LOOT_OPENED. Each corpse counts as a kill once; a loot window right
 -- after a Skinning cast (or a second window on the same corpse) is Skinning.
@@ -384,28 +440,33 @@ function T:OnLoot()
             end
         end
     end
-    local skinned = {}
+    local skinned, old = {}, {}
     for guid, npc in pairs(corpses) do
         local hidden = guid:find('^t:') ~= nil
-        local skin = skinCast or (not hidden and seen[guid] == true)
+        local skin = skinCast or (not hidden and seen[guid] ~= nil)
         local newKill = (hidden and not skin) or (not hidden and not seen[guid])
         skinned[guid] = skin
-        local o = observedEntry(npc)
-        if newKill then
+        -- A corpse of an earlier session (see T.OldCorpse): no kill, no drop observation here.
+        old[guid] = not hidden and T.OldCorpse(guid, s.startedMark) or nil
+        -- Drop observations per NPC (NgcFarmDB.observed) come from farming sessions only, never
+        -- from passive tracking.
+        local o = not s.passive and not old[guid] and observedEntry(npc) or nil
+        if newKill and not old[guid] then
             if o then o.kills = o.kills + 1 end
             if hidden then
                 s.kills = (s.kills or 0) + 1
                 s.hiddenLoot = (s.hiddenLoot or 0) + 1
             elseif not killed[guid] then
-                killed[guid] = true
+                remember(killed, guid)
                 s.kills = (s.kills or 0) + 1
+                creditNPC(s, npc)
             end
         end
         if skin then
             s.skins = (s.skins or 0) + 1
             if o then o.skins = o.skins + 1 end
         end
-        if not hidden then seen[guid] = true end
+        if not hidden then remember(seen, guid) end
     end
     local t = now()
     local counted = {}
@@ -418,7 +479,7 @@ function T:OnLoot()
             p.t = t
             p[skin and 'skin' or 'loot'] = p[skin and 'skin' or 'loot'] + slot.quantity
         end
-        local o = npc and T.Observed(npc)
+        local o = npc and not s.passive and not old[slot.guid] and T.Observed(npc)
         if o then
             if slot.money then
                 if not skin then o.copper = (o.copper or 0) + slot.quantity end
@@ -488,8 +549,11 @@ function T.Fighting(t)
     return combatEndedAt ~= nil and t >= combatEndedAt and t - combatEndedAt < T.FIGHT_GRACE
 end
 local healthOn, sinceCheck = false, 0
+-- Passive tracking listens like no session at all: only while fighting (kills happen in fights;
+-- FIGHT_GRACE and NAME_PLATE_UNIT_REMOVED catch the last death).
 function T.UpdateHealthEvents()
-    local want = (running() or T.Fighting()) and true or false
+    local s = session()
+    local want = ((running() and not (s and s.passive)) or T.Fighting()) and true or false
     if want == healthOn then return end
     healthOn = want
     for _, event in ipairs({'UNIT_HEALTH', 'UNIT_THREAT_LIST_UPDATE'}) do
@@ -509,6 +573,7 @@ end)
 -- Test hooks.
 T._events = events
 function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt, combatEndedAt = {}, {}, -math.huge, {}, {}, {}, {}, nil; busy = {combat = false, cast = false, loot = false} end
+function T._seen() return seen end
 function T._SkinCast(t) lastSkinCast = t or now() end
 -- A loot window opened right now follows a Skinning cast (it is Skinning, not corpse loot).
 function T.SkinCastRecent() return now() - lastSkinCast <= T.SKIN_WINDOW end
