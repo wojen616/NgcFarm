@@ -63,7 +63,20 @@ you are really making while you farm.
 - A **Rec** button in the session window records the mobs you kill (spawn points), the loot per
   mob, coins, XP and time; the title shows the live sample grade.
 - **Stop** opens a summary (grade, estimate, mobs, kills, gold, loot): rename the farm (first mob
-  killed by default), take mobs out (their kills and loot go too) and **Save** or **Discard**.
+  killed by default), take mobs out (their kills and loot go too) and **Save**, **Later** (keep it
+  unsaved, also over /reload) or **Discard** (click twice). A recording in progress at /reload or
+  logout comes back unsaved after login.
+- **Continue recording**: standing in a saved farm again (within 100 yd of its spawn points, same
+  instance), the session window offers to continue it (several farms there: you choose one; a farm
+  known only by its zone is offered as "in this zone"). Also on the farm's details page. Being in
+  a farm never starts recording. The new session is merged on **Save changes** (once: a session is
+  never added twice); the save window shows the farm so far, this session and the result.
+- **My kills** per mob (by NPC id) on the farm and, while continuing, "21 saved + 9 this session =
+  30". **My drop chance** per item = corpses that had it / corpses observed (corpses opened alone
+  while recording, area loot split per corpse by the game, plus kills of yours with nothing to
+  loot), e.g. `20.0% — 6/30 obs. • 11 pcs`; raw counts are merged, never percentages. Kills not
+  looted, corpses opened in a group, chests and quest rewards count as received loot only. Farms
+  recorded before 2.12 keep everything but have no loot observations until continued.
 - Extended Farm → **Custom**: grade icons (gold 150+ kills & 45+ min, silver 75 & 20, bronze 30
   & 10, poor), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
   farm marks only its own mobs. Estimates blend the recording with the database loot tables at

@@ -1,5 +1,49 @@
 # NgcFarm changelog
 
+## 2.12.0 — continue custom farms, my kills, my drop chances (2026-11-29)
+- **Continue recording** a saved custom farm. Back in a saved farm (your position within 100 yd of
+  one of its spawn points, on the same instance) the session window shows the farm, your kills
+  there and a *Continue recording* button; with several saved farms there it opens a list to
+  choose from (nothing is picked for you). A farm that knows only its zone (no positions) is offered
+  as "Saved farm in this zone ... zone match only". The farm's details page has the button too.
+  Entering a farm never starts recording. While recording the session window says whether it is a
+  new farm or which farm it continues, with "21 saved + 9 this session = 30 kills".
+- Stop -> the save window shows the farm so far, this session and the result after saving (kills,
+  time, loot + coins, corpses observed); **Save changes** merges the session into the same farm
+  (same id, no copy). Each recording has a session id; a farm remembers the ids merged into it, so
+  a second click, the window opened again or a /reload never adds a session twice. **Later** keeps
+  the recording unsaved (the session window can open it again), **Discard** needs a second click
+  and leaves the saved farm untouched. Rec opens a waiting recording instead of starting another.
+- A recording in progress at /reload or logout is kept as an unsaved draft and the save window
+  comes back after login (before: a new farm was saved without asking). Saved variables are
+  written by the game at reload/logout only, so a client crash still loses the session.
+- **My kills** per mob on the custom farm (Custom tab and save window), counted by NPC id: two mobs
+  with one name stay apart (their id is shown). GUIDs only stop one mob from counting twice.
+  A qualifying kill is unchanged: a mob you (or now also your pet) fought dying on its nameplate
+  while not tapped by someone else, or a corpse whose loot window you open. A Skinning window
+  alone is no longer a kill (anyone may skin a looted corpse), unless nameplate deaths cannot be
+  seen at all.
+- **My drop chance** per item in the save window and on the details page: corpses that had the item
+  / corpses observed, e.g. `20.0% — 6/30 obs. • 11 pcs`, with the source mob (or "mix of N
+  observed mobs"), "small sample" under 20 observations and a tooltip on how it is counted.
+  Observed corpse = the first loot window that lists it as a source while recording alone
+  (area loot names the corpse and quantity of every slot, so nothing is given to the last kill;
+  opening it again adds nothing), plus kills of yours with nothing to loot (Skinning them without a
+  corpse window, or the client reporting no loot a moment after the death). Corpses opened in a
+  group, kills never looted, chests, quest rewards and hidden sources count as received pieces
+  only ("source not verified"). Skinning windows have their own rate. Pieces per corpse is shown as
+  an amount, never as a chance; rates never exceed 100%.
+- Saved data (schema 2, `NgcFarmDB.customSchema`): per farm `killCount`, `drop` (raw counts per NPC
+  id: kills, corpses observed, empty corpses, item occurrences and pieces, Skinning, unverified
+  pieces, group corpses), `mergedSessions` (last 40 ids), `recentGUIDs` (corpses of the last 30
+  min, at most 200, so a corpse of the last session is no new kill right after continuing), `uiMap`
+  and `sessions`. No full GUID or event history is kept. Older farms are upgraded without removing
+  anything: their kills stay, their drop chances are "not available" (nothing is made up from item
+  counts) until a continued session collects them; the details page says since when they count.
+- Export / Import carries the kill count and the drop statistics (checked on import).
+- tools: test_continue.lua / .py (continuing, save window, reload recovery, NPC ids, area loot,
+  group, hidden sources, Skinning, empty corpses, merging, migration). Mocked WoW APIs only.
+
 ## 2.11.2 — performance (2026-11-25)
 - Recording a custom farm: the live map drawing of the recording is rebuilt only when kills or
   sightings change (and at most every 2 s), instead of every 2 s regardless; spawn points are
