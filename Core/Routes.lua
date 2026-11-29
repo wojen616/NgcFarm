@@ -4,9 +4,10 @@ local _, ns = ...
 -- any eligible location within 800 yd (more of the example NPC or a nearby NPC)
 -- only while modeled gold/hour improves. The result is never worse than simply
 -- clearing every eligible location in the core (the former Full mode).
--- Model per loop: cycle = max(travel + kills * secondsPerKill, longest respawn).
--- Travel is a straight-line closed loop at SPEED yd/s. Classic-baseline data;
--- this is an estimate, not navigation or live spawn availability.
+-- Model per loop: cycle = travel + kills * secondsPerKill. Respawn times are not
+-- modeled (dynamic respawns make them unreliable): every location is assumed to be
+-- up when you get there. Travel is a straight-line closed loop at SPEED yd/s.
+-- Classic-baseline data; this is an estimate, not navigation or live spawn availability.
 local Routes = {}
 ns.Routes = Routes
 Routes.SPEED = 7
@@ -49,7 +50,7 @@ local function routeNodes(anchor)
                     local dx, dy = p[2] - data.x, p[3] - data.y
                     local d2 = dx * dx + dy * dy
                     if d2 <= limit then
-                        nodes[#nodes + 1] = {npc = p[1], x = dx, y = dy, respawn = p[4], distance = math.sqrt(d2)}
+                        nodes[#nodes + 1] = {npc = p[1], x = dx, y = dy, distance = math.sqrt(d2)}
                     end
                 end
             end
@@ -207,11 +208,9 @@ local function cachedLoop(anchor, nodes)
     return copy
 end
 
-local function cycle(length, kills, secondsPerKill, longestRespawn)
+local function cycle(length, kills, secondsPerKill)
     local travel = length / Routes.SPEED
-    local busy = travel + kills * secondsPerKill
-    local total = math.max(busy, longestRespawn or 0, 1)
-    return total, travel, total - busy
+    return math.max(travel + kills * secondsPerKill, 1), travel
 end
 
 local function valueItems(list, section, options, npcValue)
@@ -295,11 +294,8 @@ function Routes.NpcValue(id, options, excluded)
 end
 
 local function summarize(row, selected, values, secondsPerKill)
-    local counts, longest = {}, 0
-    for _, node in ipairs(selected) do
-        counts[node.npc] = (counts[node.npc] or 0) + 1
-        longest = math.max(longest, node.respawn)
-    end
+    local counts = {}
+    for _, node in ipairs(selected) do counts[node.npc] = (counts[node.npc] or 0) + 1 end
     local byKey, details = {}, {}
     row.loot, row.skin, row.vendor, row.auction, row.missing, row.stale = 0, 0, 0, 0, 0, 0
     row.members = {}
@@ -344,17 +340,17 @@ local function summarize(row, selected, values, secondsPerKill)
     row.distanceYards = Routes.LoopLength(order)
     row.order = order
     row.routeKills = #selected
-    row.cycleSeconds, row.travelSeconds, row.waitSeconds = cycle(row.distanceYards, #selected, secondsPerKill, longest)
+    row.cycleSeconds, row.travelSeconds = cycle(row.distanceYards, #selected, secondsPerKill)
     row.perHour = row.routeValue * 3600 / row.cycleSeconds
     row.score = row.perHour
 end
 
-local function rate(value, length, kills, secondsPerKill, longest)
-    return value / (cycle(length, kills, secondsPerKill, longest))
+local function rate(value, length, kills, secondsPerKill)
+    return value / (cycle(length, kills, secondsPerKill))
 end
 
 -- Greedy Ultimate extension with cached cheapest-insertion positions.
-local function extend(loop, value, longest, candidates, values, secondsPerKill)
+local function extend(loop, value, candidates, values, secondsPerKill)
     -- Hot loop: remaining candidates in a compact array, rate maths inlined.
     local left, n = {}, 0
     for _, c in ipairs(candidates) do
@@ -362,8 +358,8 @@ local function extend(loop, value, longest, candidates, values, secondsPerKill)
         c.gain = values[c.npc].total
         n = n + 1; left[n] = c
     end
-    local speed, max = Routes.SPEED, math.max
-    local current = rate(value, loop.length, loop.count, secondsPerKill, longest)
+    local speed = Routes.SPEED
+    local current = rate(value, loop.length, loop.count, secondsPerKill)
     local added = 0
     while loop.count < Routes.MAX_NODES and n > 0 do
         local best, bestRate, bestAt
@@ -371,8 +367,6 @@ local function extend(loop, value, longest, candidates, values, secondsPerKill)
         for i = 1, n do
             local c = left[i]
             local total = baseBusy + c.insertCost / speed
-            local wait = c.respawn > longest and c.respawn or longest
-            if wait > total then total = wait end
             if total < 1 then total = 1 end
             local r = (value + c.gain) / total
             if not bestRate or r > bestRate or (r == bestRate and c.index < best.index) then best, bestRate, bestAt = c, r, i end
@@ -381,7 +375,7 @@ local function extend(loop, value, longest, candidates, values, secondsPerKill)
         local a = best.insertAfter
         insert(loop, a, best, best.insertCost)
         left[bestAt] = left[n]; left[n] = nil; n = n - 1
-        value, longest, current, added = value + best.gain, max(longest, best.respawn), bestRate, added + 1
+        value, current, added = value + best.gain, bestRate, added + 1
         for i = 1, n do
             local c = left[i]
             if c.insertAfter == a then
@@ -434,14 +428,13 @@ function Routes.Evaluate(spot, profile, options)
         row.eligible, row.reason = false, row.reason or 'No eligible locations in the core'
         return row
     end
-    local function metrics(order)
-        local value, longest = 0, 0
-        for _, node in ipairs(order) do value = value + values[node.npc].total; longest = math.max(longest, node.respawn) end
-        return value, longest
+    local function orderValue(order)
+        local value = 0
+        for _, node in ipairs(order) do value = value + values[node.npc].total end
+        return value
     end
     local function orderRate(order)
-        local value, longest = metrics(order)
-        return rate(value, Routes.LoopLength(order), #order, secondsPerKill, longest)
+        return rate(orderValue(order), Routes.LoopLength(order), #order, secondsPerKill)
     end
     local selected, added
     local coreOrder = cachedLoop(spot.id, coreAll)
@@ -449,10 +442,9 @@ function Routes.Evaluate(spot, profile, options)
         selected, added = coreOrder, #coreOrder - #anchorCore
     else
         local start = cachedLoop(spot.id, anchorCore)
-        local value, longest = metrics(start)
         local startRate = orderRate(start)
         local loop
-        loop, added = extend(relink(start), value, longest, candidates, values, secondsPerKill)
+        loop, added = extend(relink(start), orderValue(start), candidates, values, secondsPerKill)
         selected = Routes.TwoOpt(loopOrder(loop))
         -- Greedy steps use insertion estimates; never report a result worse than the start.
         if added > 0 and orderRate(selected) < startRate then selected, added = start, 0 end
@@ -463,7 +455,7 @@ function Routes.Evaluate(spot, profile, options)
     row.addedKills = added
     row.excludedCount = #nodes - #selected
     summarize(row, selected, values, secondsPerKill)
-    row.assumptions = string.format('Base %.0f kills/h = %.0f s per kill (fight, loot, Skinning). Travel %d yd/s on a straight-line loop; waiting covers the longest Classic-baseline respawn time among selected locations.',
+    row.assumptions = string.format('Base %.0f kills/h = %.0f s per kill (fight, loot, Skinning). Travel %d yd/s on a straight-line loop. Respawn times are not modeled: every location is assumed to be up.',
         kph, secondsPerKill, Routes.SPEED)
     row.source = 'Route data checked ' .. tostring(ns.RouteData.checked) .. '. ' .. tostring(ns.RouteData.source)
     return row

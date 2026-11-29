@@ -1,5 +1,16 @@
 # NgcFarm changelog
 
+## 2.15.1 — Extended Farm without respawn waiting (2026-11-29)
+- **Removed (obsolete): respawn waiting in the Extended Farm model.** Like the respawn timers in
+  2.14.0, it relied on Classic-baseline respawn times, which dynamic respawns make unreliable.
+  A loop now takes walking + kills x seconds per kill; every spawn is assumed to be up when you
+  get there. Before, a small core waited for its slowest respawn, so nearby mobs were added
+  "for free"; now a location joins the farm only when its loot is worth the extra walking and
+  fighting time. Gold/hour, "min to clear" and the order of Extended Farms change accordingly.
+- Texts updated (farm details, tooltips, README, CurseForge description). The respawn values stay
+  in the route data (general mob data from the Downloader); nothing reads them any more.
+- No saved data changes: rankings are recalculated on the fly.
+
 ## 2.15.0 — remove items from custom farms, sample notice (2026-11-29)
 - **Remove an item from a custom farm's list**: a small red **X** beside each item, with the
   tooltip *Remove the item from this farm's list*.

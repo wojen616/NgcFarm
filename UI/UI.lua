@@ -1240,7 +1240,7 @@ function UI:Details(row,emptyMessage)
 
     local availability
     if perLoop then
-        availability=string.format('%d spawn points of %d NPC types  •  %.1f min to clear the area (incl. respawn waiting)',
+        availability=string.format('%d spawn points of %d NPC types  •  %.1f min to clear the area',
             row.routeKills or 0,#(row.members or {}),(row.cycleSeconds or 0)/60)
     else
         availability=row.spawnKnown and string.format('Classic DB (Questie): %d spawns in this zone',row.spawnCount)
@@ -1283,12 +1283,12 @@ function UI:Details(row,emptyMessage)
             'Vendor and AH net prices are per item. Gold highlights the selected price. Poor quality (gray) items use vendor prices; other items use the higher of vendor and AH after the auction house cut.',
             '',
             '|cffd9a06bTravel and hourly estimate|r',
-            'Kills/h (base) includes fighting, looting, and Skinning. The estimate adds a rough walking time between spawn points (7 yards/second, straight lines) and waiting for respawns. The map shows the area only, not a path to follow.',
+            'Kills/h (base) includes fighting, looting, and Skinning. The estimate adds a rough walking time between spawn points (7 yards/second, straight lines). Respawn times are not modeled: every spawn is assumed to be up when you get there. The map shows the area only, not a path to follow.',
             'Extended Farm starts with the example NPC\'s locations in the 300-yard core, then adds locations of any eligible NPC within 800 yards (more of the example NPC or nearby mobs worth killing) only when modeled gold/hour improves, up to '..ns.Routes.MAX_NODES..' locations. It is never worse than clearing every eligible mob in the 300-yard core. Greedy selection does not guarantee the best possible farm.',
             row.assumptions or '',
             '',
             '|cffd9a06bData coverage and sources|r',
-            'Coordinates, respawn times, and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
+            'Coordinates and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
             row.source or '',
             'Click any NPC name above to copy its Bind on Forever link.',
         } or {
@@ -1588,7 +1588,7 @@ function UI:CreatePanel()
         end)
         b:SetScript('OnEnter',function(self)
             local description=mode=='single' and 'Compare one NPC type using loot value and spawn availability.'
-                or 'Farm area: the example NPC plus nearby mobs worth killing, added only when modeled gold/hour improves (walking and respawn waiting included).'
+                or 'Farm area: the example NPC plus nearby mobs worth killing, added only when modeled gold/hour improves (walking included; respawn times are not modeled).'
             tooltip(self,name,{description})
         end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)

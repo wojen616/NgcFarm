@@ -32,7 +32,7 @@ Built for **WoW Forever** (Classic-era world).
 **Farming spots and routes**
 - **500 farming spots (Skinning and cloth)**: every worthwhile skinnable or cloth-dropping mob with a dense spawn area, generated from the Classic database and Questie, plus hand-picked classics.
 - **Single Mob** – compare skinnable mobs by loot + Skinning value per kill and how common they are.
-- **Extended Farm** – a farm area around each spot: the main mob plus nearby mobs added only when they raise modeled gold/hour (walking and respawn waiting included).
+- **Extended Farm** – a farm area around each spot: the main mob plus nearby mobs added only when they raise modeled gold/hour (walking included; respawn times are not modeled).
 - Filters for your level, Skinning skill and faction; **No Skinning** mode values corpse loot only.
 - Detailed breakdown per item: drop chance, vendor and Auction House price, value per kill or per loop.
 
