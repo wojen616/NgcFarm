@@ -12,6 +12,8 @@ local function money(value) return ns.Money(value or 0) end
 -- Inline icons (the game font has no ● / ■ glyphs).
 local REC_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\rec.tga:0|t'
 local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\stop.tga:0|t'
+-- Resume pictogram beside Rec (circular arrow of the game's own UI, present in this client).
+HUD.RESUME_ICON = 'Interface\\Buttons\\UI-RefreshButton'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -137,16 +139,23 @@ function HUD:Refresh()
             end
         else f.rec:Hide() end
     end
+    -- Resume pictogram beside Rec: a saved custom farm can be continued here (Rec then asks).
+    -- Its own fixed spot left of Rec: showing or hiding it moves nothing.
+    if f.resume then
+        local ctx = recButton and not recording and self:RecContext() or nil
+        if ctx and ctx.available then f.resume:Show() else f.resume:Hide() end
+    end
+    -- Rec stopped being a start (recording began elsewhere, recording turned off): no choice left open.
+    if self.choice and self.choice:IsShown() and (recording or not recButton) then self:HideStartChoice() end
     f.stop:SetEnabled((r.running or r.paused) and true or false)
-    -- Saved farm here / recording status: two fixed lines (no wrapping) and the Continue button.
+    -- Recording status (new farm / continued farm) or an unsaved recording: two fixed lines (no wrapping).
     if f.farm1 then
         local okRow, fr = pcall(HUD.FarmRow)
         if not okRow then fr = nil end
         f.farmRow = fr
-        local shown, contShown = fr ~= nil, (fr and fr[3] ~= nil) and true or false
-        if f.farmShown ~= shown or f.contShown ~= contShown then f.farmShown, f.contShown = shown, contShown; dirty = true end
+        local shown = fr ~= nil
+        if f.farmShown ~= shown then f.farmShown = shown; dirty = true end
         set(f.farm1, fr and fr[1] or ''); set(f.farm2, fr and fr[2] or '')
-        if contShown and f.cont.shownText ~= fr[3] then f.cont:SetText(fr[3]); f.cont.shownText = fr[3] end
     end
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
     if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
@@ -193,9 +202,11 @@ function HUD:ShowDetails(owner, r)
     end
     local okRow, fr = pcall(HUD.FarmRow)
     if okRow and fr then
-        row(fr[4] and 'Saved farm' or 'Farm', (fr[1]:gsub('|T.-|t%s*', '')), .85, .63, .42)
+        row(fr[4] == 'draft' and 'Unsaved' or 'Farm', (fr[1]:gsub('|T.-|t%s*', '')), .85, .63, .42)
         row('', (fr[2]:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')))
-        if fr[4] == 'continue' or fr[4] == 'pick' then row('', 'Expand the window to continue recording.', .6, .6, .62) end
+    else
+        local okCtx, ctx = pcall(HUD.RecContext, HUD)
+        if okCtx and ctx and ctx.available then row('Rec', HUD.ContextText(ctx), .85, .63, .42) end
     end
     if ns.Recorder and ns.Recorder.IsRecording() then
         local rec = ns.Recorder.Current()
@@ -284,7 +295,7 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2', 'cont'}
+local FULL_ONLY = {'watch', 'rule', 'title', 'value', 'state', 'total', 'split', 'xp', 'note', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -329,10 +340,7 @@ function HUD:Layout()
         if f.farmShown then
             y = y + 2
             f.farm1:Show(); f.farm2:Show(); put('farm1', 2); put('farm2', 4)
-            if f.contShown then
-                f.cont:Show(); try(f.cont, 'ClearAllPoints'); f.cont:SetPoint('TOPLEFT', 10, -y); y = y + 26
-            else f.cont:Hide() end
-        else f.farm1:Hide(); f.farm2:Hide(); f.cont:Hide() end
+        else f.farm1:Hide(); f.farm2:Hide() end
     end
     put('note', 0)
     f:SetSize(250, math.floor(y + 46 + .5))
@@ -413,26 +421,9 @@ function HUD:Create()
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
     f.watch = label(f, '', -105, 10); f.watch:SetTextColor(.75, .75, .77)
     f.note = label(f, '', -113, 9); f.note:SetTextColor(.58, .58, .6)
-    -- Saved farm here (Continue recording) / what the recording adds to.
+    -- What the recording adds to (new farm / continued farm), or the unsaved recording.
     f.farm1 = label(f, '', -120, 11); f.farm1:SetTextColor(.92, .92, .92)
     f.farm2 = label(f, '', -134, 10); f.farm2:SetTextColor(.75, .75, .77)
-    f.cont = flatButton(f, 'Continue recording', 230, true)
-    f.cont:SetSize(230, 22); f.cont:Hide()
-    f.cont:SetScript('OnClick', function() HUD:FarmAction() end)
-    f.cont:SetScript('OnEnter', function(self)
-        local fr = f.farmRow
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
-        if fr and fr[4] == 'draft' then
-            GameTooltip:SetText('Unsaved recording'); GameTooltip:AddLine('Opens the save window: save it, keep it for later or discard it.', 1, 1, 1, true)
-        else
-            GameTooltip:SetText('Continue recording')
-            GameTooltip:AddLine('Records a new session for this saved farm. Its kills, mobs, loot and statistics are kept; Save changes adds the new session to it once (Stop first).', 1, 1, 1, true)
-            if fr and fr[4] == 'pick' then GameTooltip:AddLine('More than one saved farm is here: choose it in the list.', 1, .86, .53, true) end
-            GameTooltip:AddLine('Being in a farm never starts recording by itself.', .7, .8, .7, true)
-        end
-        GameTooltip:Show()
-    end)
-    f.cont:SetScript('OnLeave', function() GameTooltip:Hide() end)
     f.startStop = flatButton(f, 'Start', 74, true)
     f.startStop:SetPoint('BOTTOMLEFT', 10, 9)
     f.startStop:SetScript('OnClick', function()
@@ -457,21 +448,24 @@ function HUD:Create()
     -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
     f.rec = flatButton(f, REC_ICON .. ' Rec', 50)
     f.rec:SetPoint('TOPRIGHT', -78, -6); f.rec:SetSize(50, 18)
-    f.rec:SetScript('OnClick', function()
-        local Rec = ns.Recorder
-        if not Rec then return end
-        -- Stop asks to save; while a recording waits to be saved, Rec opens it instead of starting another.
-        if Rec.IsRecording() then Rec:Stop(false, true)
-        elseif Rec.PendingDraft() then HUD:ShowRecordSummary(Rec.PendingDraft())
-        else Rec:Start() end
-        HUD:Refresh()
-    end)
-    f.rec:SetScript('OnEnter', function(self)
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Record a custom farm')
-        GameTooltip:AddLine('Records the mobs you kill (spawn points), your loot, coins and time. Stop saves it to Extended Farm -> Custom, graded gold / silver / bronze / poor by kills and time.', 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
+    f.rec:SetScript('OnClick', function() HUD:RecClick() end)
+    f.rec:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
     f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    -- Resume pictogram (a saved custom farm can be continued here): left of Rec, outside the
+    -- header buttons' anchors. Clicking it is clicking Rec (the choice opens, nothing starts).
+    f.resume = CreateFrame('Button', nil, f)
+    f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -3, 0)
+    if type(f.resume.CreateTexture) == 'function' then
+        local pic = f.resume:CreateTexture(nil, 'ARTWORK'); pic:SetAllPoints(f.resume)
+        try(pic, 'SetTexture', HUD.RESUME_ICON); try(pic, 'SetDesaturated', true); try(pic, 'SetVertexColor', .85, .63, .42, 1)
+        f.resume.icon = pic
+        try(f.resume, 'SetHighlightTexture', HUD.RESUME_ICON, 'ADD')
+        local hl = try(f.resume, 'GetHighlightTexture'); if hl then try(hl, 'SetAllPoints', f.resume); try(hl, 'SetAlpha', .35) end
+    end
+    f.resume:SetScript('OnClick', function() HUD:RecClick() end)
+    f.resume:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
+    f.resume:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    f.resume:Hide()
     -- Opens the main window (small window pictogram instead of text).
     f.main = flatButton(f, nil, 20)
     f.main:SetPoint('TOPRIGHT', -30, -6); f.main:SetSize(20, 18)
@@ -571,6 +565,7 @@ function HUD:Create()
     -- every frame while logging out or reloading, and that must not count.
     f:SetScript('OnShow', function(self)
         self.elapsedUpdate = 0
+        HUD:MarkRecContext()
         HUD:Refresh()
         self:SetScript('OnUpdate', function(frame, dt)
             frame.elapsedUpdate = frame.elapsedUpdate + dt
@@ -579,6 +574,7 @@ function HUD:Create()
     end)
     f:SetScript('OnHide', function(self)
         self:SetScript('OnUpdate', nil)
+        HUD:HideStartChoice()           -- like Cancel: nothing changes
         GameTooltip:Hide()
     end)
     return f
@@ -1184,66 +1180,313 @@ function HUD:SummaryChoice(save)
     if self.frame and self.frame:IsShown() then self:Refresh() end
 end
 
--- ---------------------------------------------------------------- continue a saved farm
--- The session window offers to continue a saved farm when you stand in it (Recorder.Nearby);
--- with more than one candidate a small list lets you choose (nothing is picked for you).
+-- ---------------------------------------------------------------- Rec: new session or continue
+-- Rec is the one place to start recording. Without a saved custom farm here it starts a new
+-- recording at once (as before). With one (Recorder.Nearby: spawn points within 100 yd in the same
+-- instance, or only the zone map for a farm without positions) a small window asks: New session
+-- (a separate recording, saved as a new farm; the saved farms stay untouched), Continue farm
+-- (a new session of the chosen farm, added to it on Save changes) or Cancel (nothing changes).
+-- Several farms: you choose one, nothing is picked for you. A resume pictogram beside Rec shows
+-- that continuing is possible; clicking it is clicking Rec. While recording, Rec stops as before;
+-- while a recording waits to be saved, Rec opens its save window (it is never thrown away here).
+-- Availability is worked out on events (zone changes, farms saved / removed, the window opened,
+-- a recording or session ended) and, in the session window's existing 1 s refresh, only after
+-- you moved CONTEXT_MOVE yards - farm areas have no event of their own.
+HUD.CONTEXT_MOVE = 25
+
+local function contextKey()
+    local Rec, S = ns.Recorder, ns.Session
+    local active = S and S.Current and S.Current() and ((S.IsRunning and S.IsRunning()) or (S.IsPaused and S.IsPaused())) and true or false
+    return table.concat({tostring(Rec and Rec.Enabled() or false), tostring(Rec and Rec.IsRecording() or false),
+        tostring(Rec and Rec.PendingDraft() ~= nil or false), tostring(active)}, ':')
+end
+
+-- Something changed (zone, saved farms, window opened ...): the next look recomputes.
+function HUD:MarkRecContext() self.recDirty = true end
+
+-- {list = Recorder.Nearby entries, available = Rec would offer to continue}. Cached until marked,
+-- the recording state changes or you moved; force: recompute now (Rec click).
+function HUD:RecContext(force)
+    local Rec = ns.Recorder
+    local c, key = self.recContext, contextKey()
+    local x, y, instance
+    if ns.MapOverlay and ns.MapOverlay.PlayerWorld then x, y, instance = ns.MapOverlay.PlayerWorld() end
+    local moved = c and ((x == nil) ~= (c.x == nil) or (x and (instance ~= c.instance
+        or (x - c.x) ^ 2 + (y - c.y) ^ 2 >= HUD.CONTEXT_MOVE ^ 2)))
+    if c and not force and not self.recDirty and c.key == key and not moved then return c end
+    self.recDirty = nil
+    c = {key = key, x = x, y = y, instance = instance, list = {}}
+    if Rec and Rec.Enabled() and not Rec.IsRecording() then
+        local ok, list = pcall(Rec.Nearby, true)
+        if ok and type(list) == 'table' then c.list = list end
+    end
+    c.areas = 0
+    for _, m in ipairs(c.list) do if m.kind == 'area' then c.areas = c.areas + 1 end end
+    c.available = #c.list > 0 and not (Rec and Rec.PendingDraft()) and true or false
+    self.recContext = c
+    return c
+end
+
+-- "Saved farm here: Boars" / "3 saved farms in this zone" (a zone match never claims "here").
+function HUD.ContextText(ctx)
+    local n = #ctx.list
+    if n == 1 then
+        return (ctx.areas > 0 and 'Saved farm here: ' or 'Saved farm in this zone: ') .. tostring(ctx.list[1].farm.name)
+    end
+    return n .. ' saved farms ' .. (ctx.areas > 0 and 'here' or 'in this zone')
+end
+
+local REC_DEFAULT = 'Records the mobs you kill (spawn points), your loot, coins and time. Stop saves it to Extended Farm -> Custom, graded gold / silver / bronze / poor by kills and time.'
+function HUD:RecTooltip(owner)
+    local Rec = ns.Recorder
+    GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
+    local ctx = Rec and Rec.Enabled() and not Rec.IsRecording() and self:RecContext() or nil
+    if ctx and ctx.available then
+        GameTooltip:SetText('Record a new session or continue a saved custom farm.', 1, 1, 1, 1, true)
+        GameTooltip:AddLine(HUD.ContextText(ctx), GOLD[1], GOLD[2], GOLD[3], true)
+    else
+        GameTooltip:SetText('Record a custom farm')
+        GameTooltip:AddLine(REC_DEFAULT, 1, 1, 1, true)
+        if Rec and not Rec.IsRecording() and Rec.PendingDraft() then
+            GameTooltip:AddLine('An unsaved recording is waiting: Rec opens its save window.', 1, .77, .44, true)
+        end
+    end
+    GameTooltip:Show()
+end
+
+-- Rec (and the resume pictogram): stop, open the waiting recording, start, or ask first.
+function HUD:RecClick()
+    local Rec = ns.Recorder
+    if not Rec then return end
+    if Rec.IsRecording() then self:HideStartChoice(); Rec:Stop(false, true)
+    elseif Rec.PendingDraft() then self:HideStartChoice(); self:ShowRecordSummary(Rec.PendingDraft())
+    elseif Rec.Enabled() then
+        local ctx = self:RecContext(true)
+        if #ctx.list > 0 then self:ShowStartChoice(ctx.list)
+        else self:HideStartChoice(); Rec:Start() end
+    end
+    self:Refresh()
+end
+
+-- Continue a saved farm directly (a new session added to it on Save changes).
 function HUD:ContinueFarm(id)
     local Rec = ns.Recorder
     if not Rec then return false end
     if Rec.PendingDraft() then self:ShowRecordSummary(Rec.PendingDraft()); return false end
     local ok = Rec:Start(id)
-    if self.picker then self.picker:Hide() end
+    if ok then self:HideStartChoice() end
     self:Refresh()
     return ok
 end
 
 local function killsOf(farm) return farm.killCount or #(farm.kills or {}) end
-HUD.PICKER_ROWS = 8
+HUD.CHOICE_ROWS, HUD.CHOICE_WIDTH = 8, 320
 
-function HUD:ShowFarmPicker(list)
-    list = list or (ns.Recorder and ns.Recorder.Nearby(true)) or {}
-    local p = self.picker
-    if not p then
-        p = CreateFrame('Frame', 'NgcFarmFarmPicker', UIParent, 'BackdropTemplate')
-        p:SetFrameStrata('DIALOG'); try(p, 'SetFrameLevel', 60); try(p, 'SetToplevel', true); p:SetClampedToScreen(true)
-        skin(p, {.055, .055, .06, .97}, {.22, .22, .24, 1})
-        p:EnableMouse(true)
-        p.title = label(p, 'Continue which farm?', -10, 12); p.title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-        p.hint = label(p, 'Saved farms here. The session is added to the one you click.', -28, 10); p.hint:SetTextColor(.58, .58, .6)
-        p.close = flatButton(p, 'X', 20); p.close:SetPoint('TOPRIGHT', -6, -6); p.close:SetSize(20, 18)
-        p.close:SetScript('OnClick', function() p:Hide() end)
-        p.rows = {}
-        self.picker = p
+local function choiceRowSkin(b, selected)
+    skin(b, selected and {.16, .11, .08, 1} or {.13, .13, .14, 1}, selected and {GOLD[1], GOLD[2], GOLD[3], 1} or {.27, .27, .29, 1})
+    if b.mark then b.mark:SetText(selected and '|cffd9a06b>|r' or '') end
+end
+
+function HUD:CreateStartChoice()
+    if self.choice then return self.choice end
+    local W = HUD.CHOICE_WIDTH
+    local p = CreateFrame('Frame', 'NgcFarmStartChoice', UIParent, 'BackdropTemplate')
+    p:SetFrameStrata('DIALOG'); try(p, 'SetFrameLevel', 60); try(p, 'SetToplevel', true); p:SetClampedToScreen(true)
+    skin(p, {.055, .055, .06, .97}, {.22, .22, .24, 1})
+    p:EnableMouse(true); p:SetMovable(true); p:RegisterForDrag('LeftButton')
+    p:SetScript('OnDragStart', function(self) self:StartMoving() end)
+    p:SetScript('OnDragStop', function(self) self:StopMovingOrSizing() end)
+    p:Hide()
+    local function text(size, r, g, b)
+        local fs = label(p, '', -10, size); fs:SetWidth(W - 20); fs:SetTextColor(r, g, b)
+        return fs
     end
-    local shown = 0
-    for i, m in ipairs(list) do
-        if i > HUD.PICKER_ROWS then break end
-        local b = p.rows[i]
-        if not b then
-            b = flatButton(p, '', 280)
-            b.right = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
-            b.right:SetPoint('RIGHT', b, 'RIGHT', -8, 0); b.right:SetWidth(110); b.right:SetJustifyH('RIGHT')
-            b.right:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 10); b.right:SetTextColor(.58, .58, .6)
-            b:SetScript('OnClick', function(self) HUD:ContinueFarm(self.farmID) end)
-            p.rows[i] = b
-        end
-        b.farmID = m.farm.id
-        b:SetText(m.farm.name)
-        b.right:SetText(killsOf(m.farm) .. ' kills  •  ' .. (m.kind == 'area' and (math.floor(m.distance + .5) .. ' yd') or 'zone'))
-        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -(48 + (i - 1) * 26)); b:SetSize(280, 22)
-        b:Show()
-        shown = i
+    p.title = text(12, GOLD[1], GOLD[2], GOLD[3]); p.title:SetText('Start recording')
+    p.sub = text(10, .78, .78, .8)
+    p.target = text(10, .92, .92, .92)
+    p.helpNew = text(9, .58, .58, .6)
+    p.helpNew:SetText('New session: a separate recording, saved as a new farm. Saved farms are not changed.')
+    p.helpCont = text(9, .58, .58, .6)
+    p.helpCont:SetText('Continue farm: this session is added to the chosen farm when you save it after Stop.')
+    p.close = flatButton(p, 'X', 20); p.close:SetPoint('TOPRIGHT', -6, -6); p.close:SetSize(20, 18)
+    p.close:SetScript('OnClick', function() HUD:HideStartChoice() end)
+    p.rows = {}
+    p.new = flatButton(p, 'New session', 104)
+    p.new:SetScript('OnClick', function() HUD:ChooseNewSession() end)
+    p.new:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('New session')
+        GameTooltip:AddLine('Starts a separate recording. Stop saves it as a new custom farm; the saved farms here stay as they are.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    p.new:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    p.cont = flatButton(p, 'Continue farm', 112, true)
+    p.cont:SetScript('OnClick', function() HUD:ChooseContinue() end)
+    p.cont:SetScript('OnEnter', function(self)
+        local farm = p.selected and ns.Recorder.Get(p.selected)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Continue farm')
+        GameTooltip:AddLine(farm and ('Continues "' .. tostring(farm.name) .. '".') or 'Choose a farm in the list first.', GOLD[1], GOLD[2], GOLD[3], true)
+        GameTooltip:AddLine('A new session of this farm: its kills, loot, statistics and removed items are kept. Save changes after Stop adds the session once.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    p.cont:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    p.cancel = flatButton(p, 'Cancel', 76)
+    p.cancel:SetScript('OnClick', function() HUD:HideStartChoice() end)
+    UISpecialFrames = UISpecialFrames or {}
+    table.insert(UISpecialFrames, 'NgcFarmStartChoice')       -- Escape = Cancel
+    self.choice = p
+    return p
+end
+
+-- Open the choice for the matches of Recorder.Nearby. One farm: it is the one to continue;
+-- several: none is chosen until you click one.
+function HUD:ShowStartChoice(list)
+    local p = self:CreateStartChoice()
+    local keep = p:IsShown() and p.selected
+    p.list, p.selected = {}, nil
+    for i, m in ipairs(list or {}) do
+        if i > HUD.CHOICE_ROWS then break end
+        p.list[i] = {id = m.farm.id, kind = m.kind, distance = m.distance}
+        if keep and m.farm.id == keep then p.selected = keep end
     end
-    for i = shown + 1, #p.rows do p.rows[i]:Hide(); p.rows[i].farmID = nil end
-    p:SetSize(300, 48 + shown * 26 + 10)
+    if #p.list == 1 then p.selected = p.list[1].id end
+    p.notice = nil
+    self:RenderStartChoice()
+    local f = self.frame
+    p:SetScale(f and f:GetScale() or 1)
     p:ClearAllPoints()
-    if self.frame then p:SetPoint('TOPRIGHT', self.frame, 'TOPLEFT', -6, 0) else p:SetPoint('CENTER', UIParent, 'CENTER', 0, 0) end
+    if f and f:IsShown() then
+        local left = f:GetLeft()
+        if left and left * (f:GetScale() or 1) < (HUD.CHOICE_WIDTH + 12) * (p:GetScale() or 1) then
+            p:SetPoint('TOPLEFT', f, 'TOPRIGHT', 6, 0)
+        else p:SetPoint('TOPRIGHT', f, 'TOPLEFT', -6, 0) end
+    else p:SetPoint('CENTER', UIParent, 'CENTER', 0, 80) end
     p:Show(); try(p, 'Raise')
     return p
 end
 
--- The farm lines of the session window: {line1, line2, button text, action, farmID} or nil.
--- action: 'continue' (one farm), 'pick' (choose one of several), 'draft' (open the unsaved one).
+function HUD:HideStartChoice()
+    local p = self.choice
+    if not p then return end
+    p.list, p.selected, p.notice = {}, nil, nil
+    if p:IsShown() then p:Hide(); GameTooltip:Hide() end
+end
+
+-- Lay the choice out from the farms that still exist (one removed meanwhile leaves the list,
+-- its selection with it) and the state of Rec.
+function HUD:RenderStartChoice()
+    local p = self.choice
+    if not p then return end
+    local Rec = ns.Recorder
+    local rows, areas = {}, 0
+    for _, e in ipairs(p.list or {}) do
+        local farm = Rec and Rec.Get(e.id)
+        if farm then
+            rows[#rows + 1] = {farm = farm, kind = e.kind, distance = e.distance}
+            if e.kind == 'area' then areas = areas + 1 end
+        elseif p.selected == e.id then
+            p.selected = nil
+            p.notice = 'That farm no longer exists. Choose another one or start a new session.'
+        end
+    end
+    p.shownRows = rows
+    local where = areas > 0 and 'here' or 'in this zone'
+    if #rows == 0 then p.sub:SetText('|cffffc470The saved farm is no longer available.|r')
+    elseif #rows == 1 then p.sub:SetText('A saved custom farm is available ' .. where .. '.')
+    else p.sub:SetText(#rows .. ' saved custom farms are available ' .. where .. '.') end
+    local selected = p.selected and Rec.Get(p.selected)
+    if p.notice and not selected then p.target:SetText('|cffffc470' .. p.notice .. '|r')
+    elseif selected then p.target:SetText('Continue farm adds to: |cffffdb87' .. tostring(selected.name) .. '|r')
+    else p.target:SetText('Choose the farm to continue, or start a new session.') end
+    local W, y = HUD.CHOICE_WIDTH, 10
+    local function put(fs, gap)
+        try(fs, 'ClearAllPoints'); fs:SetPoint('TOPLEFT', 10, -y)
+        local h = try(fs, 'GetStringHeight')
+        y = y + ((type(h) == 'number' and h > 0) and h or 12) + (gap or 4)
+    end
+    put(p.title, 3); put(p.sub, 8)
+    for i, m in ipairs(rows) do
+        local b = p.rows[i]
+        if not b then
+            b = flatButton(p, nil, W - 20)
+            b.name = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+            b.name:SetPoint('LEFT', b, 'LEFT', 18, 0); b.name:SetWidth(W - 170); b.name:SetJustifyH('LEFT')
+            b.name:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11); b.name:SetTextColor(.92, .92, .92)
+            try(b.name, 'SetWordWrap', false)
+            b.mark = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+            b.mark:SetPoint('LEFT', b, 'LEFT', 6, 0); b.mark:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 11)
+            b.right = b:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+            b.right:SetPoint('RIGHT', b, 'RIGHT', -8, 0); b.right:SetWidth(118); b.right:SetJustifyH('RIGHT')
+            b.right:SetFont(STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', 10); b.right:SetTextColor(.58, .58, .6)
+            b:SetScript('OnClick', function(self) HUD:SelectStartFarm(self.farmID) end)
+            p.rows[i] = b
+        end
+        b.farmID = m.farm.id
+        b.name:SetText(tostring(m.farm.name))
+        b.right:SetText(killsOf(m.farm) .. ' kills  •  ' .. ((m.kind == 'area' and m.distance) and (math.floor(m.distance + .5) .. ' yd') or 'in this zone'))
+        choiceRowSkin(b, p.selected == m.farm.id)
+        b:ClearAllPoints(); b:SetPoint('TOPLEFT', 10, -y); b:SetSize(W - 20, 22)
+        b:Show()
+        y = y + 26
+    end
+    for i = #rows + 1, #p.rows do p.rows[i]:Hide(); p.rows[i].farmID = nil end
+    y = y + 2
+    put(p.target, 6); put(p.helpNew, 2); put(p.helpCont, 10)
+    p.new:ClearAllPoints(); p.new:SetPoint('TOPLEFT', 10, -y)
+    p.cont:ClearAllPoints(); p.cont:SetPoint('TOPLEFT', 118, -y)
+    p.cancel:ClearAllPoints(); p.cancel:SetPoint('TOPLEFT', 234, -y)
+    local ready = Rec and Rec.Enabled() and not Rec.IsRecording() and not Rec.PendingDraft()
+    p.new:SetEnabled(ready and true or false)
+    p.cont:SetEnabled((ready and selected) and true or false)
+    p:SetSize(W, math.floor(y + 22 + 10 + .5))
+end
+
+function HUD:SelectStartFarm(id)
+    local p = self.choice
+    if not (p and p:IsShown()) then return end
+    p.notice = nil
+    p.selected = (id ~= nil and ns.Recorder.Get(id)) and id or nil
+    self:RenderStartChoice()
+end
+
+-- Checked again at the click: the farm may be gone, a recording may have started or a
+-- recording may wait to be saved meanwhile.
+local function choiceReady(self)
+    local Rec, p = ns.Recorder, self.choice
+    if not (Rec and p and p:IsShown()) then return nil end
+    if Rec.IsRecording() or not Rec.Enabled() then self:HideStartChoice(); self:Refresh(); return nil end
+    if Rec.PendingDraft() then self:HideStartChoice(); self:ShowRecordSummary(Rec.PendingDraft()); return nil end
+    return Rec
+end
+
+function HUD:ChooseNewSession()
+    local Rec = choiceReady(self)
+    if not Rec then return false end
+    self:HideStartChoice()
+    local ok = Rec:Start()          -- no farm id: a new farm, nothing is added to a saved one
+    self:Refresh()
+    return ok
+end
+
+function HUD:ChooseContinue()
+    local Rec = choiceReady(self)
+    if not Rec then return false end
+    local p = self.choice
+    local id = p.selected
+    if id == nil or not Rec.Get(id) then
+        if id ~= nil then p.notice = 'That farm no longer exists. Choose another one or start a new session.' end
+        p.selected = nil
+        self:RenderStartChoice()
+        return false
+    end
+    local ok = Rec:Start(id)
+    if ok then self:HideStartChoice() else self:RenderStartChoice() end
+    self:Refresh()
+    return ok
+end
+
+-- The farm lines of the session window: {line1, line2, nil, action} or nil: what the recording
+-- adds to (new farm / continued farm with saved + session kills), or the unsaved recording
+-- ('draft': Rec opens its save window).
 function HUD.FarmRow()
     local Rec = ns.Recorder
     if not (Rec and Rec.Enabled()) then return nil end
@@ -1258,30 +1501,9 @@ function HUD.FarmRow()
     local draft = Rec.PendingDraft()
     if draft then
         local base = HUD.DraftBase(draft)
-        return {'|cffffc470Unsaved recording|r  ' .. ((base and base.name) or draft.name or ''), 'Not saved yet: save it or discard it.', 'Open save window', 'draft'}
+        return {'|cffffc470Unsaved recording|r  ' .. ((base and base.name) or draft.name or ''), 'Not saved yet: Rec opens the save window.', nil, 'draft'}
     end
-    local list = Rec.Nearby()
-    if #list == 0 then return nil end
-    local area = list[1].kind == 'area'
-    if #list == 1 then
-        local f = list[1].farm
-        return {(area and 'Saved farm here: ' or 'Saved farm in this zone: ') .. '|cffececec' .. f.name .. '|r',
-            'my kills: ' .. killsOf(f) .. (area and '' or '  •  zone match only'), 'Continue recording', 'continue', f.id}
-    end
-    local areas = 0
-    for _, m in ipairs(list) do if m.kind == 'area' then areas = areas + 1 end end
-    return {(areas > 0 and (#list .. ' saved farms here') or (#list .. ' saved farms in this zone')),
-        'Choose the one to continue.', 'Continue recording...', 'pick'}
-end
-
-function HUD:FarmAction()
-    local fr = self.frame and self.frame.farmRow
-    if not fr then return end
-    if fr[4] == 'draft' then
-        local d = ns.Recorder.PendingDraft()
-        if d then self:ShowRecordSummary(d) end
-    elseif fr[4] == 'continue' then self:ContinueFarm(fr[5])
-    elseif fr[4] == 'pick' then self:ShowFarmPicker() end
+    return nil
 end
 
 -- Show or hide the window and remember it for the next login / reload.
@@ -1307,17 +1529,30 @@ end
 
 -- A saved farm changed (its item list in the main window, a mob removed ...): an open save
 -- window that continues it shows the new state at once.
+-- The same for the Rec choice (a farm removed meanwhile leaves it) and the resume pictogram.
 if ns.Recorder and ns.Recorder.OnChange then
     ns.Recorder.OnChange(function()
         local d = HUD.summary
         if d and d.farm and d:IsShown() then HUD:SummaryRender() end
+        HUD:MarkRecContext()
+        local p = HUD.choice
+        if p and p:IsShown() then
+            if ns.Recorder.IsRecording() then HUD:HideStartChoice() else HUD:RenderStartChoice() end
+        end
+        HUD:Refresh()
     end)
 end
 
 local events = CreateFrame('Frame')
 events:RegisterEvent('PLAYER_LOGIN')
 events:RegisterEvent('PLAYER_ENTERING_WORLD')
-events:SetScript('OnEvent', function()
+-- Zone / subzone changes: saved farms that Rec can continue may differ (no scanning in between).
+events:RegisterEvent('ZONE_CHANGED')
+events:RegisterEvent('ZONE_CHANGED_INDOORS')
+events:RegisterEvent('ZONE_CHANGED_NEW_AREA')
+events:SetScript('OnEvent', function(_, event)
+    HUD:MarkRecContext()
+    if event ~= 'PLAYER_LOGIN' and event ~= 'PLAYER_ENTERING_WORLD' then HUD:Refresh(); return end
     -- The very first start of the addon shows the session window once; after that
     -- it opens as you left it.
     if settings().visible == nil then settings().visible = true end

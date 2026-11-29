@@ -1568,7 +1568,7 @@ end
 --   zone - only when the farm has no positions (or yours cannot be read): the same zone map
 --          id, or for an old farm without a map id the same zone name. Shown as "in this zone",
 --          never as "you are at it"; a farm with positions is offered only in its area.
--- Entering a farm never starts anything; the session window offers Continue recording.
+-- Entering a farm never starts anything; Rec in the session window offers to continue it.
 local boundsCache = setmetatable({}, {__mode = 'k'})
 local function bounds(farm)
     local spawns = type(farm.spawns) == 'table' and farm.spawns or {}

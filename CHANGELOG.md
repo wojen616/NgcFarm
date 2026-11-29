@@ -1,5 +1,38 @@
 # NgcFarm changelog
 
+## 2.16.0 — Rec starts or continues a custom farm (2026-11-29)
+- **Rec is the one start for recording.** The separate *Continue recording* button and its lines
+  ("Saved farm here / my kills") are gone from the session window; the window keeps its size
+  without them (no empty row, no overlapping text). The farm data and the continue mechanism
+  (durable farm id, session delta, one merge on Save changes, removed items, statistics) are
+  unchanged.
+- **No saved custom farm here**: Rec starts a new recording at once, as before - no question.
+- **A saved custom farm here** (the existing match: spawn points within 100 yd in the same instance,
+  or only the zone map for a farm without positions - never the zone name alone when a map id is
+  known): Rec opens a small window *Start recording* - "A saved custom farm is available here." -
+  with **New session** (a separate recording saved as a new farm; saved farms are not changed),
+  **Continue farm** (a new session of the named farm, added to it on Save changes) and **Cancel**
+  (nothing changes; Escape and X do the same). The farm to continue is named; a zone-only match
+  says "in this zone" instead of "here".
+- **Several saved farms**: listed with kills and distance (or "in this zone"); none is chosen for
+  you - click one to select it, Continue farm is enabled only then. New session stays possible.
+- **Resume pictogram**: a small arrow (the game's own refresh icon, tinted) left of Rec when
+  continuing is possible; it has its own fixed spot, so the header buttons never move. Clicking it
+  is clicking Rec (the choice opens, nothing starts). Rec's tooltip then reads *Record a new
+  session or continue a saved custom farm.* with the farm's name or the number of farms.
+- **Safety**: while recording, Rec stops as before. An unsaved recording: Rec opens its save window
+  (save, Later or Discard) - never dropped by Rec. The chosen farm is checked again when the choice
+  opens, whenever a farm is saved / renamed / removed (a removed farm leaves the list, its selection
+  too) and at the click; a recording started elsewhere meanwhile closes the choice.
+- **Updates without scanning**: availability is recomputed on zone changes, farm changes, opening
+  the session window and when a recording or session ends; in the window's existing 1 s refresh
+  only after you moved 25 yards (farm areas have no event). No new OnUpdate.
+- The farm's details page keeps its *Continue recording* button (it names the farm itself).
+- tools: test_continue.lua updated (Rec with no / one / several farms, New session leaves the saved
+  farm untouched, continue adds once and keeps removed items, Cancel, unsaved recording, a farm
+  removed while the choice is open, pictogram anchors, event/movement refresh, collapsed and
+  scaled window). Mocked WoW API only: not run in the game client.
+
 ## 2.15.2 — kill counts on nameplates shown again (2026-11-29)
 - **Fixed: `K: n` never appeared beside mobs** although the option was on and kills were recorded.
   The counting and the saved counts were fine (per character, by NPC id, number keys). The label
@@ -28,6 +61,7 @@
 - Tests: secret positions on Ellesmere and Blizzard plates, string keys, option on with plates
   already shown, frame reuse without a guessed id, debug lines, the new option texts and summary.
   Mocked WoW APIs only; not yet checked in the game client.
+
 ## 2.15.1 — Extended Farm without respawn waiting (2026-11-29)
 - **Removed (obsolete): respawn waiting in the Extended Farm model.** Like the respawn timers in
   2.14.0, it relied on Classic-baseline respawn times, which dynamic respawns make unreliable.
