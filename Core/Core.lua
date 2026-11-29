@@ -230,6 +230,24 @@ local function lootPattern(format)
         :gsub('\001', '(.-)'):gsub('\002', '(%%d+)') .. '$'
 end
 
+-- 2.14.0: respawn timers were removed (dynamic respawns made their forecasts
+-- unreliable). Drops only that feature's leftovers: the Options -> Map toggle
+-- (NgcFarmDB.respawnTimers) and the respawn intervals learned from recordings
+-- (NgcFarmDB.observed[npc].respawn). Kills, skins, coins and loot counts of each NPC,
+-- custom farms and every other setting stay as they are. Safe to run on every login.
+-- Returns the number of fields removed.
+function S.MigrateSavedVariables(db)
+    if type(db) ~= 'table' then return 0 end
+    local removed = 0
+    if db.respawnTimers ~= nil then db.respawnTimers = nil; removed = removed + 1 end
+    if type(db.observed) == 'table' then
+        for _, o in pairs(db.observed) do
+            if type(o) == 'table' and o.respawn ~= nil then o.respawn = nil; removed = removed + 1 end
+        end
+    end
+    return removed
+end
+
 local lootPatterns = {}
 local frame = CreateFrame('Frame')
 frame:RegisterEvent('ADDON_LOADED')
@@ -247,6 +265,7 @@ frame:SetScript('OnEvent', function(_, event, arg)
         NgcFarmDB = type(NgcFarmDB) == 'table' and NgcFarmDB or {}
         local fee = NgcFarmDB.fee
         if type(fee) ~= 'number' or fee ~= fee or fee < 0 or fee > 1 then NgcFarmDB.fee = 0.05 end
+        S.MigrateSavedVariables(NgcFarmDB)
         if ns.History then ns.History.Validate() end
     elseif event == 'PLAYER_LOGOUT' then
         -- A session open at logout is saved as it stands.

@@ -185,28 +185,7 @@ local function samples()
 end
 
 local killed = {}        -- GUID -> true once counted as a kill (loot window or nameplate death)
--- Respawn timers seen in your recordings: the shortest time between two kills of the
--- same mob at the same spawn point is an upper bound of its respawn (it was back by
--- then). Kept per NPC in NgcFarmDB.observed[npc].respawn = {best = s, samples = n};
--- used (with "Use my drop rates") when it is shorter than the Classic baseline.
-T.MIN_RESPAWN, T.MAX_RESPAWN, T.RESPAWN_SAMPLES = 60, 3600, 2
-function T.LearnRespawn(npc, seconds)
-    if not number(seconds) or seconds < T.MIN_RESPAWN or seconds > T.MAX_RESPAWN then return false end
-    local o = observedEntry(npc)
-    if not o then return false end
-    local r = type(o.respawn) == 'table' and o.respawn or {samples = 0}
-    r.best = math.min(r.best or math.huge, math.floor(seconds + .5))
-    r.samples = (r.samples or 0) + 1
-    o.respawn = r
-    return true
-end
-function T.ObservedRespawn(npc)
-    local d = db()
-    local o = d and type(d.observed) == 'table' and d.observed[npc]
-    local r = o and type(o.respawn) == 'table' and o.respawn
-    if r and number(r.best) and (r.samples or 0) >= T.RESPAWN_SAMPLES then return r.best, r.samples end
-end
-
+local combatEndedAt      -- GetTime when you last left combat (see T.Fighting)
 -- Kills of a session: corpses looted and nameplate deaths, each GUID once. With
 -- hidden GUIDs the two cannot be matched, so the larger of the two counts is used.
 function T.SessionKills(s)
@@ -280,10 +259,6 @@ function T:CheckDeath(unit)
     end
     if call(UnitIsPlayer, unit) == true then return false end
     if not T.WasEngaged(unit) then return false end
-    -- Respawn timer on the map (Options -> Map).
-    local M = ns.MobMarkers
-    local npc = M and M.UnitNPCID and M:UnitNPCID(unit)
-    if npc and ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] then return false end
@@ -418,7 +393,6 @@ function T:OnLoot()
         local o = observedEntry(npc)
         if newKill then
             if o then o.kills = o.kills + 1 end
-            if ns.MapOverlay and ns.MapOverlay.MarkKill then ns.MapOverlay:MarkKill(npc) end
             if hidden then
                 s.kills = (s.kills or 0) + 1
                 s.hiddenLoot = (s.hiddenLoot or 0) + 1
@@ -477,14 +451,18 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
         T.SetBusy('loot', true)
         T:OnLoot()
     elseif event == 'LOOT_CLOSED' then T.SetBusy('loot', false)
-    elseif event == 'PLAYER_REGEN_DISABLED' then T.SetBusy('combat', true)
-    elseif event == 'PLAYER_REGEN_ENABLED' then T.SetBusy('combat', false)
-    elseif event == 'NAME_PLATE_UNIT_ADDED' then T.ResetPlate(unit)
-    elseif event == 'NAME_PLATE_UNIT_REMOVED' then T:CheckDeath(unit); T.ResetPlate(unit)
+    elseif event == 'PLAYER_REGEN_DISABLED' then T.SetBusy('combat', true); T.UpdateHealthEvents()
+    elseif event == 'PLAYER_REGEN_ENABLED' then T.SetBusy('combat', false); combatEndedAt = now()
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then T.ResetPlate(unit); if ns.Kills then ns.Kills.ResetPlate(unit) end
+    elseif event == 'NAME_PLATE_UNIT_REMOVED' then
+        T:CheckDeath(unit)
+        if ns.Kills then ns.Kills.CheckDeath(unit); ns.Kills.ResetPlate(unit) end   -- kill counts (with or without a session)
+        T.ResetPlate(unit)
     elseif event == 'UNIT_HEALTH' then
         if type(unit) == 'string' and unit:find('^nameplate') then
             if not engaged[unit] then T.EngageThrottled(unit) end
             T:CheckDeath(unit)
+            if ns.Kills then ns.Kills.CheckDeath(unit) end
         end
     elseif event == 'UNIT_THREAT_LIST_UPDATE' then
         -- You got on (or off) its threat table: the moment a mob becomes "fought".
@@ -499,18 +477,26 @@ events:SetScript('OnEvent', function(_, event, unit, _, spellID)
     end
 end)
 
--- UNIT_HEALTH fires constantly: listened to only while a session runs (checked each second),
--- together with UNIT_THREAT_LIST_UPDATE (engagement).
+-- UNIT_HEALTH fires constantly: listened to only while a session runs or you fight (and
+-- FIGHT_GRACE seconds after combat, for the last death), checked each second and when combat
+-- starts, together with UNIT_THREAT_LIST_UPDATE (engagement). Fights outside a session feed
+-- only the kill counts per NPC (Kills.lua); the session's own checks need a running session.
+T.FIGHT_GRACE = 5
+function T.Fighting(t)
+    if busy.combat then return true end
+    t = t or now()
+    return combatEndedAt ~= nil and t >= combatEndedAt and t - combatEndedAt < T.FIGHT_GRACE
+end
 local healthOn, sinceCheck = false, 0
 function T.UpdateHealthEvents()
-    local want = running() and true or false
+    local want = (running() or T.Fighting()) and true or false
     if want == healthOn then return end
     healthOn = want
     for _, event in ipairs({'UNIT_HEALTH', 'UNIT_THREAT_LIST_UPDATE'}) do
         if want then pcall(events.RegisterEvent, events, event)
         elseif type(events.UnregisterEvent) == 'function' then pcall(events.UnregisterEvent, events, event) end
     end
-    -- Session stopped: engagements by GUID are not needed any more (they would pile up).
+    -- Session stopped and no fight: engagements by GUID are not needed any more (they would pile up).
     if not want then T.ForgetEngaged() end
 end
 events:SetScript('OnUpdate', function(_, dt)
@@ -522,7 +508,7 @@ end)
 
 -- Test hooks.
 T._events = events
-function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt = {}, {}, -math.huge, {}, {}, {}, {}; busy = {combat = false, cast = false, loot = false} end
+function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt, combatEndedAt = {}, {}, -math.huge, {}, {}, {}, {}, nil; busy = {combat = false, cast = false, loot = false} end
 function T._SkinCast(t) lastSkinCast = t or now() end
 -- A loot window opened right now follows a Skinning cast (it is Skinning, not corpse loot).
 function T.SkinCastRecent() return now() - lastSkinCast <= T.SKIN_WINDOW end

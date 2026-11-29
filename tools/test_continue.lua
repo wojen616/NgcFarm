@@ -208,7 +208,7 @@ test('new farm: 21 kills, leave, come back, Continue recording, 9 more: 30 kills
     local Rec, HUD = ns.Recorder, ns.SessionHUD
     local farm, f, d = recordFirst(21)
     assert(#Rec.List() == 1 and farm.killCount == 21 and farm.npcs[1].id == 113 and farm.npcs[1].count == 21, tostring(farm.killCount))
-    assert(farm.id == 1 and farm.uiMap == 1429 and farm.schema == 2 and #farm.mergedSessions == 1, 'durable id, zone map, session id')
+    assert(farm.id == 1 and farm.uiMap == 1429 and farm.schema == ns.Recorder.SCHEMA and #farm.mergedSessions == 1, 'durable id, zone map, session id')
     assert(farm.drop.loot.obs[113] == 21 and farm.drop.loot.hits[113][769][1] == 7 and farm.drop.loot.hits[113][769][2] == 8)
     assert(farm.drop.kills[113] == 21)
     -- Away from the farm: nothing offered. Back: the session window offers to continue, nothing starts by itself.
@@ -463,7 +463,7 @@ test('raw counts are merged, never percentages; never over 100%', function()
     assert(t.rate == '25.0% — 10/40 obs. • 15 pcs' and find(t.sub, 'mix of 2 observed mobs'), t.rate)
 end)
 
-test('old farms keep everything, get schema 2 without made-up statistics, and can be continued', function()
+test('old farms keep everything, get the current schema without made-up statistics, and can be continued', function()
     NgcFarmDB.customFarms = {{id = 4, name = 'Old boars', zone = 'Elwynn Forest', map = 0, seconds = 600, xp = 100, coins = 50, started = 10,
         kills = {{id = 113, name = 'Stonetusk Boar', x = -9000, y = 100}, {id = 113, name = 'Stonetusk Boar', x = -9010, y = 100}},
         npcs = {{id = 113, name = 'Stonetusk Boar', count = 2}}, items = {[769] = 5}, mobLoot = {[113] = {items = {[769] = 5}, coins = 50}},
@@ -471,7 +471,7 @@ test('old farms keep everything, get schema 2 without made-up statistics, and ca
     NgcFarmDB.customNextID, NgcFarmDB.customSchema = 5, nil
     local Rec = ns.Recorder
     local old = Rec.List()[1]
-    assert(NgcFarmDB.customSchema == 2 and old.schema == 2 and old.id == 4 and old.killCount == 2)
+    assert(NgcFarmDB.customSchema == Rec.SCHEMA and old.schema == Rec.SCHEMA and old.excluded == nil and old.id == 4 and old.killCount == 2)
     assert(old.items[769] == 5 and #old.kills == 2 and old.mobLoot[113].coins == 50 and old.drop == nil, 'nothing removed, no drop statistics invented')
     local t = Rec.DropTexts(769, old.drop, old, 5)
     assert(t.rate == '|cff8f8f94—|r' and t.short == nil)

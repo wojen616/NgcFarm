@@ -76,8 +76,8 @@ function HUD:Refresh()
     end
     local warning = r.unknown > 0 or r.stale > 0
     -- Title: the live grade of the recording sample (poor -> bronze -> silver -> gold).
-    local recNow = ns.Recorder and ns.Recorder.IsRecording() and ns.Recorder.Current()
-    local grade = recNow and ns.Recorder.Grade(#(recNow.kills or {}), recNow.seconds)
+    -- A continued farm: its saved kills and time plus this session (the grade after saving).
+    local grade = ns.Recorder and ns.Recorder.IsRecording() and ns.Recorder.LiveGrade() or nil
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or ''))
     f.brand.grade = grade
     set(f.value, money(r.perHour) .. (warning and ' *' or ''))
@@ -200,9 +200,10 @@ function HUD:ShowDetails(owner, r)
     if ns.Recorder and ns.Recorder.IsRecording() then
         local rec = ns.Recorder.Current()
         row('Recording', elapsed(rec.seconds), 1, .36, .36)
-        local g, nextGrade = ns.Recorder.Grade(#(rec.kills or {}), rec.seconds), nil
-        for i, x in ipairs(ns.Recorder.GRADES) do if x == g and i > 1 then nextGrade = ns.Recorder.GRADES[i - 1] end end
-        row('Sample', ns.Recorder.GradeIcon(g, 14) .. ' ' .. g.name .. (nextGrade and string.format('  (%s: %d kills, %d min)', nextGrade.name, nextGrade.kills, nextGrade.minutes) or ''))
+        local g, kills, seconds = ns.Recorder.LiveGrade()
+        local nextGrade = ns.Recorder.NextGrade(g)
+        row('Sample', ns.Recorder.GradeIcon(g, 14) .. ' ' .. g.name .. string.format('  %d kills, %d min', kills, math.floor(seconds / 60))
+            .. (nextGrade and string.format('  (%s: %d kills and %d min)', nextGrade.name, nextGrade.kills, nextGrade.minutes) or ''))
     end
     tip:Show()
 end
@@ -590,9 +591,14 @@ end
 -- (once: the session id is remembered), Later closes the window and keeps the draft,
 -- Discard (click twice) throws the session away. Until then the draft is kept in
 -- NgcFarmDB.recordDraft (it survives a /reload and logging out).
+-- 2.15: the red X beside an item takes it off the farm's list (Undo, or Restore under Removed
+-- items, brings it back). Only the draft changes; Save / Save changes stores the list with the
+-- session in one step, Discard leaves the saved farm as it was.
 local GOLD = {.85, .63, .42}
 HUD.SUMMARY_WIDTH, HUD.SUMMARY_LIST, HUD.LOOT_ROW = 440, 8, 30
 HUD.DISCARD_CONFIRM = 5
+HUD.REMOVED_ROW = 20
+local RED_X = '|cffff4d4dX|r'
 
 local function listText(lines, more)
     if #lines == 0 then return '|cff8f8f94—|r' end
@@ -612,13 +618,15 @@ HUD.DropTexts = function(...) return ns.Recorder.DropTexts(...) end
 local function evaluate(farm)
     local probe = {}
     for k, v in pairs(farm) do probe[k] = v end
+    probe.excluded = ns.Recorder.Excluded(farm)                -- a draft: the saved list with this window's changes
     probe.id = probe.id or 0                                   -- Evaluate wants an id
     local db = NgcFarmDB or {}
     return ns.Recorder.Evaluate(probe, {fee = db.fee or .05, vendorOnly = db.vendorOnly})
 end
+-- What a farm really brought in: every item received (also the ones taken off the list) + coins.
 local function valueOf(farm, row)
     local hours = math.max(farm.seconds or 0, 60) / 3600
-    return (row.loot or 0) * hours + (farm.coins or 0)
+    return (row.allLoot or row.loot or 0) * hours + (farm.coins or 0)
 end
 
 -- Texts of the summary window for a built (not yet stored) farm.
@@ -629,14 +637,15 @@ function HUD.SummaryTexts(farm)
     local row = evaluate(farm)
     local result = merged and evaluate(merged) or row
     local hours = math.max(farm.seconds or 0, 60) / 3600
-    local items = (row.loot or 0) * hours
+    local items = (row.allLoot or row.loot or 0) * hours       -- received, whether listed or not
     local total = items + (farm.coins or 0)
     local grade = result.grade
     local nextGrade
     for i, g in ipairs(R.GRADES) do if g == grade and i > 1 then nextGrade = R.GRADES[i - 1] end end
     local t = {continued = base ~= nil, base = base, merged = merged}
     t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"') or 'Recording finished') .. '|r'
-    t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r' .. (base and ' |cff8f8f94after saving|r' or '') .. '   |cff8f8f94estimate|r  |cffffdb87'
+    t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r' .. (base and ' |cff8f8f94after saving|r' or '')
+        .. '   |cff8f8f94estimate' .. ((result.excludedCount or 0) > 0 and ' (listed items)' or '') .. '|r  |cffffdb87'
         .. money(result.perHour) .. '/h|r' .. (result.missing > 0 and ' *' or '')
     t.gradeNote = (nextGrade and string.format('%s needs %d kills and %d min.  ', nextGrade.name, nextGrade.kills, nextGrade.minutes) or '')
         .. (result.modelPerHour and string.format('Recorded %s/h, database loot %s/h.', money(result.recordedPerHour), money(result.modelPerHour))
@@ -648,6 +657,11 @@ function HUD.SummaryTexts(farm)
     t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
         .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
         .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
+    -- The totals above are what you received; the listed items alone are valued apart.
+    if (row.excludedCount or 0) > 0 then
+        t.money = t.money .. '\n|cff8f8f94Listed items ' .. money((row.loot or 0) * hours) .. '  (' .. row.excludedCount
+            .. ' removed from the list: in the totals, not in the estimate)|r'
+    end
     -- Saved / this session / after saving (continued farm only).
     if base then
         local baseRow = evaluate(base)
@@ -701,12 +715,37 @@ function HUD.SummaryTexts(farm)
                 value = d.price and money(d.price * n) or '|cff8f8f94no price|r'}
         end
     end
-    t.loot = #t.lootRows == 0 and '|cff8f8f94—|r' or (t.lootMore > 0 and ('|cff8f8f94+' .. t.lootMore .. ' more|r') or '')
-    t.lootLabel = 'LOOT  |cff8f8f94this session  •  my drop chance' .. (base and ' after saving' or '') .. '|r'
+    -- Taken off the list (this window or earlier, for a continued farm): Restore brings one back.
+    local excluded = R.Excluded(farm)
+    local hiddenRow = merged and result or row
+    t.removedRows, t.removedMore = {}, 0
+    local listedIDs = {}
+    for _, d in ipairs(hiddenRow.hidden or {}) do
+        if excluded[d.item.id] and not listedIDs[d.item.id] then
+            listedIDs[d.item.id] = true
+            if #t.removedRows >= HUD.SUMMARY_LIST then t.removedMore = t.removedMore + 1 else
+                local color = ITEM_QUALITY_COLORS and d.item.quality and ITEM_QUALITY_COLORS[d.item.quality]
+                local n = farm.items and farm.items[d.item.id] or 0
+                local all = merged and merged.items and merged.items[d.item.id] or n
+                t.removedRows[#t.removedRows + 1] = {id = d.item.id, name = (color and color.hex or '|cffececec') .. d.item.name .. '|r', title = d.item.name,
+                    count = (n > 0 and ('×' .. count(n) .. ' this session') or '') .. (merged and all > 0 and ((n > 0 and '  •  ' or '') .. '×' .. count(all) .. ' after saving') or '')
+                        .. ((n <= 0 and not (merged and all > 0)) and '|cff8f8f94no pieces|r' or '')}
+            end
+        end
+    end
+    t.removedCount = #t.removedRows + t.removedMore
+    t.removed = t.removedMore > 0 and ('|cff8f8f94+' .. t.removedMore .. ' more|r') or ''
+    t.removedLabel = 'REMOVED ITEMS (' .. t.removedCount .. ')  |cff8f8f94not on this farm\'s list  •  statistics kept|r'
+    t.loot = #t.lootRows == 0 and (t.removedCount > 0 and '|cff8f8f94No items on the list: all removed. Restore them below.|r' or '|cff8f8f94—|r')
+        or (t.lootMore > 0 and ('|cff8f8f94+' .. t.lootMore .. ' more|r') or '')
+    t.lootLabel = 'LOOT  |cff8f8f94this session  •  my drop chance' .. (base and ' after saving' or '')
+        .. (t.removedCount > 0 and string.format('  •  %d listed', #(row.details or {})) or '') .. '|r'
     t.note = (row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.')
         .. '  My drop chance: your own observed corpses, not the official rate' .. (small and '; under ' .. R.SMALL_SAMPLE .. ' observations it is a small sample.' or '.')
         .. (t.scope and ('\n' .. t.scope) or '')
         .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
+        .. (t.removedCount > 0 and ('\nRemoved items stay in your bags and in the raw statistics (pieces, observed corpses, kills); they are only left off this farm\'s list and estimate.'
+            .. (base and ' The change is stored with Save changes; Discard keeps the saved list.' or '')) or '')
     t.question = base and ('Add this session to "' .. base.name .. '"?') or 'Save this recording as a custom farm?'
     t.save = base and 'Save changes' or 'Save farm'
     return t, row
@@ -763,6 +802,18 @@ function HUD:SummaryFrame()
     d.mobs = text(11)
     d.lootLabel = text(10, .58, .58, .6); d.lootLabel:SetText('LOOT')
     d.loot = text(11)
+    d.undo = flatButton(d, 'Undo', 56)
+    d.undo:SetSize(56, 18)
+    d.undo:SetScript('OnClick', function() HUD:SummaryUndo() end)
+    d.undo:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Undo')
+        GameTooltip:AddLine('Puts the last item you removed back on the list.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    d.undo:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.undo:Hide()
+    d.removedLabel = text(10, .58, .58, .6)
+    d.removed = text(11)
     d.note = text(9, .58, .58, .6)
     d.question = text(11); d.question:SetText('Save this recording as a custom farm?')
     d.save = flatButton(d, 'Save farm', 120, true)
@@ -846,7 +897,20 @@ function HUD:SummaryLayout()
             y = y + HUD.LOOT_ROW + 2
         end
     end
+    try(d.undo, 'ClearAllPoints'); d.undo:SetPoint('TOPRIGHT', d.lootLabel, 'TOPRIGHT', 0, 3)
     if (d.loot:GetText() or '') ~= '' then put(d.loot, 10) else y = y + 8 end
+    if d.removedShown then
+        d.removedLabel:Show(); put(d.removedLabel, 4, 11)
+        for _, r in ipairs(d.removedRows or {}) do
+            if r:IsShown() then
+                try(r, 'ClearAllPoints'); r:SetPoint('TOPLEFT', 14, -y); r:SetSize(W - 28, HUD.REMOVED_ROW)
+                y = y + HUD.REMOVED_ROW + 2
+            end
+        end
+        if (d.removed:GetText() or '') ~= '' then d.removed:Show(); put(d.removed, 10) else y = y + 8 end
+    else
+        d.removedLabel:Hide(); d.removed:Hide()
+    end
     put(d.note, 10, 10); put(d.question, 0)
     d:SetSize(W, math.floor(y + 48 + .5))
 end
@@ -870,6 +934,7 @@ function HUD:ShowRecordSummary(farm)
     end
     if type(db) == 'table' then db.recordDraft = farm end
     local d = self:SummaryFrame()
+    if d.farm ~= farm then d.undoStack = {} end
     d.farm = farm
     d.confirmDiscard = nil; d.discard:SetText('Discard')
     d.name:SetText((base and base.name) or farm.name or '')
@@ -930,8 +995,18 @@ local function lootRow(d, i)
     end
     r.name = fs(11, 22, -2, 160)
     r.count = fs(11, 184, -2, 44, 'RIGHT')
-    r.rate = fs(11, 232, -2, W - 232, 'RIGHT'); r.rate:SetTextColor(.55, .85, .67)
-    r.sub = fs(9, 22, -16, W - 22); r.sub:SetTextColor(.58, .58, .6)
+    r.rate = fs(11, 232, -2, W - 232 - 24, 'RIGHT'); r.rate:SetTextColor(.55, .85, .67)
+    r.sub = fs(9, 22, -16, W - 22 - 24); r.sub:SetTextColor(.58, .58, .6)
+    -- Red X: takes the item off this farm's list (its own tooltip; the row's tooltip is the item's).
+    r.remove = flatButton(r, RED_X, 18)
+    r.remove:SetSize(18, 16); r.remove:SetPoint('TOPRIGHT', r, 'TOPRIGHT', 0, -1)
+    r.remove:SetScript('OnClick', function(self) if self.itemID then HUD:SummaryExclude(self.itemID, true) end end)
+    r.remove:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove the item from this farm\'s list')
+        GameTooltip:AddLine('Not from your bags, not from other farms. Kills and the drop chances of other items do not change; its own statistics are kept. Undo or Restore brings it back.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
     r:SetScript('OnEnter', function(self)
         if not self.data then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
@@ -942,6 +1017,40 @@ local function lootRow(d, i)
     end)
     r:SetScript('OnLeave', function() GameTooltip:Hide() end)
     d.lootRows[i] = r
+    return r
+end
+
+-- One row under Removed items: icon, name, pieces, Restore.
+local function removedRow(d, i)
+    d.removedRows = d.removedRows or {}
+    local r = d.removedRows[i]
+    if r then return r end
+    local W = HUD.SUMMARY_WIDTH - 28
+    r = CreateFrame('Frame', nil, d)
+    r:SetSize(W, HUD.REMOVED_ROW)
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local function fs(size, x, w, justify)
+        local f = r:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        f:SetPoint('TOPLEFT', r, 'TOPLEFT', x, -3); f:SetWidth(w); f:SetJustifyH(justify or 'LEFT')
+        f:SetFont(font, size); f:SetTextColor(.7, .7, .72); try(f, 'SetWordWrap', false)
+        return f
+    end
+    if type(r.CreateTexture) == 'function' then
+        r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(14, 14); r.icon:SetPoint('TOPLEFT', r, 'TOPLEFT', 1, -2)
+        try(r.icon, 'SetDesaturated', true)
+    end
+    r.name = fs(11, 22, 170)
+    r.count = fs(10, 196, W - 196 - 74, 'RIGHT')
+    r.restore = flatButton(r, 'Restore', 66)
+    r.restore:SetSize(66, 18); r.restore:SetPoint('TOPRIGHT', r, 'TOPRIGHT', 0, -1)
+    r.restore:SetScript('OnClick', function(self) if self.itemID then HUD:SummaryExclude(self.itemID, false) end end)
+    r.restore:SetScript('OnEnter', function(self)
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Restore')
+        GameTooltip:AddLine('Puts the item back on this farm\'s list with all its statistics.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    r.restore:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    d.removedRows[i] = r
     return r
 end
 
@@ -977,7 +1086,22 @@ function HUD:SummaryRender()
         r.name:SetText(l.name); r.count:SetText(l.count); r.rate:SetText(l.rate); r.sub:SetText(l.sub)
         r:Show()
     end
-    for i = #t.lootRows + 1, #(d.lootRows or {}) do d.lootRows[i]:Hide(); d.lootRows[i].data = nil end
+    for i = #t.lootRows + 1, #(d.lootRows or {}) do d.lootRows[i]:Hide(); d.lootRows[i].data = nil; d.lootRows[i].remove.itemID = nil end
+    for i, l in ipairs(t.lootRows) do d.lootRows[i].remove.itemID = l.id end
+    d.removedShown = (t.removedCount or 0) > 0
+    d.removedLabel:SetText(t.removedLabel or ''); d.removed:SetText(t.removed or '')
+    for i, l in ipairs(t.removedRows or {}) do
+        local r = removedRow(d, i)
+        if r.icon then try(r.icon, 'SetTexture', itemIcon(l.id)) end
+        r.name:SetText(l.name); r.count:SetText(l.count); r.restore.itemID = l.id
+        r:Show()
+    end
+    for i = #(t.removedRows or {}) + 1, #(d.removedRows or {}) do d.removedRows[i]:Hide(); d.removedRows[i].restore.itemID = nil end
+    -- Undo: the last item taken off the list in this window (and still off it).
+    local stack = d.undoStack or {}
+    local excluded = ns.Recorder.Excluded(farm)
+    while #stack > 0 and not excluded[stack[#stack]] do table.remove(stack) end
+    if #stack > 0 then d.undo:Show() else d.undo:Hide() end
     self:SummaryLayout()
 end
 
@@ -988,6 +1112,27 @@ function HUD:SummaryRemove(key)
         if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = d.farm end
         self:SummaryRender()
     end
+end
+
+-- X / Restore: take an item off the draft's list or bring it back (stored only on Save).
+function HUD:SummaryExclude(itemID, on)
+    local d = self.summary
+    if not (d and d.farm and itemID) then return false end
+    if not ns.Recorder.DraftExclude(d.farm, itemID, on) then return false end
+    if type(NgcFarmDB) == 'table' then NgcFarmDB.recordDraft = d.farm end
+    d.undoStack = d.undoStack or {}
+    for i = #d.undoStack, 1, -1 do if d.undoStack[i] == itemID then table.remove(d.undoStack, i) end end
+    if on then d.undoStack[#d.undoStack + 1] = itemID end
+    if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+    self:SummaryRender()
+    return true
+end
+
+function HUD:SummaryUndo()
+    local d = self.summary
+    local stack = d and d.undoStack
+    if not (stack and #stack > 0) then return false end
+    return self:SummaryExclude(stack[#stack], false)
 end
 
 -- Later: the window closes, the draft stays (the session window offers to open it again).
@@ -1158,6 +1303,15 @@ end
 
 function HUD:Toggle()
     self:SetVisible(not self:Create():IsShown())
+end
+
+-- A saved farm changed (its item list in the main window, a mob removed ...): an open save
+-- window that continues it shows the new state at once.
+if ns.Recorder and ns.Recorder.OnChange then
+    ns.Recorder.OnChange(function()
+        local d = HUD.summary
+        if d and d.farm and d:IsShown() then HUD:SummaryRender() end
+    end)
 end
 
 local events = CreateFrame('Frame')

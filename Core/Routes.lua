@@ -281,9 +281,17 @@ function Routes.NpcDrops(id)
 end
 
 -- Value of one kill of this NPC (loot + Skinning per the farm settings), or nil.
-function Routes.NpcValue(id, options)
+-- excluded: {[itemID] = true} items left out (taken off a custom farm's list).
+function Routes.NpcValue(id, options, excluded)
     local v = npcValue(id, 60, 300, options or {}, {})
-    return v and v.total or nil
+    if not v then return nil end
+    local total = v.total
+    if type(excluded) == 'table' then
+        for _, d in ipairs(v.items) do
+            if excluded[d.item.id] and d.price then total = total - d.price * d.perKill end
+        end
+    end
+    return math.max(0, total)
 end
 
 local function summarize(row, selected, values, secondsPerKill)
@@ -409,12 +417,7 @@ function Routes.Evaluate(spot, profile, options)
     local values, cache = {}, {}
     local core = ns.RouteData.coreRadius or 300
     local anchorCore, coreAll, candidates = {}, {}, {}
-    local T = ns.Tracker
     for _, node in ipairs(nodes) do
-        -- Respawn: the Classic baseline, or your recorded one when shorter ("Use my drop rates").
-        node.baseRespawn = node.baseRespawn or node.respawn
-        local seen = options.observed and T and T.ObservedRespawn and T.ObservedRespawn(node.npc)
-        node.respawn = seen and seen < node.baseRespawn and seen or node.baseRespawn
         local v = npcValue(node.npc, level, skill, options, cache)
         values[node.npc] = v or nil
         if v and v.eligible then
@@ -460,7 +463,7 @@ function Routes.Evaluate(spot, profile, options)
     row.addedKills = added
     row.excludedCount = #nodes - #selected
     summarize(row, selected, values, secondsPerKill)
-    row.assumptions = string.format('Base %.0f kills/h = %.0f s per kill (fight, loot, Skinning). Travel %d yd/s on a straight-line loop; waiting covers the longest respawn timer among selected locations.',
+    row.assumptions = string.format('Base %.0f kills/h = %.0f s per kill (fight, loot, Skinning). Travel %d yd/s on a straight-line loop; waiting covers the longest Classic-baseline respawn time among selected locations.',
         kph, secondsPerKill, Routes.SPEED)
     row.source = 'Route data checked ' .. tostring(ns.RouteData.checked) .. '. ' .. tostring(ns.RouteData.source)
     return row

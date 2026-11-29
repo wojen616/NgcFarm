@@ -3,6 +3,7 @@ local UI = {}
 ns.UI = UI
 local panel, launcher
 local tooltip
+local button      -- defined below (flat button); used by the item rows above it
 -- 2.0 look (EllesmereUI-like): dark neutral panels, warm accent, flat controls.
 local gold={.85,.63,.42}                                   -- accent (headings, active items)
 local THEME={bg={.055,.055,.06,.97},side={.075,.075,.08,1},card={.11,.11,.12,1},line={.2,.2,.22,1},
@@ -99,7 +100,9 @@ function UI:ItemTooltip(cell)
     tooltip(cell,d.item.name,lines)
 end
 
-function UI:FillGroup(group,details,section,total,y,perLoop,unit)
+-- farmID (custom farms): a red X on each item takes it off that farm's list; emptyText: shown
+-- when no item is listed.
+function UI:FillGroup(group,details,section,total,y,perLoop,unit,farmID,emptyText)
     unit=unit or (perLoop and 'loop' or 'kill')
     group:Show();place(group,0,y)
     group.total:SetText(money(total)..' / '..unit)
@@ -123,6 +126,17 @@ function UI:FillGroup(group,details,section,total,y,perLoop,unit)
                 cell.value=label(cell,'',510,-8,120,14);cell.value:SetJustifyH('RIGHT')
                 cell:SetScript('OnEnter',function(self) UI:ItemTooltip(self) end)
                 cell:SetScript('OnLeave',function() UI.tooltipCell=nil;GameTooltip:Hide() end)
+                -- Custom farms: red X = take the item off this farm's list (own tooltip and click).
+                cell.remove=button(cell,'|cffff4d4dX|r',612,-6,20,function(self)
+                    if self.farmID and self.itemID then UI:ExcludeItem(self.farmID,self.itemID,true) end
+                end)
+                cell.remove:SetHeight(20);cell.remove:Hide()
+                cell.remove:SetScript('OnEnter',function(self)
+                    UI.tooltipCell=nil
+                    tooltip(self,'Remove the item from this farm\'s list',{'Not from your bags and not from other farms. Kills and the drop chances of other items do not change; this item\'s statistics are kept.',
+                        'Removed items (below) brings it back.'})
+                end)
+                cell.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
                 group.rows[count]=cell
             end
             cell.data=d;cell:Show();place(cell,0,offset)
@@ -143,6 +157,8 @@ function UI:FillGroup(group,details,section,total,y,perLoop,unit)
             cell.ah:SetText(d.item.quality==0 and '—' or money(d.quote and d.quote.auctionNet))
             cell.value:SetText(money(d.expected))
             cell.value:SetTextColor(.55,.85,.67)
+            if farmID then cell.remove:Show();cell.remove.farmID,cell.remove.itemID=farmID,d.item.id;cell.value:SetWidth(96)
+            else cell.remove:Hide();cell.remove.farmID,cell.remove.itemID=nil,nil;cell.value:SetWidth(120) end
             cell.vendor:SetTextColor(.6,.6,.62);cell.ah:SetTextColor(.6,.6,.62)
             if d.price~=nil then
                 (d.route=='auction' and cell.ah or cell.vendor):SetTextColor(1,.85,.53)
@@ -155,12 +171,66 @@ function UI:FillGroup(group,details,section,total,y,perLoop,unit)
     for i=count+1,#group.rows do
         if UI.tooltipCell==group.rows[i] then UI.tooltipCell=nil;GameTooltip:Hide() end
         group.rows[i]:Hide();group.rows[i].data=nil
+        if group.rows[i].remove then group.rows[i].remove.farmID,group.rows[i].remove.itemID=nil,nil end
     end
+    if count==0 and emptyText then
+        group.empty:Show();group.empty:SetText(emptyText);place(group.empty,8,offset+8)
+        offset=offset+group.empty:GetStringHeight()+16
+    else group.empty:Hide() end
     group:SetHeight(offset)
     return y+offset+18
 end
+
+-- Removed items of a custom farm (taken off its list): name, pieces, Restore.
+function UI:FillRemoved(row,y)
+    local box=panel.removed
+    local hidden=row.hidden or {}
+    if #hidden==0 then box:Hide();return y end
+    box:Show();place(box,0,y)
+    box.title:SetText('Removed items  |cff8f8f94'..#hidden..' not on this farm\'s list|r')
+    local offset=30
+    for i,d in ipairs(hidden) do
+        local r=box.rows[i]
+        if not r then
+            r=CreateFrame('Frame',nil,box);r:SetSize(638,28)
+            local bg=r:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints();bg:SetColorTexture(.12,.12,.13,i%2==1 and .5 or .25)
+            r.name=label(r,'',8,-7,330,13);r.name:SetTextColor(.7,.7,.72)
+            r.count=label(r,'',344,-7,180,12);r.count:SetJustifyH('RIGHT');r.count:SetTextColor(.58,.58,.6)
+            r.restore=button(r,'Restore',540,-2,92,function(self)
+                if self.farmID and self.itemID then UI:ExcludeItem(self.farmID,self.itemID,false) end
+            end)
+            r.restore:SetHeight(24)
+            r.restore:SetScript('OnEnter',function(self) tooltip(self,'Restore',{'Puts the item back on this farm\'s list with all its statistics, including drops recorded while it was removed.'}) end)
+            r.restore:SetScript('OnLeave',function() GameTooltip:Hide() end)
+            box.rows[i]=r
+        end
+        r:Show();place(r,0,offset)
+        r.name:SetText(d.item.name)
+        local n=row.custom.items and row.custom.items[d.item.id] or 0
+        r.count:SetText(n>0 and ('×'..(n%1==0 and tostring(n) or string.format('%.1f',n))..' received') or 'no pieces')
+        r.restore.farmID,r.restore.itemID=row.custom.id,d.item.id
+        offset=offset+30
+    end
+    for i=#hidden+1,#box.rows do box.rows[i]:Hide();box.rows[i].restore.farmID,box.rows[i].restore.itemID=nil,nil end
+    box:SetHeight(offset)
+    return y+offset+14
+end
+
+-- X / Restore on a stored custom farm: saved at once, every open view redraws, the scroll
+-- position stays (only clamped when the page got shorter).
+function UI:ExcludeItem(farmID,itemID,on)
+    local scroll=panel and panel.scroll and panel.scroll:GetVerticalScroll() or 0
+    UI.tooltipCell=nil;GameTooltip:Hide()
+    local ok=ns.Recorder and ns.Recorder.SetExcluded(farmID,itemID,on)
+    if not ok then return false end
+    if panel and panel.scroll then                      -- (SetExcluded has redrawn the window)
+        local max=math.max(0,(panel.content:GetHeight() or 0)-(panel.scroll:GetHeight() or 0))
+        panel.scroll:SetVerticalScroll(math.min(scroll,max))
+    end
+    return true
+end
 -- Flat button: dark fill, thin edge, soft highlight.
-local function button(parent,text,x,y,w,fn)
+function button(parent,text,x,y,w,fn)
     local b=CreateFrame('Button',nil,parent,'BackdropTemplate')
     b:SetPoint('TOPLEFT',x,y);b:SetSize(w,25)
     skin(b,THEME.control,THEME.controlEdge)
@@ -805,14 +875,12 @@ function UI:CreateOptions()
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.styleButtons[entry[1]]=b
     end
-    check('respawnTimers','Respawn timers',-388,'After you kill a mob, its spawn point on the world map and the minimap counts down to the respawn (Classic baseline timer, or your recorded one when shorter). Off by default.',
-        function(self) NgcFarmDB.respawnTimers=self:GetChecked() and true or false;if ns.MapOverlay and ns.MapOverlay.ClearTimers and not NgcFarmDB.respawnTimers then ns.MapOverlay:ClearTimers() end end)
 
     o=panel.optionPages.data
     heading('YOUR DATA',-390)
     check('measuredKPH','Use my kill rate',-416,'Rank with the kill rate measured in your sessions instead of the number typed in Kills/h (needs 20+ kills).',
         function(self) NgcFarmDB.useMeasuredKPH=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
-    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC), and use respawn timers seen in your recordings when shorter than the baseline.',
+    check('observedDrops','Use my drop rates',-446,'Blend your own looted drops into the Classic baseline values (10 baseline kills of weight; 5+ kills per NPC).',
         function(self) NgcFarmDB.useObserved=self:GetChecked() and true or false;UI.dirty=true;UI:RefreshOptions() end)
     panel.calibrationNote=note('',52,-476,940)
 
@@ -822,6 +890,11 @@ function UI:CreateOptions()
             if not NgcFarmDB.recording and ns.Recorder and ns.Recorder.IsRecording() then ns.Recorder:Stop() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
     panel.recordingNote=note('',52,-560,940)
+
+    heading('NAMEPLATES',-604)
+    check('killPlates','Show kill counts on nameplates',-630,'K: 127 beside a mob\'s nameplate: kills of that NPC (by NPC id) NgcFarm recorded for this character, in and out of sessions. Off only hides the labels; counting goes on.',
+        function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end)
+    panel.killNote=note('',52,-672,940)
 
     o=panel.optionPages.session
     heading('SESSION WINDOW',-584)
@@ -870,6 +943,8 @@ function UI:CreateOptions()
         function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
             if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
             if ns.SessionHUD then ns.SessionHUD:Refresh() end end)
+    check('sampleToast','Show sample grade-up notice',-798,'While recording a custom farm: a short notice at the top of the screen when its sample reaches a higher grade (Bronze, Silver, Gold), with the kills and time it needs. No sound. Off hides it at once; grades are not affected.',
+        function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end)
     check('crowdCheck','Players nearby',-768,'Counts other players\' nameplates (last minute) and mobs tapped by others (5 min) and says when the farm is crowded, with a better farm to try.',
         function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
             if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
@@ -888,7 +963,8 @@ function UI:CreateOptions()
     panel.recording:SetChecked(NgcFarmDB.recording==true)
     panel.measuredKPH:SetChecked(NgcFarmDB.useMeasuredKPH==true)
     panel.observedDrops:SetChecked(NgcFarmDB.useObserved==true)
-    panel.respawnTimers:SetChecked(NgcFarmDB.respawnTimers==true)
+    panel.killPlates:SetChecked(NgcFarmDB.killPlates~=false)
+    panel.sampleToast:SetChecked(NgcFarmDB.sampleToast~=false)
     self:ShowOptionsPage(NgcFarmDB.optionsPage)
     root:Hide()
 end
@@ -944,6 +1020,12 @@ function UI:RefreshOptions()
             local name=key=='circles' and 'Circle per spawn' or 'Outline of the area'
             b:SetText((key==style and '|cffd9a06b» ' or '|cffd0d0d0')..name..(key==style and ' «' or '')..'|r')
         end
+    end
+    if panel.killNote and ns.Kills then
+        local total,types,since=ns.Kills.Summary()
+        local from=since and type(date)=='function' and date('%d.%m.%Y',since) or nil
+        panel.killNote:SetText(string.format('This character: %d kills of %d NPC types recorded%s. Only kills NgcFarm saw (2.13 and later; nothing older is added), not your whole history. Farm statistics and drop chances are separate.',
+            total,types,from and (' since '..from) or ''))
     end
     if panel.calibrationNote and ns.Tracker then
         local c=ns.Tracker.Calibration()
@@ -1066,8 +1148,16 @@ function UI:CustomDetails(row)
     panel.availability:Show()
     local next
     for i,g in ipairs(ns.Recorder.GRADES) do if g==row.grade and i>1 then next=ns.Recorder.GRADES[i-1] end end
+    local removedText=''
+    if (row.excludedCount or 0)>0 then
+        local hours=math.max(f.seconds or 0,60)/3600
+        removedText=string.format('\nListed items only: %d item%s removed from this farm\'s list are left out of the estimate and the item list (recorded loot %s/h with them, %s/h listed). What you received, kills and drop statistics keep every item.',
+            row.excludedCount,row.excludedCount==1 and ' is' or 's are',money(row.allRecordedPerHour or 0),money(row.recordedPerHour or 0))
+        if hours<=0 then removedText='' end
+    end
     y=flow(panel.availability,string.format('Estimate = %d%% recorded + %d%% model (database loot tables of these mobs at your kill rate).',
         math.floor((row.modelPerHour and row.grade.weight or 1)*100+.5),math.floor((row.modelPerHour and 1-row.grade.weight or 0)*100+.5))
+        ..removedText
         ..(next and string.format('\nNext grade (%s): %d+ kills and %d+ min recorded.',next.name,next.kills,next.minutes) or '\nBest grade: the estimate relies mostly on your recording.')
         ..string.format('\n%d spawn points drawn on the map (kills and sightings of one mob within %d yd = one spawn; a sighting is where you stood when its nameplate appeared).',row.spawnCount or 0,ns.Recorder.SPAWN_MERGE)
         ..'\n'..UI.DropScopeText(f,row),0,y)+8
@@ -1087,7 +1177,12 @@ function UI:CustomDetails(row)
             d.dropLines[#d.dropLines+1]=string.format('|cff%02x%02x%02x%s|r',math.floor(line[2]*255),math.floor(line[3]*255),math.floor(line[4]*255),line[1])
         end
     end
-    y=self:FillGroup(panel.groups.loot,row.details,'loot',row.loot,y,true,'hour')
+    local lootGroup=panel.groups.loot
+    lootGroup.title:SetText('Loot  |cff8f8f94'..#row.details..' item'..(#row.details==1 and '' or 's')..' listed'
+        ..((row.excludedCount or 0)>0 and ('  •  '..row.excludedCount..' removed') or '')..'|r')
+    y=self:FillGroup(lootGroup,row.details,'loot',row.loot,y,true,'hour',f.id,
+        (row.excludedCount or 0)>0 and 'No items on this farm\'s list: every item was removed. Restore them under Removed items.' or 'No items recorded on this farm.')
+    y=self:FillRemoved(row,y)
     panel.spotNote:Show()
     y=flow(panel.spotNote,'Experimental recording: your own kills, spawn points and loot. Values use current prices; coins are listed separately.',0,y)+14
     panel.customDelete:Show();place(panel.customDelete,0,y);panel.customDelete.farmID=f.id
@@ -1171,6 +1266,7 @@ function UI:Details(row,emptyMessage)
     end
     panel.split:Show()
     y=flow(panel.split,(perLoop and 'Value / loop: Vendor ' or 'Value / kill: Vendor ')..money(row.vendor)..'  •  AH net '..money(row.auction),0,y)+16
+    panel.groups.loot.title:SetText('Loot')
     y=self:FillGroup(panel.groups.loot,row.details,'loot',row.loot,y,perLoop)
     if not row.noSkinning then y=self:FillGroup(panel.groups.skin,row.details,'skin',row.skin,y,perLoop) end
 
@@ -1192,7 +1288,7 @@ function UI:Details(row,emptyMessage)
             row.assumptions or '',
             '',
             '|cffd9a06bData coverage and sources|r',
-            'Coordinates, respawn timers, and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
+            'Coordinates, respawn times, and drop rates use a Classic baseline. Live availability, competition, and terrain are unknown. Coins, rare equipment, repairs, and lost auction deposits are excluded.',
             row.source or '',
             'Click any NPC name above to copy its Bind on Forever link.',
         } or {
@@ -1657,8 +1753,12 @@ function UI:CreatePanel()
         label(columns,'VENDOR / ITEM',290,-6,104,12):SetJustifyH('RIGHT')
         label(columns,'AH NET / ITEM',400,-6,104,12):SetJustifyH('RIGHT')
         group.valueHeader=label(columns,'VALUE / KILL',510,-6,120,12);group.valueHeader:SetJustifyH('RIGHT')
+        group.empty=label(group,'',8,-67,622,13);group.empty:SetTextColor(.58,.58,.6);group.empty:Hide()
         panel.groups[section]=group
     end
+    -- Custom farms: items taken off the list, each with Restore.
+    panel.removed=CreateFrame('Frame',nil,panel.content);panel.removed:SetWidth(638);panel.removed.rows={}
+    panel.removed.title=label(panel.removed,'Removed items',0,-2,638,15);panel.removed.title:SetTextColor(unpack(gold))
     panel.spotNote=label(panel.content,'',0,0,638,14)
     panel.notes=label(panel.content,'',0,0,638,14)
     panel.notesButton=button(panel.content,'Method and sources',0,0,220,function()
@@ -1715,7 +1815,7 @@ function UI:CreatePanel()
     panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
     panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.detailWidgets={panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.mobLink,panel.routeTitle,panel.members,panel.stats,panel.availability,panel.warnings,panel.split,
-        panel.groups.loot,panel.groups.skin,panel.spotNote,panel.notesButton,panel.notes}
+        panel.groups.loot,panel.groups.skin,panel.removed,panel.spotNote,panel.notesButton,panel.notes}
     label(body,'* Incomplete value. Drop rates: Classic baseline; |cff8bd5abgreen "you"|r = your own drops. Hover over an item for details.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.
     local h=CreateFrame('Frame',nil,body);h:SetPoint('TOPLEFT',8,-76);h:SetSize(1024,656);h.rows={}

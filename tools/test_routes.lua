@@ -770,6 +770,74 @@ test('Extended Farm list has Farm areas and Custom tabs with recorded farms', fu
     panel.tabs.farming.scripts.OnClick()
 end)
 
+test('custom farm details: red X takes an item off the list, Removed items restores it, saved at once', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.mode, NgcFarmDB.listTab, NgcFarmDB.customNextID = 'ultimate', 'custom', 10
+    NgcFarmDB.customFarms = {
+        {id = 7, name = 'Tanaris D1', zone = 'Tanaris', started = 1, map = 1, seconds = 1800, xp = 9000, killCount = 2,
+            kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}, {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}},
+            items = {[4304] = 12, [8170] = 2}, npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}, {id = 5422, name = 'Scorpid Hunter', count = 1}},
+            drop = {v = 1, since = 1, kills = {[5425] = 1, [5422] = 1}, loot = {obs = {[5425] = 1, [5422] = 1}, empty = {}, hits = {[5425] = {[4304] = {1, 12}}, [5422] = {[8170] = {1, 2}}}},
+                skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}},
+        {id = 8, name = 'Other', zone = 'Tanaris', started = 1, map = 1, seconds = 600, killCount = 1,
+            kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}}, items = {[4304] = 3},
+            npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}}}}
+    NgcFarmDB.customSchema = nil
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    for _, b in ipairs(panel.rows) do if b.row and b.row.custom and b.row.custom.id == 7 then b.scripts.OnClick(b) end end
+    assert(panel.selected == 'c7')
+    local group = panel.groups.loot
+    local function cell(id) for _, c in ipairs(group.rows) do if c:IsShown() and c.data and c.data.item.id == id then return c end end end
+    local hide, leather = cell(4304), cell(8170)
+    assert(hide and leather and hide.remove:IsShown() and hide.remove.farmID == 7 and hide.remove.itemID == 4304, 'red X per item')
+    assert(group.title:GetText():find('2 items listed', 1, true) and not panel.removed:IsShown(), group.title:GetText())
+    local farm = NgcFarmDB.customFarms[1]
+    local before = {est = panel.cards[1].value:GetText(), kills = farm.killCount, obs = farm.drop.loot.obs[5422], hits = farm.drop.loot.hits[5422][8170][1]}
+    -- The X has its own tooltip (the item tooltip stops following that row).
+    hide.scripts.OnEnter(hide)
+    assert(ns.UI.tooltipCell == hide)
+    hide.remove.scripts.OnEnter(hide.remove)
+    assert(ns.UI.tooltipCell == nil)
+    panel.scroll.height = 100; panel.scroll:SetVerticalScroll(80)
+    hide.remove.scripts.OnClick(hide.remove)
+    assert(farm.excluded and farm.excluded[4304] and farm.items[4304] == 12, 'saved by item id in the farm, pieces kept')
+    assert(farm.killCount == before.kills and farm.drop.loot.obs[5422] == before.obs and farm.drop.loot.hits[5422][8170][1] == before.hits, 'statistics kept')
+    assert(not cell(4304) and cell(8170) and group.title:GetText():find('1 item listed  •  1 removed', 1, true), group.title:GetText())
+    assert(panel.removed:IsShown() and panel.removed.rows[1]:IsShown() and panel.removed.rows[1].restore.itemID == 4304)
+    assert(panel.removed.rows[1].count:GetText() == '×12 received', panel.removed.rows[1].count:GetText())
+    assert(panel.cards[1].value:GetText() ~= before.est and panel.availability:GetText():find('Listed items only', 1, true), 'estimate of the listed items')
+    assert(panel.scroll:GetVerticalScroll() == 80, 'scroll position kept: ' .. panel.scroll:GetVerticalScroll())
+    assert(NgcFarmDB.customFarms[2].excluded == nil, 'the other farm keeps the item')
+    -- Every item off the list: an empty list that says so.
+    leather = cell(8170); leather.remove.scripts.OnClick(leather.remove)
+    assert(not cell(8170) and group.empty:IsShown() and group.empty:GetText():find('every item was removed', 1, true))
+    assert(panel.removed.rows[2]:IsShown())
+    -- Restore both.
+    for i = 2, 1, -1 do local r = panel.removed.rows[i]; r.restore.scripts.OnClick(r.restore) end
+    assert(farm.excluded == nil and cell(4304) and cell(8170) and not panel.removed:IsShown() and not group.empty:IsShown())
+    assert(panel.cards[1].value:GetText() == before.est, 'estimate back')
+    -- Built-in farm areas: no X.
+    panel.listTabs.routes.scripts.OnClick()
+    for _, c in ipairs(group.rows) do if c:IsShown() then assert(not c.remove:IsShown(), 'no X on built-in farms') end end
+    assert(group.title:GetText() == 'Loot')
+    -- Options: the notice switch (on by default), off hides the notice at once.
+    assert(loadchunk(read('SampleToast.lua'), '@SampleToast.lua'))('NgcFarm', ns)
+    panel.tabs.options.scripts.OnClick()
+    ns.SampleToast:Show(ns.Recorder.GRADES[3], 30, 600)
+    assert(ns.SampleToast:IsShown())
+    panel.sampleToast:SetChecked(false); panel.sampleToast.scripts.OnClick(panel.sampleToast)
+    assert(NgcFarmDB.sampleToast == false and not ns.SampleToast:IsShown())
+    assert(not ns.SampleToast:Show(ns.Recorder.GRADES[2], 75, 1200) and not ns.SampleToast:IsShown())
+    panel.sampleToast:SetChecked(true); panel.sampleToast.scripts.OnClick(panel.sampleToast)
+    assert(NgcFarmDB.sampleToast == true and not ns.SampleToast:IsShown())
+    panel.tabs.farming.scripts.OnClick()
+    NgcFarmDB.customFarms, NgcFarmDB.listTab = {}, nil
+end)
+
 test('recording deselects the chosen farm and brings it back after Stop', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
     assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
@@ -892,44 +960,48 @@ test('custom farms export and import as a text code; TomTom waypoint', function(
     TomTom = nil
 end)
 
-test('options pages and respawn timers on the map', function()
+test('options pages; respawn timers are gone and the Map page has no empty row', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    -- Remember every widget and its parent so the Map page layout can be checked.
+    local M, made = getmetatable(UIParent), {}
+    local createFrame, fontString, texture = CreateFrame, M.CreateFontString, M.CreateTexture
+    CreateFrame = function(kind, name, parent, ...) local f = createFrame(kind, name, parent, ...); made[#made + 1] = f; return f end
+    function M:CreateFontString() local f = CreateFrame(); f.parent = self; return f end
+    function M:CreateTexture() local f = CreateFrame(); f.parent = self; return f end
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     function date(_, t) return 'D' .. t end
+    NgcFarmDB.respawnTimers = true                       -- an old setting must not bring anything back
     ns.UI:Toggle()
+    CreateFrame, M.CreateFontString, M.CreateTexture = createFrame, fontString, texture
     local panel = ns.UI.panel
     panel.tabs.options.scripts.OnClick()
     local pages = panel.optionPages
     assert(pages.prices:IsShown() and not pages.map:IsShown() and not pages.session:IsShown() and not pages.data:IsShown())
     panel.optionTabs.map.scripts.OnClick()
     assert(pages.map:IsShown() and not pages.prices:IsShown() and NgcFarmDB.optionsPage == 'map')
-    assert(panel.respawnTimers:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
+    assert(panel.map:GetParent() == pages.map and panel.minimap:GetParent() == pages.map and panel.bagCheck:GetParent() == pages.session
         and panel.recording:GetParent() == pages.data and panel.vendor:GetParent() == pages.prices, 'widgets on their pages')
-    assert(not panel.respawnTimers:GetChecked(), 'respawn timers off by default')
+    assert(panel.respawnTimers == nil, 'no respawn timer toggle')
+    -- The Map page now ends with the radius / style row: nothing below it, no gap.
+    local lowest, texts = 0, {}
+    for _, f in ipairs(made) do
+        local pt = f.point
+        if f.parent == pages.map and pt and pt[1] == 'TOPLEFT' and type(pt[3]) == 'number' then
+            lowest = math.min(lowest, pt[3])
+            if f.text then texts[#texts + 1] = f.text end
+        end
+    end
+    assert(lowest >= -370 and lowest <= -346, 'lowest widget on the Map page at ' .. lowest)
+    for _, text in ipairs(texts) do assert(not text:lower():find('respawn'), 'respawn text left on the Map page: ' .. text) end
     ns.UI:RefreshOptions()
     local saved = panel.recordingNote:GetText()
     assert(saved:find('Saved: %d+ custom farm') and saved:find('Nothing is deleted automatically', 1, true), saved)
-    -- Timers: off -> nothing; on -> the nearest database spawn counts down.
+    -- No timer code is left on the map overlay.
     local O = ns.MapOverlay
-    local flat = ns.RouteData.spawns[113]
-    local sx, sy, respawn, map = flat[1], flat[2], flat[3], flat[4]
-    function UnitPosition() return sx + 10, sy + 5, 0, map end
-    clock = 5000
-    assert(not O:MarkKill(113), 'off by default')
-    panel.respawnTimers:SetChecked(true); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
-    assert(NgcFarmDB.respawnTimers == true and O:MarkKill(113))
-    assert(#O.timers == 1 and O.timers[1].x == sx and O.timers[1].y == sy and O.timers[1].respawn == respawn)
-    O:MarkKill(113); assert(#O.timers == 1, 'the same spawn restarts its timer')
-    assert(not O:MarkKill(999999), 'unknown NPC without a recorded respawn: no timer')
-    mockWorldMap(); mapCenter = {map = map, x = sx, y = sy}
-    WorldMapFrame:Show()
-    assert(O:DrawTimers() == 1 and O.timerLabels[1]:GetText() == O.TimerText(respawn), tostring(O.timerLabels[1]:GetText()))
-    clock = 5000 + respawn - 65; O:DrawTimers()
-    assert(O.timerLabels[1]:GetText() == '1:05')
-    clock = 5000 + respawn + 1
-    assert(#O.ActiveTimers() == 0 and O:DrawTimers() == 0 and not O.timerLabels[1]:IsShown(), 'gone after the respawn')
-    panel.respawnTimers:SetChecked(false); panel.respawnTimers.scripts.OnClick(panel.respawnTimers)
-    UnitPosition = nil
+    for _, key in ipairs({'MarkKill', 'DrawTimers', 'DrawMiniTimers', 'ClearTimers', 'ActiveTimers', 'TimerText',
+        'TimersOn', 'SpawnNear', 'timers', 'timerLabels', 'miniTimerLabels', '_timerTicker'}) do
+        assert(O[key] == nil, 'MapOverlay.' .. key .. ' still exists')
+    end
 end)
 
 test('modules: registered addons get a sidebar button and their own page', function()
@@ -1461,24 +1533,48 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     NgcFarmDB.farmType = nil
 end)
 
-test('respawn timers learned from recordings shorten the route model', function()
-    local T, Rec = ns.Tracker, ns.Recorder
-    NgcFarmDB.observed = nil
-    -- Two boars at two spots; each killed again 90 s and 120 s later; a 30 s repeat is ignored.
-    local kills = {{id = 113, x = 0, y = 0, t = 0}, {id = 113, x = 100, y = 0, t = 10}, {id = 113, x = 2, y = 1, t = 90},
-        {id = 113, x = 101, y = 0, t = 130}, {id = 113, x = 101, y = 1, t = 160}, {id = 525, x = 500, y = 0, t = 5}}
-    assert(Rec.LearnRespawns(kills) == 2)
-    assert(T.ObservedRespawn(113) == 90 and select(2, T.ObservedRespawn(113)) == 2 and T.ObservedRespawn(525) == nil)
+test('respawn timers removed: old saved data migrates once, nothing else is touched', function()
+    local T, Rec, S = ns.Tracker, ns.Recorder, ns.Session
+    for _, key in ipairs({'LearnRespawn', 'ObservedRespawn', 'MIN_RESPAWN', 'MAX_RESPAWN', 'RESPAWN_SAMPLES'}) do
+        assert(T[key] == nil, 'Tracker.' .. key .. ' still exists')
+    end
+    assert(Rec.LearnRespawns == nil, 'Recorder.LearnRespawns still exists')
+    -- SavedVariables from 2.12: the toggle, learned respawns next to drop statistics.
+    local farms = {{name = 'Boars', kills = {{id = 113, x = 1, y = 2, t = 3}}, schema = 2}}
+    local old = {fee = .05, respawnTimers = true, useObserved = true, mapOverlay = true, recording = true,
+        customFarms = farms, calibration = {samples = {{kills = 30, seconds = 600, busy = 400}}},
+        observed = {[113] = {kills = 40, skins = 12, copper = 900, loot = {[769] = {20, 25}}, skin = {[2318] = {10, 14}},
+            respawn = {best = 90, samples = 3}},
+            [525] = {kills = 5, skins = 0, copper = 0, loot = {}, skin = {}},
+            [999] = {respawn = {best = 120, samples = 1}}, bad = 'x'}}
+    NgcFarmDB = old
+    coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'NgcFarm')
+    assert(NgcFarmDB == old, 'the same table, not a reset')
+    assert(old.respawnTimers == nil and old.observed[113].respawn == nil and old.observed[999].respawn == nil)
+    local o = old.observed[113]
+    assert(o.kills == 40 and o.skins == 12 and o.copper == 900 and o.loot[769][1] == 20 and o.loot[769][2] == 25
+        and o.skin[2318][2] == 14, 'drop statistics kept')
+    assert(old.observed[525].kills == 5 and type(old.observed[999]) == 'table' and old.observed.bad == 'x')
+    assert(old.customFarms == farms and #farms[1].kills == 1 and farms[1].kills[1].t == 3, 'custom farms kept')
+    assert(old.useObserved == true and old.mapOverlay == true and old.recording == true and old.fee == .05
+        and #old.calibration.samples == 1, 'other settings kept')
+    -- Running again (every login) changes nothing.
+    assert(S.MigrateSavedVariables(old) == 0)
+    coreFrame.scripts.OnEvent(coreFrame, 'ADDON_LOADED', 'NgcFarm')
+    assert(old.observed[113].kills == 40 and old.useObserved == true)
+    assert(S.MigrateSavedVariables(nil) == 0 and S.MigrateSavedVariables({observed = 'x'}) == 0)
+    -- Drop rates still blend in; the route model keeps the Classic baseline respawn wait.
+    assert(T.Observed(113) and T.Observed(113).kills == 40)
     local base = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
     ns.Routes.ClearCache()
     local mine = ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000, observed = true})
-    local boarBase
-    for _, n in ipairs(base.order) do if n.npc == 113 then boarBase = n.baseRespawn end end
-    assert(boarBase and boarBase > 90, 'baseline boar respawn ' .. tostring(boarBase))
-    assert(mine.cycleSeconds <= base.cycleSeconds and mine.perHour >= base.perHour, 'shorter respawn: no slower loop')
-    for _, n in ipairs(mine.order) do if n.npc == 113 then assert(n.respawn == 90) end end
-    ns.Routes.Evaluate(spot(113), P60H, {mode = 'ultimate', killsPerHour = 1000})
-    for _, n in ipairs(base.order) do if n.npc == 113 then assert(n.respawn == n.baseRespawn, 'off again without the option') end end
+    assert(#base.order > 0 and #mine.order > 0 and mine.cycleSeconds == base.cycleSeconds, "own drop rates do not change the respawn wait")
+    local flat = ns.RouteData.spawns[113]
+    for _, n in ipairs(mine.order) do
+        assert(n.baseRespawn == nil and n.respawn > 0, 'no learned respawn on route nodes')
+    end
+    -- A recording still keeps its kills (spawn points, times) for continuing.
+    assert(type(Rec.Build) == 'function' and type(flat) == 'table')
     NgcFarmDB.observed = nil
 end)
 

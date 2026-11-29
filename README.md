@@ -38,14 +38,11 @@ you are really making while you farm.
 **Learns from your play**
 - **Your kill rate**: kills and fight/loot/Skinning time per session (*Use my kill rate*).
 - **Your drop rates**: drops counted per mob, shown next to the baseline (green *you 38% (34)*);
-  *Use my drop rates* blends them in and uses the **respawn timers** seen in your recordings when
-  they are shorter than the baseline.
+  *Use my drop rates* blends them in.
 
 **Maps**
 - The farm area on the world map (OpenMap supported) and the minimap: one connected outline
   (default) or a circle per spawn, adjustable radius.
-- **Respawn timers** (Options → Map, off by default): after a kill the spawn point counts down to
-  the respawn on the world map and the minimap.
 
 **History**
 - Every session: date, duration, farm, value (coins + items), gold/h, kills and XP; totals, best
@@ -81,8 +78,24 @@ you are really making while you farm.
   & 10, poor), rename, remove mobs, delete, **Export** / **Import** as a text code. A chosen custom
   farm marks only its own mobs. Estimates blend the recording with the database loot tables at
   your kill rate, weighted by the grade.
+- **Remove items from a farm's list**: a red **X** beside each item, in the save window before
+  saving and in the farm's details later. The item leaves only that farm's list and its estimate:
+  not your bags, not other farms; kills, drop chances, pieces received and the totals you earned
+  stay. **Undo** / **Removed items** → **Restore** brings it back with all its statistics. In the
+  save window the change is stored with Save / Save changes (Discard keeps the saved farm); in the
+  details it is saved at once. Removed items stay removed when they drop again while continuing.
+- **Sample notice** (Options → Session → *Show sample grade-up notice*, on by default): while
+  recording, a short notice at the top of the screen when the farm reaches Bronze, Silver or Gold,
+  with the kills and minutes that grade needs and the farm's values now (a continued farm counts
+  its saved kills and time). No sound; it takes no clicks.
 - No limit on the number of custom farms and nothing is deleted automatically; Options → Your data
   shows how many are saved and their estimated size (past 100: a reminder that they slow login).
+
+**Kill counts on nameplates** (Options → Your data → *Show kill counts on nameplates*, on by default)
+- `K: 127` beside a mob's nameplate: your kills of that NPC id on this character, in and out of
+  sessions (your or your pet's kills that you fought, or corpses you opened; each corpse once by
+  its GUID). Only kills NgcFarm recorded since 2.13, not the character's whole history; farm
+  statistics and drop chances are separate. Turning it off hides the labels; counting goes on.
 
 **Modules** (sidebar → Modules)
 - Separate addons that add a page to NgcFarm, e.g. **NgcFarm Mailer**. A module lists
@@ -134,11 +147,13 @@ window size is set with **Window Scale** in the header (saved).
 
 ## Data and accuracy
 
-- Spawn positions, respawn timers and drop rates are a **Classic baseline**
+- Spawn positions, respawn times (used only for the Extended Farm gold/hour model) and drop
+  rates are a **Classic baseline**
   (wowforeverfriends.org / Questie), not verified Forever data. Your own drop rates
   and kill rate can refine the values.
 - Item values use your latest AH scan. Repairs and failed auctions are not included.
-- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`).
+- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`; kill counts per
+  character in `NgcFarmCharDB`).
 
 ## Repository layout
 
@@ -160,11 +175,13 @@ Main modules:
 | `Core/Prices.lua`, `Data/ImportedPrices.lua` | AH and vendor prices |
 | `Data/SpotsExtra.lua`, `Data/RouteData.lua` | farm list and route data (generated, see tools / NgcFarm Downloader) |
 | `Core/Recommendations.lua`, `Core/Routes.lua` | Single Mob ranking, Extended Farm model, background ranking |
-| `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops and respawns, XP |
+| `Core/Core.lua`, `Core/Tracker.lua`, `Core/Leveling.lua` | session, real gold, kills/busy time, observed drops, XP |
+| `Core/Kills.lua`, `UI/KillPlates.lua` | kill counts per character and NPC id, `K: n` on nameplates |
 | `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `Core/History.lua`, `Core/Recorder.lua` | saved sessions and recorded custom farms |
 | `Core/Modules.lua` | module registry and the global `NgcFarmAPI` |
-| `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, respawn timers, TomTom), main window |
+| `UI/MobMarkers.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/UI.lua` | nameplates/tooltips, session window (summary of recordings), map drawing (preview, TomTom), main window |
+| `UI/SampleToast.lua` | the sample grade-up notice |
 
 ## Development
 

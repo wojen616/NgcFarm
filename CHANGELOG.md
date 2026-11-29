@@ -1,5 +1,98 @@
 # NgcFarm changelog
 
+## 2.15.0 — remove items from custom farms, sample notice (2026-11-29)
+- **Remove an item from a custom farm's list**: a small red **X** beside each item, with the
+  tooltip *Remove the item from this farm's list*.
+  - In the save window after Stop (new farm or Save changes of a continued farm): the item leaves
+    the list at once; **Undo** (last removal) or **Removed items → Restore** brings it back. Only
+    the unsaved recording changes; Save / Save changes stores the list together with the session in
+    one step (never twice), Discard leaves the saved farm exactly as it was. A recording waiting
+    over /reload keeps its removals.
+  - In the details of a saved custom farm (main window): saved at once in SavedVariables, every
+    open view redraws (main window, an open save window continuing that farm), no /reload. The
+    scroll position stays; **Removed items** lists them with **Restore**.
+  - Built-in farm areas have no X; their definitions are never changed.
+- **What removing means**: the item is excluded from that one farm's list, by item id and the
+  farm's id - the same item can be removed on one farm and listed on another; there is no global
+  ignore list. Nothing is deleted: pieces received, loot observations (corpses, occurrences, per
+  NPC), loot per mob and kills are kept, so drop chances of other items (same corpses as the
+  denominator) and kill counts do not change. An item dropped by several mobs of the farm is
+  removed for the whole farm.
+- Continuing a farm: removed items stay removed; when they drop again their raw statistics are
+  recorded but they are not put back on the list. Restore shows them with everything collected,
+  also while hidden.
+- **Values**: what you received does not change (save window: Coins / Items / Total, the farm's
+  *Loot + coins* in Saved / This session / After save). The estimate (EST. / HOUR, gold/h in the
+  list, the database model of the same mobs) counts the listed items only; the save window and the
+  details say so ("Listed items", "estimate (listed items)"). Sorting by value and the item counts
+  ("2 items listed • 1 removed") follow the list; a list with every item removed says so.
+- **Sample notice** (Options → Session → *Show sample grade-up notice*, on by default): while
+  recording a custom farm, when its sample reaches a higher grade a notice appears at the top
+  centre of the screen: *SAMPLE*, the grade icon and name, "Now: 44 kills • 31 min recorded" and
+  "Bronze needs 30+ kills and 10+ min". The grades, icons and thresholds are the existing ones
+  (gold 150 kills & 45 min, silver 75 & 20, bronze 30 & 10; both needed, a value equal to the
+  threshold counts). Fade in 0.2 s, 3 s, fade out 0.8 s, then hidden; one reused frame anchored to
+  the screen, takes no clicks, moves nothing, no sound.
+  - When: a real step up of the recording - after a kill, or by recorded time alone (checked with
+    the recorder's existing 2 s timer; no timer of its own). A continued farm is graded on its saved
+    kills and time plus this session (the session window's grade icon and *Sample* line now use the
+    same sums), so starting it shows nothing. Several grades at once: only the highest; a second
+    step while the notice is visible updates the same frame.
+  - Never: on opening windows or choosing a farm, after /reload or login, on Save / Save changes
+    (nothing is added again), on Discard or a recovered recording, on removing or restoring items or
+    mobs, for a lower grade.
+  - Off hides a notice at once and the next ones; grades are followed either way, so turning it on
+    again replays nothing. Saved in `NgcFarmDB.sampleToast`.
+- Saved variables: custom farm schema 3 adds `excluded = {[itemID] = time}` per farm (farms without
+  it have no exclusions; broken entries are dropped once on login). An unsaved recording keeps its
+  window changes in `excludeAdd` / `excludeDel` until saved. Export / Import carry the list.
+
+## 2.14.0 — respawn timers removed (2026-11-29)
+- **Removed (obsolete): respawn timers.** Dynamic respawns on the server make respawn forecasts
+  unreliable, so the feature is gone rather than left as an option:
+  - the *Respawn timers* toggle (Options -> Map) and the countdowns it drew at spawn points on the
+    world map and the minimap, with their update loop;
+  - learning respawn intervals from recordings (time between two kills at one spawn point) and
+    their use in the Extended Farm model with *Use my drop rates* (that option now blends in your
+    drop rates only).
+- The Map options page ends with the circle radius / style row; nothing else moved.
+- Kills (session counts, nameplate deaths, *My kills* per NPC id), recording and continuing custom
+  farms, drop statistics and spawn locations work as before. The Extended Farm gold/hour model
+  still waits for the Classic-baseline respawn time of the slowest selected mob.
+- Saved variables: on login the leftovers of the feature are removed - `NgcFarmDB.respawnTimers`
+  and `respawn` inside each `NgcFarmDB.observed[npc]` entry. Kill, skin, coin and loot counts,
+  custom farms and all other settings are kept; running it again changes nothing.
+
+## 2.13.0 — kill counts on nameplates (2026-11-29)
+- **K: 127** beside a mob's nameplate health bar: how many of that mob this character killed, by
+  NPC id (two mobs with one name stay apart), in every farm and session and also with no session
+  or recording running. A new mob type shows `K: 0`. Mobs only: players, pets, friendly NPCs never
+  killed and units with a hidden GUID get no label.
+- A kill is the same one sessions and custom farms use: a mob you or your pet fought (on the
+  threat table, it targeted you or your pet, or your target) dying on its nameplate while not
+  tapped by someone else, or a corpse whose loot window you open. In a group: mobs your group
+  tagged that you fought. A Skinning window and Pick Pocket (loot of a living target) are not
+  kills; objects and items are not mobs. Each corpse counts once by its GUID however it was seen
+  (death, plate removal, loot windows, area loot); the GUIDs of the last 30 min (at most 300) are
+  saved, so a /reload between the death and the loot window does not count it twice. Without a
+  readable GUID nothing is counted.
+- Its own statistic: session kills, farm kill counts and the drop-chance denominators
+  (`NgcFarmDB.observed`, custom farm drop stats) are not changed. Kills from before 2.13 were never
+  recorded per character and the farms' counts overlap, so nothing old is added: the counts start
+  at 0 (Options -> Your data says since when).
+- Saved per character in `NgcFarmCharDB.kills` (new `SavedVariablesPerCharacter`):
+  `{v, since, npc = {[npcID] = kills}, recent = {[guid] = time}}`.
+- Options -> Your data -> **Show kill counts on nameplates** (`NgcFarmDB.killPlates`, on by
+  default): takes effect at once on the visible nameplates; off hides the labels only, counting
+  goes on and nothing is deleted.
+- The label is our own small frame on the nameplate (one per nameplate frame, reused when the game
+  gives the frame to another unit; NPC id and text are set again every time). It takes no clicks
+  and changes or moves nothing of the plate. It sits right of the health bar, past what is already
+  there (WoW Forever's level box, a border); with Ellesmere nameplates by its own health bar.
+- Updated by events only (nameplate added/removed, a kill of that NPC id, the option); no OnUpdate.
+  To see deaths outside a session, `UNIT_HEALTH` / `UNIT_THREAT_LIST_UPDATE` are now also listened
+  to while you are in combat (and 5 s after), not only while a session runs.
+
 ## 2.12.0 — continue custom farms, my kills, my drop chances (2026-11-29)
 - **Continue recording** a saved custom farm. Back in a saved farm (your position within 100 yd of
   one of its spawn points, on the same instance) the session window shows the farm, your kills
