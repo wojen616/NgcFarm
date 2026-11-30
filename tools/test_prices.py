@@ -176,11 +176,17 @@ class PricesTest(unittest.TestCase):
             assert(panel.tabs.farming:GetText():find('Farms',1,true) and panel.tabs.history:GetText():find('History',1,true)
                 and panel.tabs.options:GetText():find('Settings',1,true))
             assert(panel.modeButtons==nil and panel.matButtons==nil and panel.listTabs==nil and panel.level==nil and panel.kph==nil)
-            assert(panel.farmsTitle==panel.tabs.farming and panel.farmsTitle:GetText():find('Farms',1,true) and panel.moduleTitle:GetText()=='Modules')
-            assert(panel.sideFarms[1]:IsShown() and panel.sideFarms[1]:GetText():find('Boars',1,true) and not panel.sideArchive:IsShown())
-            -- The farm: one Loot (every item received), coins apart, gold/h from the recorded time.
+            -- 3.0.2: Farms is one button; the farms are a list on its page, never in the sidebar.
+            assert(panel.moduleTitle:GetText()=='Modules' and panel.sideFarms==nil and panel.tabs.farming.bar.shown)
+            assert(panel.mode=='list' and not panel.scroll:IsShown() and not panel.backButton:IsShown() and panel.search:IsShown())
             local row=panel.rows[1].row
-            assert(row.custom.id==1 and panel.selected=='c1' and panel.rows[1].title:GetText():find('Boars',1,true))
+            assert(row.custom.id==1 and panel.rows[1].title:GetText():find('Boars',1,true) and panel.rows[1].subtitle:GetText()=='Elwynn Forest')
+            assert(panel.rows[1].value:GetText():find('Bronze sample',1,true) and panel.rows[1].avg:GetText():find('/h',1,true) and panel.rows[1].kph:GetText():find('kills/h',1,true))
+            -- A click opens its details in the same area (nothing is activated or started).
+            panel.rows[1].scripts.OnClick(panel.rows[1],'LeftButton')
+            assert(panel.mode=='detail' and panel.selected=='c1' and panel.scroll:IsShown() and panel.backButton:IsShown() and not panel.search:IsShown())
+            assert(panel.tabs.farming.bar.shown and ns.Session.ActiveFarm()==nil, 'Farms stays marked; the farm is not activated')
+            -- The farm: one Loot (every item received), coins apart, gold/h from the recorded time.
             local a, b = ns.Prices.Quote(8170,1,nil,.05).total*10, ns.Prices.Quote(2318,1,nil,.05).total*4
             assert(row.lootValue==a+b and row.total==500+a+b and math.abs(row.perHour-row.total*2)<1e-6, 'gold/h = (coins + loot) / 0.5 h')
             assert(row.missing==1 and row.itemCount==15, 'an item without a price is never valued as 0')
@@ -222,18 +228,20 @@ class PricesTest(unittest.TestCase):
             -- The archive (generator farms of 2.x): its own section, preview, Convert to farm.
             NgcFarmDB.archivedFarms={{id=1,key=113,kind='single',name='Stonetusk Boar',zone='Elwynn Forest',archivedAt=1795280000,
                 npcs={{id=113,name='Stonetusk Boar'}},source='generator',migrated=true}}
-            ns.UI:Refresh()
-            assert(panel.sideArchive:IsShown() and panel.archiveButton:IsShown() and panel.archiveButton:GetText():find('(1)',1,true))
-            assert(#ns.Recorder.List()==1, 'archived farms are not mixed with your farms')
+            panel.backButton.scripts.OnClick(panel.backButton)
+            assert(panel.mode=='list' and panel.archiveButton:IsShown() and panel.archiveButton:GetText():find('(1)',1,true), 'the archive is reached from the Farms page')
+            assert(#ns.Recorder.List()==1 and not panel.rows[2]:IsShown(), 'archived farms are not mixed with your farms')
             panel.archiveButton.scripts.OnClick(panel.archiveButton)
             assert(panel.view=='archive' and panel.listTitle:GetText()=='ARCHIVED FARMS' and panel.rows[1].row.archived)
+            panel.rows[1].scripts.OnClick(panel.rows[1],'LeftButton')
             assert(panel.routeTitle:GetText():find('archived farm',1,true) and panel.archiveConvert:IsShown() and panel.archiveDelete:IsShown())
             assert(not panel.stats:IsShown() and not panel.groups.loot:IsShown(), 'nothing forecast for an archived farm')
             panel.archiveConvert.scripts.OnClick(panel.archiveConvert)
             local converted=ns.Recorder.List()[1]
             assert(#ns.Recorder.List()==2 and converted.name=='Stonetusk Boar', converted.name)
             assert(converted.killCount==0 and converted.seconds==0 and converted.npcs[1].id==113 and converted.converted.key==113)
-            assert(#ns.Recorder.Archived()==0 and panel.view=='farms' and panel.selected=='c'..converted.id)
+            assert(#ns.Recorder.Archived()==0 and panel.view=='farms' and panel.mode=='detail' and panel.selected=='c'..converted.id)
+
             NgcFarmMinimapButton.scripts.OnClick()
             assert(not panel:IsShown())
             SlashCmdList.NGCFARM('show')

@@ -1,5 +1,19 @@
 # NgcFarm changelog
 
+## 3.0.2 — Farms as one button with its own list page (2026-11-30)
+- **Sidebar:** **Farms**, **History**, **Settings**, **Modules**. Farms is a single navigation button;
+  individual farms (and the archive) are no longer listed in the sidebar, so the number of saved
+  farms never changes it. Farms stays marked while a farm's details are shown.
+- **Farms page:** header, *Record a farm*, *Import*, *Archived farms* (when there are some), a
+  **search** box (name or zone) and a scrollable full-width list: sample grade icon, name, zone,
+  sample / kills / recorded time, gold/h and kills/h. Empty: "No saved farms yet." with *Record a
+  farm* above; a search with no match says so.
+- **Details** open in the same area (no extra window) with **< Back to farms**. Going back, to
+  another page and back, or clicking Farms keeps the search text, the list's scroll position and the
+  farm last opened (marked). Saving, renaming and deleting refresh the list without /reload; deleting
+  the farm shown returns to the list. A saved recording, an import or a conversion opens that farm.
+  Browsing never activates a farm, resets the session or starts a recording. No data changed.
+
 ## 3.0.1 — one Farms place in the sidebar (2026-11-30)
 - The sidebar showed **Farms** twice (a menu entry above History and the heading of your farms).
   Now it is **History**, **Settings**, then **Farms** once, like **Modules**: the heading opens the

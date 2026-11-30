@@ -387,7 +387,7 @@ test('history tab lists sessions with totals, one Loot value, merges and deletes
     local e = H.List()[1]
     assert(e.itemValue == e.total - e.coins and e.lootValue == e.itemValue and e.mode == 'session')
     panel.tabs.farming.scripts.OnClick()
-    assert(panel.tab == 'farming' and not h:IsShown() and panel.detail:GetText():find('No farms yet', 1, true))
+    assert(panel.tab == 'farming' and not h:IsShown() and panel.listEmpty:IsShown() and panel.listEmpty:GetText():find('No saved farms yet.', 1, true))
 end)
 
 test('Auctionator price source: prices, ages, availability and status of your looted items', function()
@@ -471,16 +471,19 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     ns.UI:Toggle()
     local panel = ns.UI.panel
     assert(panel.header:GetText() == 'Farms' and panel.listTitle:GetText() == 'YOUR FARMS' and not panel.rows[1]:IsShown())
-    assert(panel.detail:GetText():find('No farms yet', 1, true) and panel.sideEmpty:IsShown() and not panel.archiveButton:IsShown())
+    assert(panel.listEmpty:IsShown() and panel.listEmpty:GetText():find('No saved farms yet.', 1, true) and panel.recordButton:IsShown() and not panel.archiveButton:IsShown())
+    assert(panel.sideFarms == nil and panel.mode == 'list' and not panel.scroll:IsShown())
     NgcFarmDB.customFarms[1] = {id = 7, name = 'Tanaris D1', zone = 'Tanaris', started = 1, map = 1, seconds = 1800, xp = 9000,
         kills = {{id = 5425, name = 'Starving Blisterpaw', x = -7176, y = -3364}, {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370}},
         path = {{-7170, -3360}, {-7190, -3380}}, items = {[4304] = 12, [8170] = 2},
         npcs = {{id = 5425, name = 'Starving Blisterpaw', count = 1}, {id = 5422, name = 'Scorpid Hunter', count = 1}}}
     ns.UI:Refresh()
     local b = panel.rows[1]
-    assert(b:IsShown() and b.row.custom and b.title:GetText():find('Tanaris D1', 1, true) and b.value:GetText():find('4 kills/h', 1, true))
+    assert(b:IsShown() and b.row.custom and b.title:GetText():find('Tanaris D1', 1, true) and b.kph:GetText():find('4 kills/h', 1, true) and not panel.listEmpty:IsShown())
     assert(b.delete == nil, 'no one-click delete on the list')
-    assert(panel.status:GetText():find('1 farm', 1, true) and panel.sideFarms[1]:IsShown() and panel.sideFarms[1]:GetText():find('Tanaris D1', 1, true))
+    assert(panel.status:GetText():find('1 farm', 1, true))
+    b.scripts.OnClick(b, 'LeftButton')
+    assert(panel.mode == 'detail' and panel.backButton:IsShown() and not panel.listScroll:IsShown())
     assert(panel.routeTitle:GetText():find('Tanaris D1 • farm', 1, true) and not panel.routeTitle:GetText():lower():find('custom', 1, true))
     assert(panel.cards[2].value:GetText() == '4' and panel.cards[3].title:GetText() == 'SAMPLE' and panel.cards[3].value:GetText():find('Poor', 1, true))
     assert(b.title:GetText():find('grade_poor.tga', 1, true))
@@ -510,7 +513,7 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     -- Rename (Enter or Rename); an empty name changes nothing.
     assert(panel.customName:IsShown() and panel.customName.edit:GetText() == 'Tanaris D1')
     panel.customName.edit:SetText('  Scorpids  '); panel.customName.save.scripts.OnClick()
-    assert(NgcFarmDB.customFarms[1].name == 'Scorpids' and panel.rows[1].title:GetText():find('Scorpids', 1, true) and panel.sideFarms[1]:GetText():find('Scorpids', 1, true))
+    assert(NgcFarmDB.customFarms[1].name == 'Scorpids' and panel.routeTitle:GetText():find('Scorpids', 1, true))
     panel.customName.edit:SetText(''); panel.customName.edit.scripts.OnEnterPressed(panel.customName.edit)
     assert(NgcFarmDB.customFarms[1].name == 'Scorpids')
     -- X on a mob takes it out; it is listed with Restore, which brings everything back.
@@ -529,7 +532,7 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     panel.customDelete.scripts.OnClick(panel.customDelete)
     assert(#NgcFarmDB.customFarms == 1 and panel.customDelete:GetText():find('Click again', 1, true))
     panel.customDelete.scripts.OnClick(panel.customDelete)
-    assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown() and panel.sideEmpty:IsShown(), 'deleted')
+    assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown() and panel.mode == 'list' and panel.listEmpty:IsShown(), 'deleted: back to the list')
 end)
 
 test('farm details: red X takes an item off the list, Removed items restores it; Loot and gold/h keep it', function()
@@ -551,7 +554,8 @@ test('farm details: red X takes an item off the list, Removed items restores it;
     ns.UI:Toggle()
     local panel = ns.UI.panel
     for _, b in ipairs(panel.rows) do if b.row and b.row.custom and b.row.custom.id == 7 then b.scripts.OnClick(b) end end
-    assert(panel.selected == 'c7')
+    assert(panel.selected == 'c7' and panel.mode == 'detail')
+
     local group = panel.groups.loot
     local function cell(id) for _, c in ipairs(group.rows) do if c:IsShown() and c.data and c.data.item.id == id then return c end end end
     local hide, leather = cell(4304), cell(8170)
@@ -593,7 +597,7 @@ test('farm details: red X takes an item off the list, Removed items restores it;
     panel.tabs.farming.scripts.OnClick()
 end)
 
-test('recording deselects the chosen farm and brings it back after Stop; a saved recording is chosen', function()
+test('recording: farms do not open while recording, the list and its selection stay; a saved recording opens', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
     assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
@@ -604,14 +608,14 @@ test('recording deselects the chosen farm and brings it back after Stop; a saved
     local b = panel.rows[2]
     b.scripts.OnClick(b)
     local chosen = b.row.spot.id
-    assert(panel.selected == chosen and b.selected:IsShown())
+    assert(panel.selected == chosen and panel.mode == 'detail')
     assert(ns.Recorder:Start(), 'recording starts')
-    assert(panel.selected == nil and not b.selected:IsShown(), 'no farm selected while recording')
-    assert(panel.detail:GetText():find('Recording a farm', 1, true) and not panel.recordButton.enabledState, panel.detail:GetText())
+    assert(panel.mode == 'list' and panel.listHint:GetText():find('Recording a farm', 1, true) and not panel.recordButton.enabledState, panel.listHint:GetText())
+    assert(panel.selected == chosen and panel.rows[2].selected:IsShown(), 'the list keeps the farm last opened')
     panel.rows[1].scripts.OnClick(panel.rows[1])
-    assert(panel.selected == nil, 'a farm cannot be chosen while recording')
+    assert(panel.mode == 'list' and panel.selected == chosen, 'a farm cannot be opened while recording')
     ns.Recorder:Stop()
-    assert(not ns.Recorder.IsRecording() and panel.selected == chosen and panel.rows[2].selected:IsShown(), 'nothing saved: choice restored')
+    assert(not ns.Recorder.IsRecording() and panel.mode == 'list' and panel.selected == chosen and panel.rows[2].selected:IsShown(), 'nothing saved: the list as it was')
     NgcFarmDB.customNextID = 5
     assert(ns.Recorder:Start())
     local rec = ns.Recorder.Current()
@@ -619,7 +623,9 @@ test('recording deselects the chosen farm and brings it back after Stop; a saved
     rec.kills[1] = {id = 5422, name = 'Scorpid Hunter', x = -7180, y = -3370, t = 1}
     local farm = ns.Recorder:Stop()
     assert(farm and farm.name == 'Scorpid Hunter', tostring(farm and farm.name))
-    assert(panel.view == 'farms' and panel.selected == 'c' .. farm.id and NgcFarmDB.mapSpot == 'c' .. farm.id, tostring(panel.selected))
+    assert(panel.view == 'farms' and panel.mode == 'detail' and panel.selected == 'c' .. farm.id and NgcFarmDB.mapSpot == 'c' .. farm.id, tostring(panel.selected))
+    assert(panel.routeTitle:GetText():find('Scorpid Hunter', 1, true), 'its details are shown')
+
     if ns.Session.IsRunning() or ns.Session.IsPaused() then SlashCmdList.NGCFARM('stop') end
 end)
 
@@ -692,10 +698,13 @@ test('farms export and import as a text code (an imported copy keeps its numbers
     -- In the window: Export opens the code, Import adds and selects the farm, its details say what is not yours.
     ns.UI:Toggle()
     local panel = ns.UI.panel
-    assert(panel.importButton:IsShown() and panel.customExport:IsShown())
+    assert(panel.importButton:IsShown())
+    panel.rows[1].scripts.OnClick(panel.rows[1], 'LeftButton')
+    assert(panel.customExport:IsShown() and panel.customExport.farmID == panel.rows[1].row.custom.id)
     panel.customExport.scripts.OnClick(panel.customExport)
     local d = panel.textDialog
     assert(d:IsShown() and d.edit:GetText():sub(1, 6) == 'NGCF1:' and not d.accept:IsShown())
+    panel.backButton.scripts.OnClick(panel.backButton)
     panel.importButton.scripts.OnClick()
     assert(d:IsShown() and d.accept:IsShown() and d.edit:GetText() == '' and d.note:GetText():find('your own sample starts at zero', 1, true))
     d.edit:SetText('rubbish'); d.accept.scripts.OnClick()
@@ -715,6 +724,87 @@ test('farms export and import as a text code (an imported copy keeps its numbers
     panel.waypoint.scripts.OnClick(panel.waypoint)
     assert(added and added[1] == 1446 and added[2] > 0 and added[2] < 1 and added[4]:find('Scorpids', 1, true), 'waypoint')
     TomTom = nil
+end)
+
+test('3.0.2 Farms page: list, search, details and Back to farms keep search, scroll and selection; no session change', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('Modules.lua'), '@Modules.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmAPI.RegisterModule({id = 'mailer', name = 'Mailer', Build = function() end})
+    local S = ns.Session
+    S.Start(true)
+    local session = S.Current()
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    local moduleY = panel.moduleButtons[1].point[3]
+    -- No farms: the message and Record a farm; the sidebar has only Farms, History, Settings and Modules.
+    assert(panel.mode == 'list' and panel.listEmpty:IsShown() and panel.listEmpty:GetText():find('No saved farms yet.', 1, true) and panel.recordButton:IsShown())
+    assert(panel.searchHint:IsShown() and panel.search:IsShown() and not panel.rows[1]:IsShown() and panel.sideFarms == nil)
+    -- One farm, then a long list (the newest first); the sidebar never changes.
+    local first = savedFarm({name = 'Boars of Elwynn', zone = 'Elwynn Forest'})
+    ns.UI:Refresh()
+    assert(panel.rows[1]:IsShown() and not panel.rows[2]:IsShown() and not panel.listEmpty:IsShown())
+    for i = 1, 59 do savedFarm({name = (i % 3 == 0 and 'Scorpid ' or 'Wolf ') .. i, zone = i % 3 == 0 and 'Tanaris' or 'Duskwood'}) end
+    ns.UI:Refresh()
+    assert(panel.rows[60]:IsShown() and panel.listContent.height == 60 * ns.UI.ROW_STEP and panel.moduleButtons[1].point[3] == moduleY)
+    assert(panel.rows[60].row.custom.id == first.id and panel.rows[60].point[3] == -59 * ns.UI.ROW_STEP, 'rows one under the other')
+    -- Search: name or zone, any case; nothing found says so.
+    panel.search:SetText('tanaris'); panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(panel.rows[19]:IsShown() and not panel.rows[20]:IsShown() and not panel.searchHint:IsShown())
+    for i = 1, 19 do assert(panel.rows[i].row.spot.zone == 'Tanaris') end
+    panel.search:SetText('scorpid 33'); panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(panel.rows[1].row.spot.name:find('Scorpid 33', 1, true) and not panel.rows[2]:IsShown())
+    panel.search:SetText('nothing like it'); panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(not panel.rows[1]:IsShown() and panel.listEmpty:GetText() == 'No farms match "nothing like it".')
+    panel.search:SetText('wolf'); panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(panel.rows[40]:IsShown() and not panel.rows[41]:IsShown())
+    -- Scroll down, open a farm: its details in the same area; nothing activated, the session untouched.
+    panel.listScroll:SetVerticalScroll(700)
+    local b = panel.rows[20]
+    local id = b.row.spot.id
+    b.scripts.OnClick(b, 'LeftButton')
+    assert(panel.mode == 'detail' and panel.selected == id and panel.scroll:IsShown() and panel.backButton:IsShown())
+    assert(not panel.listScroll:IsShown() and not panel.search:IsShown() and not panel.recordButton:IsShown())
+    assert(panel.routeTitle:GetText():find(b.row.spot.name, 1, true) and panel.tabs.farming.bar.shown)
+    assert(S.Current() == session and S.Context() == 'session' and S.ActiveFarm() == nil and not ns.Recorder.IsRecording())
+    -- Other pages and back: the details stay where they were.
+    panel.tabs.history.scripts.OnClick(); assert(panel.history:IsShown() and not panel.tabs.farming.bar.shown)
+    panel.tabs.options.scripts.OnClick(); assert(panel.options:IsShown())
+    panel.moduleButtons[1].scripts.OnClick(panel.moduleButtons[1]); assert(panel.tab == 'module:mailer')
+    ns.UI:SelectTab('farming')
+    assert(panel.mode == 'detail' and panel.selected == id and S.Current() == session)
+    -- Back to farms: the same search, scroll position and the farm opened marked.
+    panel.backButton.scripts.OnClick(panel.backButton)
+    assert(panel.mode == 'list' and panel.search:GetText() == 'wolf' and panel.listScroll:GetVerticalScroll() == 700)
+    assert(panel.rows[20].row.spot.id == id and panel.rows[20].selected:IsShown() and not panel.rows[19].selected:IsShown())
+    -- The Farms button also goes back to the list as it was.
+    panel.rows[20].scripts.OnClick(panel.rows[20], 'LeftButton')
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.mode == 'list' and panel.search:GetText() == 'wolf' and panel.listScroll:GetVerticalScroll() == 700)
+    -- Rename in the details: the list follows without a /reload.
+    panel.rows[20].scripts.OnClick(panel.rows[20], 'LeftButton')
+    panel.customName.edit:SetText('Wolf renamed'); panel.customName.save.scripts.OnClick()
+    panel.backButton.scripts.OnClick(panel.backButton)
+    local found = false
+    for _, r in ipairs(panel.rows) do if r:IsShown() and r.row.spot.id == id and r.title:GetText():find('Wolf renamed', 1, true) then found = true end end
+    assert(found, 'renamed in the list')
+    -- Deleting the farm shown: back to the list, which no longer has it.
+    for _, r in ipairs(panel.rows) do if r:IsShown() and r.row.spot.id == id then r.scripts.OnClick(r, 'LeftButton'); break end end
+    panel.customDelete.scripts.OnClick(panel.customDelete); panel.customDelete.scripts.OnClick(panel.customDelete)
+    assert(panel.mode == 'list' and #ns.Recorder.List() == 59)
+    for _, r in ipairs(panel.rows) do if r:IsShown() then assert(r.row.spot.id ~= id) end end
+    -- A farm saved meanwhile appears at once (newest first) once the search is cleared.
+    panel.search:SetText(''); panel.search.scripts.OnTextChanged(panel.search, true)
+    local new = savedFarm({name = 'Fresh one'}); ns.Recorder.OnChange(function() end); ns.UI:Refresh()
+    assert(panel.rows[1].row.custom.id == new.id and panel.searchHint:IsShown() and panel.listScroll:GetVerticalScroll() == 0)
+    -- Window scale changes no layout of the page.
+    local w, h = panel.listScroll.width, panel.listScroll.height
+    ns.UI:ApplyScale(1.5, true); ns.UI:ApplyScale(.6, true); ns.UI:Refresh()
+    assert(panel.listScroll.width == w and panel.listScroll.height == h and panel.rows[1].width == ns.UI.LIST_W - 24)
+    assert(S.Current() == session and S.ActiveFarm() == nil, 'the session never changed while browsing')
+    S.Finish()
 end)
 
 test('settings pages: short descriptions, no removed options, no empty rows', function()
@@ -836,9 +926,12 @@ test('modules: registered addons get a sidebar button below your farms and their
     assert(not pcall(API.RegisterModule, {id = 'bad id!'}), 'ids are checked')
     local b = panel.moduleButtons[1]
     assert(b:IsShown() and b:GetText():find('Mailer', 1, true) and not panel.moduleEmpty:IsShown())
-    -- Placed below the Farms section (its farms), never on top of them.
-    local lowestFarm = math.min(panel.sideFarms[1].point[3], panel.sideFarms[2].point[3])
-    assert(panel.moduleTitle.point[3] < lowestFarm and b.point[3] < panel.moduleTitle.point[3], 'Modules under Farms')
+    -- Under Farms / History / Settings, at a fixed place: saved farms never move it.
+    assert(panel.moduleTitle.point[3] < panel.tabs.options.point[3] and b.point[3] < panel.moduleTitle.point[3], 'Modules under the navigation')
+    local before = b.point[3]
+    for i = 1, 20 do savedFarm({name = 'More ' .. i}) end
+    ns.UI:Refresh(); ns.UI:ModulesChanged()
+    assert(b.point[3] == before and panel.moduleTitle.point[3] == ns.UI.MODULES_Y, 'the sidebar does not grow with the farms')
     b.scripts.OnClick(b)
     assert(panel.tab == 'module:mailer' and panel.header:GetText() == 'Mailer' and built == 1 and shown == 1)
     assert(panel.modulePages.mailer:IsShown() and panel.modulePages.mailer.title:GetText() == 'Mailer page')
@@ -854,10 +947,10 @@ test('modules: registered addons get a sidebar button below your farms and their
     assert(API.Open('broken') and panel.modulePages.broken.error:GetText():find('boom', 1, true))
     panel.tabs.farming.scripts.OnClick()
     assert(panel.tab == 'farming' and not panel.modulePages.broken:IsShown())
-    -- A sidebar farm opens the Farms page at that farm.
+    -- Farms opens its list from any page; Farms is marked.
     panel.tabs.history.scripts.OnClick()
-    panel.sideFarms[2].scripts.OnClick(panel.sideFarms[2])
-    assert(panel.tab == 'farming' and panel.selected == 'c' .. panel.sideFarms[2].farmID and panel.sideFarms[2].bar.shown)
+    panel.tabs.farming.scripts.OnClick()
+    assert(panel.tab == 'farming' and panel.mode == 'list' and panel.tabs.farming.bar.shown and panel.rows[1]:IsShown())
     -- Item values for modules: NgcFarm's own quote (with the fee from Settings).
     local quote, fees = ns.Prices.Quote, {}
     ns.Prices.Quote = function(item, count, _, fee) fees[#fees + 1] = fee; if item == 2589 then return {total = 30 * count} end; return {route = 'quality-unknown'} end
@@ -892,7 +985,9 @@ test('main window shows the age of the AH data (no drop or spawn database line) 
     ns.UI:Refresh()
     assert(panel.dataStatus:GetText():find('none for CAMWOW EU5 Realm 6 PvP-Alliance', 1, true))
     function UnitFactionGroup() return 'Horde' end
+    ns.UI:SelectTab('farming'); panel.rows[1].scripts.OnClick(panel.rows[1], 'LeftButton')      -- the farm opened is the one drawn
     panel.map:SetChecked(true); panel.map.scripts.OnClick(panel.map)
+
     assert(NgcFarmDB.mapOverlay == true and ns.MapOverlay.row ~= nil and ns.MapOverlay.row.custom)
     panel.minimap:SetChecked(true); panel.minimap.scripts.OnClick(panel.minimap)
     assert(NgcFarmDB.minimapRoute == true)
@@ -985,18 +1080,11 @@ test('2.0: NgcFarm takes over Skinning Gold saved data; sidebar, header and wind
     local panel = ns.UI.panel
     assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel and panel.logo)
     assert(panel.sessionButton:GetText() == 'Session window' and panel.mapButton == nil)
-    -- One mark in the Farms section: the farm shown (not the heading as well).
-    assert(panel.sideFarms[1].bar.shown and not panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active farm marked in the sidebar')
-    assert(panel.modeButtons == nil and panel.version:GetText() ~= '')
-    -- "Farms" once in the sidebar: the heading of your farms (like Modules), under History and Settings.
-    local farmsLabels = 0
-    for _, w in ipairs({panel.tabs.farming, panel.tabs.history, panel.tabs.options, panel.moduleTitle, panel.sideMore, panel.sideArchive}) do
-        if w:IsShown() and tostring(w:GetText()):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') == 'Farms' then farmsLabels = farmsLabels + 1 end
-    end
-    assert(farmsLabels == 1 and panel.farmsTitle == panel.tabs.farming, 'Farms appears once')
+    assert(panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active page marked in the sidebar')
+    assert(panel.modeButtons == nil and panel.version:GetText() ~= '' and panel.sideFarms == nil)
+    -- Farms, History, Settings, then Modules: Farms is one button, no farm in the sidebar.
     local y = function(w) return w.point[3] end
-    assert(y(panel.tabs.history) > y(panel.tabs.options) and y(panel.tabs.options) > y(panel.tabs.farming)
-        and y(panel.tabs.farming) > y(panel.sideFarms[1]) and y(panel.sideFarms[1]) > y(panel.moduleTitle), 'History, Settings, Farms with its farms, Modules')
+    assert(y(panel.tabs.farming) > y(panel.tabs.history) and y(panel.tabs.history) > y(panel.tabs.options) and y(panel.tabs.options) > y(panel.moduleTitle))
 
     panel.tabs.history.scripts.OnClick()
     assert(panel.header:GetText() == 'Session History' and panel.tabs.history.bar.shown and not panel.tabs.farming.bar.shown)
@@ -1021,7 +1109,8 @@ test('2.0: NgcFarm takes over Skinning Gold saved data; sidebar, header and wind
     -- Gold/h of the recording beside each farm name, kills/h below.
     ns.UI:Refresh()
     local row1 = panel.rows[1]
-    assert(row1.avg:GetText() == ns.Money(row1.row.perHour) .. '/h' and row1.value:GetText():find('kills/h', 1, true), row1.avg:GetText())
+    assert(row1.avg:GetText() == ns.Money(row1.row.perHour) .. '/h' and row1.kph:GetText():find('kills/h', 1, true), row1.avg:GetText())
+
     -- Toggle switches keep the knob in sync.
     panel.tabs.options.scripts.OnClick()
     panel.vendor:SetChecked(true); assert(panel.vendor.knob.point[3] == 'RIGHT')
