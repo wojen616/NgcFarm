@@ -106,7 +106,7 @@ function HUD:Refresh()
     local warning = r.unknown > 0 or r.stale > 0
     -- Title: the live grade of the recording sample (poor -> bronze -> silver -> gold).
     -- A continued farm: its saved kills and time plus this session (the grade after saving).
-    -- An active custom farm: its grade with this session included (the same sums as a recording).
+    -- An active farm: its grade with this session included (the same sums as a recording).
     local grade = ns.Recorder and (ns.Recorder.IsRecording() or (ns.Recorder.IsTracking and ns.Recorder.IsTracking())) and ns.Recorder.LiveGrade() or nil
     local tag = HUD.Collapsed() and HUD.ModeTag(r) or ''
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or '') .. tag)
@@ -148,8 +148,7 @@ function HUD:Refresh()
                 .. (c.tapped > 0 and (', ' .. c.tapped .. ' mobs tapped by others') or '') .. '|r'
         end
         if c.crowded then
-            local alt = W.Alternative()
-            watch[#watch + 1] = '|cffffc470Crowded' .. (alt and (' - try ' .. alt.name) or ' - consider another farm') .. '|r'
+            watch[#watch + 1] = '|cffffc470Crowded - consider another farm|r'
             barWarn = barWarn .. '  |cffffc470• crowded|r'
             barWarnShort = barWarnShort .. '  |cffffc470• crowded|r'
         end
@@ -193,7 +192,7 @@ function HUD:Refresh()
             end
         else f.rec:Hide() end
     end
-    -- Resume pictogram beside Rec: a saved custom farm can be continued here (Rec then asks).
+    -- Resume pictogram beside Rec: a saved farm can be continued here (Rec then asks).
     -- Its own fixed spot left of Rec: showing or hiding it moves nothing.
     if f.resume then
         local ctx = recButton and not recording and self:RecContext() or nil
@@ -266,24 +265,17 @@ function HUD:ShowDetails(owner, r)
     end
     row('Mode', (HUD.ModeText(r):gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')), .85, .63, .42)
     if ns.Recorder and ns.Recorder.IsRecording() then
-        row('Farm', 'Custom (recording)', 1, .36, .36)              -- no chosen farm while recording
-    elseif not r.farm and not r.passive then
-        local ok, _, spot = pcall(function() return ns.MobMarkers:NearbyRoute() end)
-        if ok and type(spot) == 'table' and spot.name then row('Farm', spot.name .. (spot.zone and (' (' .. spot.zone .. ')') or ''), .85, .63, .42) end
+        row('Farm', 'Recording', 1, .36, .36)                       -- no chosen farm while recording
     end
     local current = ns.Session.Current()
     row('Status', HUD.StatusWord(r, r.paused and current and current.autoPaused) .. '  ' .. elapsed(r.elapsed))
     row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
     row('Total', money(r.total), 1, .86, .53)
-    -- 2.24: the same meanings as the full window's rows: Loot is every looted item, Skins and
-    -- Cloth are parts of it.
+    -- The same meanings as the full window's rows: Loot is every looted item (3.0: one Loot).
     row('Coins', money(r.coins))
     row('Loot', money(r.itemValue or r.items))
-    if r.showSkins then row('incl. Skins', money(r.skinValue)) end
-    if r.showCloth then row('incl. Cloth', money(r.clothValue)) end
     row('Kills', string.format('%d  (%.0f/h)', r.kills or 0, r.killsPerHour or 0), .8, .9, .8)
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
-    if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
     if r.xp and r.xp > 0 then
         local seconds = HUD.LevelETA(r)
         local eta = seconds and ('  (level in ' .. HUD.ClockTime(seconds) .. ')') or ''
@@ -297,7 +289,6 @@ function HUD:ShowDetails(owner, r)
             b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8) end
         if c.players > 0 or c.tapped > 0 then row('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
             c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8) end
-        if c.crowded then local alt = W.Alternative(); if alt then row('Try', alt.name .. (alt.zone and (' (' .. alt.zone .. ')') or ''), 1, .77, .44) end end
     end
     local okRow, fr = pcall(HUD.FarmRow)
     local function plain(text) return (text:gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
@@ -635,7 +626,7 @@ function HUD:SetCollapsed(on)
     self:Layout(); self:Refresh()
 end
 
--- Total only (Options -> Session window): no Loot / Skins / Cloth breakdown.
+-- Total only (Settings -> Session window): no Items / Coins / Loot breakdown.
 function HUD.TotalOnly() return settings().totalOnly == true end
 function HUD:SetTotalOnly(on)
     settings().totalOnly = on and true or false
@@ -660,7 +651,6 @@ end
 --   Loot          estimated value of every looted item (report.itemValue)
 --     Poor .. Legendary   pieces and value by the game's item quality (report.qualities);
 --                         another quality gets a row of its own once it is looted
---     incl. Skins / incl. Cloth   parts of Loot, as before only when that farming counts
 --   Gold / h      report.perHour       (after a thin line)
 --   Total         coins + loot (report.total), a size larger
 -- Options: Total only (Kills, Gold / h and Total only; it wins) and Show loot quality breakdown
@@ -678,15 +668,12 @@ HUD.STAT_TIPS = {
     kills = {'Kills', 'Kills counted for this session.'},
     items = {'Items', 'Total items looted, including stack quantities.'},
     coins = {'Coins', 'Gold collected during this session.'},
-    loot = {'Loot', 'Estimated value of looted items.'},
-    skins = {'Skins', 'Skinning materials, already part of Loot.'},
-    cloth = {'Cloth', 'Cloth, already part of Loot.'},
+    loot = {'Loot', 'Estimated value of every looted item, Skinning included.'},
     perHour = {'Gold / hour', 'Estimated gold earned per hour.'},
     total = {'Total', 'Coins + estimated loot value.'},
 }
 HUD.STAT_BASE = {
     {key = 'kills', name = 'Kills'}, {key = 'items', name = 'Items'}, {key = 'coins', name = 'Coins'}, {key = 'loot', name = 'Loot'},
-    {key = 'skins', name = 'incl. Skins', indent = true}, {key = 'cloth', name = 'incl. Cloth', indent = true},
     {key = 'perHour', name = 'Gold / h', rule = true}, {key = 'total', name = 'Total', big = true},
 }
 
@@ -784,7 +771,7 @@ function HUD:QualityRow(q)
 end
 
 -- The rows shown now, in order (Total only and the quality switch decide; other qualities only
--- once looted; Skins / Cloth as the report says).
+-- once looted).
 function HUD:StatOrder(r)
     local f = self.frame
     local rows = f.statRows
@@ -800,8 +787,6 @@ function HUD:StatOrder(r)
             table.sort(other)
             for _, q in ipairs(other) do list[#list + 1] = self:QualityRow(q) end
         end
-        if r.showSkins then list[#list + 1] = rows.skins end
-        if r.showCloth then list[#list + 1] = rows.cloth end
     end
     list[#list + 1] = rows.perHour; list[#list + 1] = rows.total
     return list
@@ -820,7 +805,7 @@ function HUD:SetStatTexts(r)
     local incomplete = (r.unknown or 0) > 0 or (r.stale or 0) > 0
     local plain = {
         kills = {thousands(r.kills)}, items = {thousands(r.itemCount)}, coins = {HUD.StatMoney(r.coins)},
-        loot = {HUD.StatMoney(r.itemValue), incomplete}, skins = {HUD.StatMoney(r.skinValue)}, cloth = {HUD.StatMoney(r.clothValue)},
+        loot = {HUD.StatMoney(r.itemValue), incomplete},
         perHour = {HUD.StatMoney(r.perHour), incomplete}, total = {HUD.StatMoney(r.total), incomplete},
     }
     for _, row in ipairs(list) do
@@ -861,7 +846,7 @@ function HUD:MeasureStats()
         return textWidth(m) or fallback
     end
     local indented = 0
-    for _, name in ipairs({'Legendary', 'Uncommon', 'Heirloom', 'Artifact', 'incl. Skins', 'incl. Cloth'}) do
+    for _, name in ipairs({'Legendary', 'Uncommon', 'Heirloom', 'Artifact'}) do
         indented = math.max(indented, width(name, s, s * 5.2))
     end
     local name = math.max(HUD.STAT_INDENT + indented, width('Gold / h', s, s * 4.5), width('Total', big, big * 3))
@@ -898,8 +883,6 @@ function HUD:LayoutStats(y, width)
                 try(f.statRule, 'ClearAllPoints'); f.statRule:SetPoint('TOPLEFT', 10, -y); f.statRule:SetSize(width - 20, 1); f.statRule:Show()
             end
             y = y + 5
-        elseif row.key == 'skins' or (row.key == 'cloth' and not shown[f.statRows.skins]) then
-            y = y + 2           -- a little room before the parts of Loot
         end
         local size = row.big and s.statTotal or s.stat
         local indent = row.indent and HUD.STAT_INDENT or 0
@@ -1020,7 +1003,7 @@ HUD.LINE_TIPS = {
         if t then return HUD.Tip(self, t[1], {t[2]}) end
         local S = ns.Session
         if S and S.PassiveEnabled and not S.PassiveEnabled() then
-            return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Options -> Session turns passive tracking on.'})
+            return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Settings -> Session turns passive tracking on.'})
         end
     end,
     xp = function(self, r)
@@ -1130,7 +1113,7 @@ function HUD:Create()
     eye:SetScript('OnEnter', function(self) self.hovered = true; HUD:PaintEye(); HUD:EyeTooltip(self) end)
     eye:SetScript('OnLeave', function(self) self.hovered = false; HUD:PaintEye(); GameTooltip:Hide() end)
     f.eye = eye
-    -- Resume pictogram (a saved custom farm can be continued here): left of the eye, outside the
+    -- Resume pictogram (a saved farm can be continued here): left of the eye, outside the
     -- header buttons' anchors. Clicking it is clicking Rec (the choice opens, nothing starts).
     f.resume = CreateFrame('Button', nil, f)
     f.resume:SetSize(14, 14); f.resume:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.RESUME_OFFSET, 0)
@@ -1342,10 +1325,7 @@ local function evaluate(farm)
     return ns.Recorder.Evaluate(probe, {fee = db.fee or .05, vendorOnly = db.vendorOnly})
 end
 -- What a farm really brought in: every item received (also the ones taken off the list) + coins.
-local function valueOf(farm, row)
-    local hours = math.max(farm.seconds or 0, 60) / 3600
-    return (row.allLoot or row.loot or 0) * hours + (farm.coins or 0)
-end
+local function valueOf(farm, row) return row.total or ((row.lootValue or 0) + (farm.coins or 0)) end
 
 -- Texts of the summary window for a built (not yet stored) farm.
 function HUD.SummaryTexts(farm)
@@ -1355,7 +1335,7 @@ function HUD.SummaryTexts(farm)
     local row = evaluate(farm)
     local result = merged and evaluate(merged) or row
     local hours = math.max(farm.seconds or 0, 60) / 3600
-    local items = (row.allLoot or row.loot or 0) * hours       -- received, whether listed or not
+    local items = row.lootValue or 0                           -- received, whether listed or not
     local total = items + (farm.coins or 0)
     local grade = result.grade
     local nextGrade = R.NextGrade(grade)
@@ -1364,11 +1344,9 @@ function HUD.SummaryTexts(farm)
     t.brand = 'NgcFarm  |cff8f8f94•|r  |cffececec' .. (base and ('Session finished — continuing "' .. base.name .. '"')
         or passive and 'Save recent location' or 'Recording finished') .. '|r'
     t.grade = R.GradeIcon(grade, 18) .. '  |cffececec' .. grade.name .. ' sample|r' .. (base and ' |cff8f8f94after saving|r' or '')
-        .. '   |cff8f8f94estimate' .. ((result.excludedCount or 0) > 0 and ' (listed items)' or '') .. '|r  |cffffdb87'
-        .. money(result.perHour) .. '/h|r' .. (result.missing > 0 and ' *' or '')
+        .. '   |cff8f8f94gold/h|r  |cffffdb87' .. money(result.perHour) .. '/h|r' .. (result.missing > 0 and ' *' or '')
     t.gradeNote = (nextGrade and string.format('%s needs %d kills and %d min.  ', nextGrade.name, nextGrade.kills, nextGrade.minutes) or '')
-        .. (result.modelPerHour and string.format('Recorded %s/h, database loot %s/h.', money(result.recordedPerHour), money(result.modelPerHour))
-            or 'Recorded loot only (no database loot for these mobs).')
+        .. 'From what you recorded only.'
         .. (farm.recovered and '\n|cffffc470Recovered after a /reload or logout: not saved yet.|r' or '')
     local totals = R.DropTotals(farm.drop)
     t.stats = string.format('%s  •  %s h  •  %d kills (%.0f/h)  •  %d spawn point%s  •  %d corpses observed', farm.zone or '?', elapsed(farm.seconds),
@@ -1385,8 +1363,8 @@ function HUD.SummaryTexts(farm)
         .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
     -- The totals above are what you received; the listed items alone are valued apart.
     if (row.excludedCount or 0) > 0 then
-        t.money = t.money .. '\n|cff8f8f94Listed items ' .. money((row.loot or 0) * hours) .. '  (' .. row.excludedCount
-            .. ' removed from the list: in the totals, not in the estimate)|r'
+        t.money = t.money .. '\n|cff8f8f94Listed items ' .. money(row.listedValue or 0) .. '  (' .. row.excludedCount
+            .. ' removed from the list: still in the totals)|r'
     end
     -- Saved / this session / after saving (continued farm only).
     if base then
@@ -1470,12 +1448,17 @@ function HUD.SummaryTexts(farm)
         .. '  My drop chance: your own observed corpses, not the official rate' .. (small and '; under ' .. R.SMALL_SAMPLE .. ' observations it is a small sample.' or '.')
         .. (t.scope and ('\n' .. t.scope) or '')
         .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
-        .. (t.removedCount > 0 and ('\nRemoved items stay in your bags and in the raw statistics (pieces, observed corpses, kills); they are only left off this farm\'s list and estimate.'
+        .. ((function()
+            local list = {}
+            for _, m in ipairs(R.RemovedMobs and R.RemovedMobs(farm) or {}) do list[#list + 1] = m.name end
+            return #list > 0 and ('\nRemoved mobs: ' .. table.concat(list, ', ') .. ' (with their kills, loot, coins and XP; Restore on the Farms page).') or ''
+        end)())
+        .. (t.removedCount > 0 and ('\nRemoved items stay in your bags and in the raw statistics (pieces, observed corpses, kills); they are only left off this farm\'s list.'
             .. (base and ' The change is stored with Save changes; Discard keeps the saved list.' or '')) or '')
     if passive then
         t.note = t.note .. '\nOnly this location: its kills, corpse loot, active time and XP. Removing a mob or an item changes only this farm.'
     end
-    t.question = base and ('Add this session to "' .. base.name .. '"?') or passive and 'Save this location as a custom farm?' or 'Save this recording as a custom farm?'
+    t.question = base and ('Add this session to "' .. base.name .. '"?') or passive and 'Save this location as a farm?' or 'Save this recording as a farm?'
     t.save = base and 'Save changes' or passive and 'Save' or 'Save farm'
     return t, row
 end
@@ -1544,7 +1527,7 @@ function HUD:SummaryFrame()
     d.removedLabel = text(10, .58, .58, .6)
     d.removed = text(11)
     d.note = text(9, .58, .58, .6)
-    d.question = text(11); d.question:SetText('Save this recording as a custom farm?')
+    d.question = text(11); d.question:SetText('Save this recording as a farm?')
     d.save = flatButton(d, 'Save farm', 120, true)
     d.save:SetPoint('BOTTOMRIGHT', -14, 12)
     d.save:SetScript('OnClick', function() HUD:SummaryChoice(true) end)
@@ -1914,7 +1897,7 @@ function HUD:SummaryChoice(save)
                 out:AddMessage('|cffd9a06bNgcFarm|r: this session is already part of "' .. saved.name .. '" - nothing was added twice.')
             elseif farm.continues then
                 out:AddMessage('|cffd9a06bNgcFarm|r: the continued farm no longer exists; the session was saved as "' .. saved.name .. '".')
-            else out:AddMessage('|cffd9a06bNgcFarm|r: saved custom farm "' .. saved.name .. '".') end
+            else out:AddMessage('|cffd9a06bNgcFarm|r: saved farm "' .. saved.name .. '".') end
         end
     elseif farm.fromPassive then
         -- Cancel: nothing saved; the location can be chosen again (its source data never changed).
@@ -1928,7 +1911,7 @@ function HUD:SummaryChoice(save)
 end
 
 -- ---------------------------------------------------------------- Rec: new session or continue
--- Rec is the one place to start recording. Without a saved custom farm here it starts a new
+-- Rec is the one place to start recording. Without a saved farm here it starts a new
 -- recording at once (as before). With one (Recorder.Nearby: spawn points within 100 yd in the same
 -- instance, or only the zone map for a farm without positions) a small window asks: New session
 -- (a separate recording, saved as a new farm; the saved farms stay untouched), Continue farm
@@ -2068,7 +2051,7 @@ function HUD:CreateStartChoice()
     p.recent = flatButton(p, 'Save recent location', W - 20)
     p.recent:SetScript('OnClick', function() HUD:ChooseRecent() end)
     try(p.recent, 'SetMotionScriptsWhileDisabled', true)
-    tip(p.recent, 'Save recent location', function() return p.recentNote or 'Saves where you just farmed as a custom farm.' end)
+    tip(p.recent, 'Save recent location', function() return p.recentNote or 'Saves where you just farmed as a farm.' end)
     p.recentInfo = text(10, .92, .92, .92)
     p.recentSub = text(9, .58, .58, .6)
     -- Continue a saved farm here (only when there is one).
@@ -2167,8 +2150,8 @@ function HUD:RenderStartChoice()
     local continuing = #(p.list or {}) > 0
     local where = areas > 0 and 'here' or 'in this zone'
     if #rows == 0 then p.sub:SetText('|cffffc470The saved farm is no longer available.|r')
-    elseif #rows == 1 then p.sub:SetText('A saved custom farm is available ' .. where .. '.')
-    else p.sub:SetText(#rows .. ' saved custom farms are available ' .. where .. '.') end
+    elseif #rows == 1 then p.sub:SetText('A saved farm is available ' .. where .. '.')
+    else p.sub:SetText(#rows .. ' saved farms are available ' .. where .. '.') end
     local selected = p.selected and Rec.Get(p.selected)
     if p.notice and not selected then p.target:SetText('|cffffc470' .. p.notice .. '|r')
     elseif selected then p.target:SetText('Continue farm adds to: |cffffdb87' .. tostring(selected.name) .. '|r')
@@ -2176,7 +2159,7 @@ function HUD:RenderStartChoice()
     local place, detail = HUD.RecentTexts()
     local ready = Rec and Rec.Enabled() and not Rec.IsRecording() and not Rec.PendingDraft()
     p.recentReady = place ~= nil
-    p.recentNote = place and 'Saves this location as a custom farm. You can remove mobs and items first.' or detail
+    p.recentNote = place and 'Saves this location as a farm. You can remove mobs and items first.' or detail
     p.recentInfo:SetText(place and ('|cffececec' .. place .. '|r') or ('|cff8f8f94' .. tostring(detail) .. '|r'))
     p.recentSub:SetText(place and detail or '')
     local W, y = HUD.CHOICE_WIDTH, 10
@@ -2387,22 +2370,6 @@ function HUD.FarmRow()
         end
         return {REC_ICON .. ' |cffd9a06bNew farm|r  (recording)', string.format('%d kills this session', status.session)}
     end
-    -- A database farm: kills of its own NPCs this session, and your looted kills of them so far
-    -- (NgcFarmDB.observed, written live by farming sessions: the saved part plus this session).
-    local S = ns.Session
-    local farm = S and S.ActiveFarm and S.ActiveFarm()
-    if farm and not farm.custom then
-        local T, s = ns.Tracker, S.Current()
-        local this = T and T.SessionNPCKills and T.SessionNPCKills(s, farm.npcs) or 0
-        local all = T and T.SessionKills and T.SessionKills(s) or 0
-        local total = 0
-        for _, id in ipairs(farm.npcs or {}) do
-            local o = T and T.Observed and T.Observed(id)
-            total = total + (o and tonumber(o.kills) or 0)
-        end
-        return {string.format('This session: |cffececec%d farm kill%s|r%s', this, this == 1 and '' or 's', all > this and string.format('  |cff8f8f94(%d in all)|r', all) or ''),
-            string.format('Farm total: |cffffdb87%d looted kills|r  |cff8f8f94(your drop data)|r', total), nil, 'farm'}
-    end
     local draft = Rec and Rec.Enabled() and Rec.PendingDraft()
     if draft then
         local base = HUD.DraftBase(draft)
@@ -2417,7 +2384,7 @@ function HUD.ModeText(r)
     local context = r and r.context or (S and S.Context and S.Context()) or 'idle'
     if context == 'recording' then
         local status = ns.Recorder and ns.Recorder.KillStatus and ns.Recorder.KillStatus()
-        return REC_ICON .. ' |cffff5c5cRecording|r' .. (status and status.continues and status.farm and ('  |cff8f8f94' .. status.farm.name .. '|r') or '  |cff8f8f94new custom farm|r')
+        return REC_ICON .. ' |cffff5c5cRecording|r' .. (status and status.continues and status.farm and ('  |cff8f8f94' .. status.farm.name .. '|r') or '  |cff8f8f94new farm|r')
     elseif context == 'farm' then
         local farm = r and r.farm or (S and S.ActiveFarm and S.ActiveFarm())
         return '|cffd9a06bActive farm:|r ' .. tostring(farm and farm.name or '?')

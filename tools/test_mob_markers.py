@@ -76,28 +76,35 @@ class MobMarkersTest(unittest.TestCase):
             GameTooltipTextLeft2=GameTooltip:CreateFontString();GameTooltipTextLeft2:SetText('Level 10 Beast')
             Enum={TooltipDataType={Unit=2}}
             sessionRunning=true
-            ns.Session={IsRunning=function() return sessionRunning end}
+            -- 3.0: the active farm's mobs get the X (your own farm, by NPC id).
+            activeFarm={key='c1',name='Test farm',npcs={113,767,7458}}
+            ns.Session={IsRunning=function() return sessionRunning end,ActiveFarm=function() return activeFarm end}
             tooltipHooks=0
             TooltipDataProcessor={AddTooltipPostCall=function(kind,fn)
                 assert(kind==2);tooltipHooks=tooltipHooks+1;tooltipCallback=fn
             end}
         ''')
-        for folder, file in (('Data', 'SpotsExtra.lua'), ('UI', 'MobMarkers.lua')):
+        for folder, file in (('Data', 'NpcNames.lua'), ('UI', 'MobMarkers.lua')):
             self.lua.execute("assert(loadstring(...))('NgcFarm',ns)", (ROOT / folder / file).read_text(encoding='utf-8'))
         self.lua.execute("for _,f in ipairs(frames) do if f.events.PLAYER_LOGIN then markerEvents=f end end")
 
-    def test_all_database_creatures_match_by_id_not_name_or_selection(self):
+    def test_farm_creatures_match_by_id_not_name_or_selection(self):
         self.lua.execute('''
             ns.UI={panel={selected=113}}
-            for _,s in ipairs(ns.Spots) do
-                guids.mouseover='Creature-0-1-2-3-'..s.id..'-0001'
-                assert(ns.MobMarkers:MatchesUnit('mouseover'),s.name)
+            for _,id in ipairs(activeFarm.npcs) do
+                guids.mouseover='Creature-0-1-2-3-'..id..'-0001'
+                assert(ns.MobMarkers:MatchesUnit('mouseover'),id)
             end
-            for _,guid in ipairs({'Creature-0-1-2-3-999999-0001','Player-0-1-2-3-113-0001','invalid'}) do
+            for _,guid in ipairs({'Creature-0-1-2-3-999999-0001','Creature-0-1-2-3-30-0001','Player-0-1-2-3-113-0001','invalid'}) do
                 guids.mouseover=guid;assert(not ns.MobMarkers:MatchesUnit('mouseover'))
             end
             guids.mouseover=nil;assert(not ns.MobMarkers:MatchesUnit('mouseover'))
+            -- No active farm and no chosen farm: nothing is marked (no database farms any more).
+            activeFarm=nil
+            guids.mouseover='Creature-0-1-2-3-113-0001';assert(not ns.MobMarkers:MatchesUnit('mouseover'))
+            assert(ns.Spots==nil and ns.RouteData==nil)
         ''')
+
 
     def test_tooltip_adds_once_preserves_lines_and_cleans_reused_title(self):
         self.lua.execute('''

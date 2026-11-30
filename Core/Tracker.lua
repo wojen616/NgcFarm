@@ -1,14 +1,13 @@
 local _, ns = ...
 -- What really happens while you farm (needs a running session):
---  * coins looted (chat money messages) and which items came from Skinning,
---    so the session splits into Coins / Corpse loot / Skins;
---  * kills (each corpse once) and "busy" time (in combat, casting Skinning or
---    looting), giving your own kill rates for the rankings (calibration);
---  * per-NPC drop counts from the loot window, shown next to the Classic
---    baseline and optionally blended into the values (observed drop rates).
--- Saved in NgcFarmDB.calibration and NgcFarmDB.observed.
-local T = {K = 10, MIN_KILLS = 5, MIN_CALIBRATION = 20, MAX_SAMPLES = 30, SKIN_WINDOW = 2.5, PENDING_SECONDS = 15,
-    MIN_NEW_ITEM = 3, MAX_NPCS = 400}
+--  * coins looted (chat money messages);
+--  * kills (each corpse once) and "busy" time (in combat, casting Skinning or looting);
+--  * loot windows: which corpse each slot came from and whether the window was Skinning (right
+--    after a Skinning cast), so drop statistics never count a Skinning window as a corpse.
+-- 3.0: no kill-rate calibration and no drop data per NPC are written any more (they fed the removed
+-- farm rankings); NgcFarmDB.calibration went to the migration snapshot, NgcFarmDB.observed stays as
+-- it was (legacy data, read by nothing that values a farm).
+local T = {SKIN_WINDOW = 2.5}
 ns.Tracker = T
 
 local function call(fn, ...)
@@ -17,11 +16,9 @@ local function call(fn, ...)
     if ok then return a, b, c, d, e, f, g, h end
 end
 local function public(v) return not (type(issecretvalue) == 'function' and issecretvalue(v)) end
-local function number(v) return type(v) == 'number' and v == v and v ~= math.huge and v ~= -math.huge end
 local function now() return call(GetTime) or 0 end
 local function session() return ns.Session and ns.Session.Current and ns.Session.Current() end
 local function running() return ns.Session and ns.Session.IsRunning and ns.Session.IsRunning() end
-local function db() return type(NgcFarmDB) == 'table' and NgcFarmDB or nil end
 
 -- Money ---------------------------------------------------------------------
 local function amount(text, format, fallback)
@@ -55,23 +52,6 @@ function T.MoneyFromChat(message)
     return 0
 end
 
--- Skinning items ------------------------------------------------------------
--- Cloth for the Cloth farm type: Linen, Wool, Silk, Mageweave, Runecloth, Felcloth.
-T.CLOTH = {[2589] = true, [2592] = true, [4306] = true, [4338] = true, [14047] = true, [14256] = true}
-function T.IsClothItem(id) return T.CLOTH[id] == true end
-
-local skinItems
-function T.IsSkinItem(id)
-    if not skinItems then
-        skinItems = {[2934] = true}
-        for _, spot in ipairs(ns.Spots or {}) do for _, item in ipairs(spot.skin or {}) do skinItems[item.id] = true end end
-        for _, npc in pairs(ns.RouteData and ns.RouteData.npcs or {}) do
-            for _, item in ipairs(npc.skin or {}) do skinItems[item.id] = true end
-        end
-    end
-    return skinItems[id] == true
-end
-
 local skinningName
 local function isSkinning(spellID)
     if not public(spellID) then return false end
@@ -96,94 +76,7 @@ end
 function T.Resync() busy.since = (busy.combat or busy.cast or busy.loot) and now() or nil end
 function T.Busy() busyTick(); local s = session(); return s and s.busy or 0 end
 
--- Observed drops ------------------------------------------------------------
-local function observedStore()
-    local d = db()
-    if not d then return nil end
-    if type(d.observed) ~= 'table' then d.observed = {} end
-    return d.observed
-end
-
-function T.Observed(npc)
-    local store = type(NgcFarmDB) == 'table' and type(NgcFarmDB.observed) == 'table' and NgcFarmDB.observed
-    local o = store and store[npc]
-    return type(o) == 'table' and o or nil
-end
-
-local function observedEntry(npc)
-    local store = observedStore()
-    if not store or not npc then return nil end
-    local o = store[npc]
-    if type(o) ~= 'table' then
-        local count = 0
-        for _ in pairs(store) do count = count + 1 end
-        if count >= T.MAX_NPCS then return nil end
-        o = {kills = 0, skins = 0, copper = 0, loot = {}, skin = {}}
-        store[npc] = o
-    end
-    return o
-end
-
-function T.Reset(npc)
-    local store = observedStore()
-    if not store then return end
-    if npc then store[npc] = nil else NgcFarmDB.observed = {} end
-    if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
-end
-
--- "you 38% (34)": your own chance for this item from this NPC, or nil.
-function T.ObservedRate(npc, itemID, section)
-    local o = T.Observed(npc)
-    if not o then return nil end
-    local trials = section == 'skin' and o.skins or o.kills
-    if not number(trials) or trials <= 0 then return nil end
-    local hit = (section == 'skin' and o.skin or o.loot)[itemID]
-    local n, q = hit and hit[1] or 0, hit and hit[2] or 0
-    return n / trials, trials, n > 0 and q / n or nil
-end
-
--- A copy of an NPC's loot/skin table blended with your own drops (needs
--- MIN_KILLS kills or skins). chance' = (baseline * K + drops) / (K + kills);
--- items the baseline lacks join after MIN_NEW_ITEM drops.
-function T.Blend(npc, list, section)
-    local o = T.Observed(npc)
-    local trials = o and (section == 'skin' and o.skins or o.kills)
-    if not number(trials) or trials < T.MIN_KILLS then return list end
-    local hits, K, out, known = (section == 'skin' and o.skin or o.loot) or {}, T.K, {}, {}
-    for _, item in ipairs(list or {}) do
-        local hit = hits[item.id]
-        local n, q = hit and hit[1] or 0, hit and hit[2] or 0
-        local copy = {}
-        for k, v in pairs(item) do copy[k] = v end
-        copy.baseChance, copy.baseQuantity = item.chance, item.quantity
-        copy.chance = (item.chance * K + n) / (K + trials)
-        copy.quantity = (item.quantity * K + q) / (K + n)
-        copy.observed = {drops = n, trials = trials}
-        out[#out + 1] = copy
-        known[item.id] = true
-    end
-    for id, hit in pairs(hits) do
-        if not known[id] and number(hit[1]) and hit[1] >= T.MIN_NEW_ITEM then
-            local info = C_Item and C_Item.GetItemInfo or GetItemInfo
-            local name, _, quality = call(info, id)
-            out[#out + 1] = {id = id, name = public(name) and name or ('Item ' .. id), quality = public(quality) and quality or nil,
-                chance = hit[1] / (K + trials), quantity = hit[2] / hit[1], baseChance = 0, baseQuantity = 0,
-                observed = {drops = hit[1], trials = trials}, observedOnly = true}
-        end
-    end
-    table.sort(out, function(a, b) return a.chance * a.quantity > b.chance * b.quantity end)
-    return out
-end
-
--- Calibration ----------------------------------------------------------------
-local function samples()
-    local d = db()
-    if not d then return {} end
-    if type(d.calibration) ~= 'table' then d.calibration = {} end
-    if type(d.calibration.samples) ~= 'table' then d.calibration.samples = {} end
-    return d.calibration.samples
-end
-
+-- Kills -----------------------------------------------------------------------
 local killed = {}        -- GUID -> GetTime once counted as a kill (loot window or nameplate death)
 local combatEndedAt      -- GetTime when you last left combat (see T.Fighting)
 
@@ -347,62 +240,9 @@ function T.PassiveKill(s, guid, npc, name)
     end
 end
 
-function T.AddSample(s, report)
-    local kills = report and number(report.kills) and report.kills or T.SessionKills(s)
-    if type(s) ~= 'table' or not number(kills) or kills < T.MIN_KILLS then return nil end
-    local list = samples()
-    local sample = {mode = s.mode, kills = kills, seconds = math.floor((report and report.elapsed or 0) + .5),
-        busy = math.floor((s.busy or 0) + .5), at = call(time) or 0}
-    if sample.seconds < 60 then return nil end
-    list[#list + 1] = sample
-    while #list > T.MAX_SAMPLES do table.remove(list, 1) end
-    if ns.Routes and ns.Routes.ClearCache then ns.Routes.ClearCache() end
-    return sample
-end
-
--- base: kills per hour of busy time (the route model adds travel itself);
--- single: kills per hour of Single Mob sessions (includes looking for mobs).
-function T.Calibration()
-    local kills, busyTime, singleKills, singleTime, count = 0, 0, 0, 0, 0
-    for _, s in ipairs(samples()) do
-        if type(s) == 'table' and number(s.kills) and number(s.seconds) and s.seconds > 0 then
-            count = count + 1
-            if number(s.busy) and s.busy > 0 then kills = kills + s.kills; busyTime = busyTime + s.busy end
-            if s.mode == 'single' then singleKills = singleKills + s.kills; singleTime = singleTime + s.seconds end
-        end
-    end
-    local clamp = function(v) return math.max(1, math.min(1000, v)) end
-    return {sessions = count, kills = kills,
-        base = kills >= T.MIN_CALIBRATION and busyTime > 0 and clamp(kills * 3600 / busyTime) or nil,
-        single = singleKills >= T.MIN_CALIBRATION and clamp(singleKills * 3600 / singleTime) or nil}
-end
-
--- Kill rate the rankings use: your measured one when "Use my kill rate" is on
--- and enough data exists, otherwise the number typed in the window.
-function T.KillsPerHour(mode)
-    local d = db() or {}
-    local typed = tonumber(d.killsPerHour) or 60
-    if d.useMeasuredKPH ~= true then return typed, false end
-    local c = T.Calibration()
-    local measured = mode == 'single' and (c.single or c.base) or c.base
-    if measured then return math.floor(measured + .5), true end
-    return typed, false
-end
-
 -- Loot window ----------------------------------------------------------------
 local seen = {}          -- corpse GUID -> true once opened
 local lastSkinCast = -math.huge
-local pending = {}       -- itemID -> {skin = n, loot = n, t = time}
-
-function T.SourceOf(itemID, count)
-    local p = pending[itemID]
-    if p and now() - p.t <= T.PENDING_SECONDS then
-        count = count or 1
-        if p.skin > 0 then p.skin = math.max(0, p.skin - count); return 'skin' end
-        if p.loot > 0 then p.loot = math.max(0, p.loot - count); return 'loot' end
-    end
-    return T.IsSkinItem(itemID) and 'skin' or 'loot'
-end
 
 local function itemID(slot)
     local link = call(GetLootSlotLink, slot)
@@ -462,19 +302,14 @@ function T:OnLoot()
             end
         end
     end
-    local skinned, old = {}, {}
+    local old = {}
     for guid, npc in pairs(corpses) do
         local hidden = guid:find('^t:') ~= nil
         local skin = skinCast or (not hidden and seen[guid] ~= nil)
         local newKill = (hidden and not skin) or (not hidden and not seen[guid])
-        skinned[guid] = skin
         -- A corpse of an earlier session (see T.OldCorpse): no kill, no drop observation here.
         old[guid] = not hidden and T.OldCorpse(guid, s.startedMark) or nil
-        -- Drop observations per NPC (NgcFarmDB.observed) come from farming sessions only, never
-        -- from passive tracking.
-        local o = not s.passive and not old[guid] and observedEntry(npc) or nil
         if newKill and not old[guid] then
-            if o then o.kills = o.kills + 1 end
             if hidden then
                 s.kills = (s.kills or 0) + 1
                 s.hiddenLoot = (s.hiddenLoot or 0) + 1
@@ -485,14 +320,9 @@ function T:OnLoot()
                 if s.passive and ns.Passive then ns.Passive.Kill(s, guid, npc) end
             end
         end
-        if skin then
-            s.skins = (s.skins or 0) + 1
-            if o then o.skins = o.skins + 1 end
-        end
+        if skin then s.skins = (s.skins or 0) + 1 end
         if not hidden then remember(seen, guid) end
     end
-    local t = now()
-    local counted = {}
     -- Passive locations (2.19): each corpse's window once - loot (alone), group, or Skinning (only
     -- right after a Skinning cast; opening a corpse again adds nothing). Corpses of an earlier
     -- session and hidden sources are not observations (their items stay without a source).
@@ -509,29 +339,6 @@ function T:OnLoot()
         end
         for guid, c in pairs(by) do P.Observe(s, guid, corpses[guid], c.items, c.coins, skinCast and 'skin' or (group and 'group' or 'loot')) end
         if hiddenWindow then P.Hidden(s) end
-    end
-    for _, slot in ipairs(slots) do
-        local npc = slot.guid and corpses[slot.guid]
-        local skin = slot.guid and skinned[slot.guid] or skinCast
-        if slot.id then
-            local p = pending[slot.id]
-            if not p or t - p.t > T.PENDING_SECONDS then p = {skin = 0, loot = 0}; pending[slot.id] = p end
-            p.t = t
-            p[skin and 'skin' or 'loot'] = p[skin and 'skin' or 'loot'] + slot.quantity
-        end
-        local o = npc and not s.passive and not old[slot.guid] and T.Observed(npc)
-        if o then
-            if slot.money then
-                if not skin then o.copper = (o.copper or 0) + slot.quantity end
-            elseif slot.id then
-                local hits = skin and o.skin or o.loot
-                local key = slot.guid .. ':' .. slot.id
-                local h = hits[slot.id] or {0, 0}
-                if not counted[key] then h[1] = h[1] + 1; counted[key] = true end -- one drop per corpse
-                h[2] = h[2] + slot.quantity
-                hits[slot.id] = h
-            end
-        end
     end
 end
 
@@ -612,7 +419,7 @@ end)
 
 -- Test hooks.
 T._events = events
-function T._Reset() seen, pending, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt, combatEndedAt = {}, {}, -math.huge, {}, {}, {}, {}, nil; busy = {combat = false, cast = false, loot = false} end
+function T._Reset() seen, lastSkinCast, killed, deadUnits, engaged, engageCheckedAt, combatEndedAt = {}, -math.huge, {}, {}, {}, {}, nil; busy = {combat = false, cast = false, loot = false} end
 function T._seen() return seen end
 function T._SkinCast(t) lastSkinCast = t or now() end
 -- A loot window opened right now follows a Skinning cast (it is Skinning, not corpse loot).

@@ -1,12 +1,11 @@
 local _, ns = ...
--- EXPERIMENTAL: record your own farm (Options -> Experimental shows a Rec button
--- in the session window). While recording (and the session runs): every looted
--- mob (NPC id/name and where you stood, each corpse once - Skinning the same
--- corpse is not a second kill), your path, and the loot, coins and XP gained.
--- Stop saves a custom farm: spawn points (kills merged within SPAWN_MERGE yards),
--- kill rate, recorded gold/h and the gold/h the database loot tables predict
--- for the same mobs. The sample is graded gold / silver / bronze / poor by kills
--- and recorded time; the better the sample, the more the estimate trusts it.
+-- Your farms (3.0: the one kind of farm; stored in NgcFarmDB.customFarms, shown as "Farm").
+-- Rec in the session window records: every looted mob (NPC id/name and where you stood, each
+-- corpse once - Skinning the same corpse is not a second kill), your path, and the loot, coins and
+-- XP gained. Stop opens the summary; Save stores the farm: spawn points (kills merged within
+-- SPAWN_MERGE yards), kill rate and what you really collected. The sample is graded gold / silver /
+-- bronze / poor by your own kills and recorded time. Nothing is modelled: no drop table, no
+-- expected loot, only what you recorded (and a farm made from passive activity, Passive.lua).
 --
 -- 2.12: a saved farm can be continued (Continue recording in the session window when you
 -- stand in it again, or on its details page). The new session is a separate increment
@@ -25,19 +24,20 @@ local _, ns = ...
 -- A draft (an unsaved recording) keeps its changes apart in excludeAdd / excludeDel and they
 -- reach the farm only on Save / Save changes; Discard leaves the saved farm as it was.
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15, SCHEMA = 3, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    SPAWN_MERGE = 15, SCHEMA = 4, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades, best first: the one source of the thresholds (grade, HUD, SAMPLE card, next grade,
 -- summaries, the notice, tooltips). Kills (qualifying kills) AND recorded minutes are both needed; a
--- value equal to a threshold counts. weight = trust in the recording. The last one (Poor) is the
--- starting grade below Bronze. The grade is never stored: saved farms are graded from their saved
--- kills and time each time, so changing a threshold regrades them all (2.20: lower thresholds).
+-- value equal to a threshold counts. Only your own recorded kills and time count (an imported farm's
+-- numbers are kept apart in farm.legacy). The last one (Poor) is the starting grade below Bronze. The
+-- grade is never stored: saved farms are graded from their saved kills and time each time, so
+-- changing a threshold regrades them all (2.20: lower thresholds).
 R.GRADES = {
-    {key = 'gold', name = 'Gold', kills = 200, minutes = 30, weight = .85},
-    {key = 'silver', name = 'Silver', kills = 75, minutes = 15, weight = .65},
-    {key = 'bronze', name = 'Bronze', kills = 20, minutes = 5, weight = .45},
-    {key = 'poor', name = 'Poor', kills = 0, minutes = 0, weight = .25},
+    {key = 'gold', name = 'Gold', kills = 200, minutes = 30},
+    {key = 'silver', name = 'Silver', kills = 75, minutes = 15},
+    {key = 'bronze', name = 'Bronze', kills = 20, minutes = 5},
+    {key = 'poor', name = 'Poor', kills = 0, minutes = 0},
 }
 
 local function call(fn, ...)
@@ -48,7 +48,8 @@ end
 local function public(v) return not (type(issecretvalue) == 'function' and issecretvalue(v)) end
 local function round(v) return math.floor(v * 10 + .5) / 10 end
 
-function R.Enabled() return type(NgcFarmDB) == 'table' and NgcFarmDB.recording == true end
+-- 3.0: recording is how farms are made, always available (the Experimental switch is gone).
+function R.Enabled() return type(NgcFarmDB) == 'table' end
 
 local function nextID()
     local id = tonumber(NgcFarmDB.customNextID) or 1
@@ -60,6 +61,7 @@ end
 -- kills (killCount = the recorded kill list); loot observations did not exist, so it gets
 -- no drop statistics (unknown) until a continued session collects them.
 -- Schema 3: excluded is checked (item ids and times only); farms without it have no exclusions.
+-- Schema 4 (3.0): nothing removed; an imported farm keeps its numbers in farm.legacy (Migrate.lua).
 local function cleanExcluded(t)
     local out
     for id, v in pairs(type(t) == 'table' and t or {}) do
@@ -78,6 +80,7 @@ function R.Upgrade(f)
     if f.id == nil then f.id = nextID() end
     if f.killCount == nil then f.killCount = #(type(f.kills) == 'table' and f.kills or {}) end
     f.excluded = cleanExcluded(f.excluded)
+    if ns.Migrate and ns.Migrate.SetAsideImported then ns.Migrate.SetAsideImported(f) end
     f.schema = R.SCHEMA
     return f
 end
@@ -508,18 +511,20 @@ function R:Sample()
     end
 end
 
--- Spot names by NPC id (built once, again when the spot list changes size).
-local spotNames, spotNamesCount
+-- A mob's name by NPC id when the client does not give it: a name seen this login (MobMarkers),
+-- the names kept in Data/NpcNames.lua, or the name a saved farm has for it. nil when unknown.
 local function npcName(id)
-    local spots = ns.Spots or {}
-    if not spotNames or spotNamesCount ~= #spots then
-        spotNames, spotNamesCount = {}, #spots
-        for _, spot in ipairs(spots) do if spot.id ~= nil and spotNames[spot.id] == nil then spotNames[spot.id] = spot.name end end
+    if type(id) ~= 'number' then return nil end
+    local M = ns.MobMarkers
+    local seen = M and M.LearnedName and M:LearnedName(id)
+    if seen then return seen end
+    local names = ns.NpcNames
+    if type(names) == 'table' and type(names[id]) == 'string' then return names[id] end
+    for _, f in ipairs(type(NgcFarmDB) == 'table' and type(NgcFarmDB.customFarms) == 'table' and NgcFarmDB.customFarms or {}) do
+        for _, n in ipairs(type(f) == 'table' and type(f.npcs) == 'table' and f.npcs or {}) do
+            if n.id == id and type(n.name) == 'string' and n.name ~= '?' and n.name ~= '' then return n.name end
+        end
     end
-    local name = spotNames[id]
-    if name ~= nil then return name end
-    local npc = ns.RouteData and ns.RouteData.npcs and ns.RouteData.npcs[id]
-    return npc and npc.name
 end
 R.NPCName = npcName
 
@@ -838,7 +843,7 @@ end
 function R.FarmName(rec, farms, stamp)
     local first = rec.kills[1] and rec.kills[1].name
     if type(first) ~= 'string' or first == '' or first == '?' then
-        return (rec.zone or 'Custom farm') .. ' ' .. tostring(stamp)
+        return (rec.zone or 'Farm') .. ' ' .. tostring(stamp)
     end
     local taken = {}
     for _, f in ipairs(farms or {}) do taken[f.name] = true end
@@ -1001,8 +1006,7 @@ local function npcNameOf(farm, key)
     for _, list in ipairs({farm and farm.npcs or {}, farm and farm.seen or {}}) do
         for _, n in ipairs(list) do if (n.id ~= 0 and n.id or n.name) == key then return n.name end end
     end
-    local npc = type(key) == 'number' and ns.RouteData and ns.RouteData.npcs and ns.RouteData.npcs[key]
-    return npc and npc.name or tostring(key)
+    return type(key) == 'number' and npcName(key) or tostring(key)
 end
 
 -- "My drop chance" of one item (save window and details page): the text for the row, the second line and tooltip lines.
@@ -1187,6 +1191,12 @@ function R.Merged(base, delta)
     out.mergedSessions = merged
     out.recentGUIDs = R.RecentGUIDs(delta.recentGUIDs, base.recentGUIDs)
     out.excluded = applyExclusions(base.excluded, delta)          -- the save window's changes to the list
+    -- Mobs taken out (restorable): the farm's and the ones taken out of this session in its summary.
+    if base.removedMobs or delta.removedMobs then
+        local list = {}
+        for _, src in ipairs({base.removedMobs or {}, delta.removedMobs or {}}) do for _, m in ipairs(src) do list[#list + 1] = m end end
+        out.removedMobs = list
+    end
     out.excludeAdd, out.excludeDel = nil, nil
     out.schema = R.SCHEMA
     return out
@@ -1243,10 +1253,10 @@ function R.Commit(farm, name)
     farm.schema = R.SCHEMA
     farms[#farms + 1] = farm
     -- No limit and nothing deleted automatically: past WARN_FARMS only a reminder that every farm
-    -- is loaded at login and /reload (delete the ones you do not need on the Custom tab).
+    -- is loaded at login and /reload (delete the ones you do not need on the Farms page).
     if #farms > R.WARN_FARMS and DEFAULT_CHAT_FRAME then
         local _, bytes = R.StoreStats()
-        DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06bNgcFarm|r: %d custom farms saved (about %s). Many farms make login and /reload slower; delete the ones you do not need on the Custom tab.')
+        DEFAULT_CHAT_FRAME:AddMessage(('|cffd9a06bNgcFarm|r: %d farms saved (about %s). Many farms make login and /reload slower; delete the ones you do not need on the Farms page.')
             :format(#farms, R.SizeText(bytes)))
     end
     return farm
@@ -1298,11 +1308,14 @@ function R.SaveDraft(farm, name)
     return saved, how
 end
 
--- Take one mob out of a recorded farm (from the summary before saving or from the
--- Custom tab later): its kills, spawn points and sightings go, and its share of the
--- loot, coins and XP. Loot is shared by the database drop tables (an item goes to the
--- mobs that can drop it, in proportion to kills x expected drops); items no table
--- knows, coins and XP by kills. key: NPC id, or the name for unknown mobs.
+-- Take one mob out of a farm (from its summary before saving, or from the Farms page later): its
+-- kills, kill positions, spawn points and sightings, its loot observations, and what it brought in:
+-- exactly per corpse when the loot was recorded per corpse (mobLoot), otherwise the pieces its
+-- observed corpses had (drop counts), otherwise its share of the kills (farms recorded before loot
+-- was kept per corpse). Coins: exact, or by kills; XP by kills. No drop table is ever used.
+-- Everything taken out is kept in farm.removedMobs, so Restore puts back exactly the same numbers.
+-- The K counts per NPC (Kills.lua) and other farms are never touched.
+-- key: NPC id, or the name for unknown mobs.
 local function npcKey(n) return n.id and n.id ~= 0 and n.id or n.name end
 function R.RemoveNPC(farm, key)
     if type(farm) ~= 'table' or key == nil then return false end
@@ -1319,65 +1332,147 @@ function R.RemoveNPC(farm, key)
     end
     for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
     if removed == 0 and not listed then return false end
-    if farm.killCount then total = math.max(total, farm.killCount); farm.killCount = math.max(0, farm.killCount - removed) end
+    local taken = {key = key, at = call(time) or 0, kills = {}, npcs = {}, seen = {}, spawns = {}, items = {},
+        coins = 0, xp = 0, killCount = 0, sightings = 0}
+    if farm.killCount then
+        total = math.max(total, farm.killCount)
+        local before = farm.killCount
+        farm.killCount = math.max(0, farm.killCount - removed)
+        taken.killCount = before - farm.killCount
+    end
+    local share = total > 0 and math.min(1, removed / total) or 0
+    -- Its observations go too (kept for Restore).
     local drop = farm.drop
-    if type(drop) == 'table' then                                -- its observations go too
+    if type(drop) == 'table' then
+        taken.drop = {kills = drop.kills and drop.kills[key], loot = {}, skin = {}}
         if drop.kills then drop.kills[key] = nil end
-        for _, section in ipairs({drop.loot, drop.skin}) do
+        for _, name in ipairs({'loot', 'skin'}) do
+            local section = drop[name]
             if type(section) == 'table' then
-                if section.obs then section.obs[key] = nil end
-                if section.empty then section.empty[key] = nil end
-                if section.hits then section.hits[key] = nil end
+                for _, field in ipairs({'obs', 'empty', 'hits'}) do
+                    if type(section[field]) == 'table' then taken.drop[name][field] = section[field][key]; section[field][key] = nil end
+                end
             end
         end
+    end
+    local function take(itemID, n)
+        local have = farm.items and farm.items[itemID] or 0
+        n = math.min(have, n or 0)
+        if n <= 0 then return end
+        local left = have - n
+        if left < .05 then n, left = have, nil end
+        farm.items[itemID] = left
+        taken.items[itemID] = (taken.items[itemID] or 0) + n
     end
     local exact = type(farm.mobLoot) == 'table' and farm.mobLoot[key]
     if exact then
-        -- Loot recorded per corpse: take exactly what this mob dropped.
-        for itemID, n in pairs(exact.items or {}) do
-            local left = (farm.items and farm.items[itemID] or 0) - n
-            if farm.items then farm.items[itemID] = left >= .05 and left or nil end
-        end
-        farm.coins = math.max(0, (farm.coins or 0) - (exact.coins or 0))
-        if total > 0 then farm.xp = math.floor((farm.xp or 0) * (1 - removed / total) + .5) end
+        -- Loot recorded per corpse: exactly what this mob dropped.
+        for itemID, n in pairs(exact.items or {}) do take(itemID, n) end
+        local c = math.min(farm.coins or 0, exact.coins or 0)
+        farm.coins, taken.coins = (farm.coins or 0) - c, c
+        taken.mobLoot = exact
         farm.mobLoot[key] = nil
     elseif removed > 0 and total > 0 then
-        local counts = {}
-        for _, k in ipairs(kills) do local kk = npcKey(k); counts[kk] = (counts[kk] or 0) + 1 end
-        local drops = {}
-        for kk in pairs(counts) do drops[kk] = ns.Routes and ns.Routes.NpcDrops and ns.Routes.NpcDrops(kk) or nil end
-        for itemID, count in pairs(farm.items or {}) do
-            local all, mine = 0, 0
-            for kk, n in pairs(counts) do
-                local w = n * (drops[kk] and drops[kk][itemID] or 0)
-                all = all + w
-                if kk == key then mine = w end
-            end
-            local share = all > 0 and mine / all or removed / total
-            local left = math.floor(count * (1 - share) * 100 + .5) / 100
-            farm.items[itemID] = left >= .05 and left or nil
+        local observed = false
+        for _, name in ipairs({'loot', 'skin'}) do
+            local hits = taken.drop and taken.drop[name].hits
+            for itemID, h in pairs(type(hits) == 'table' and hits or {}) do observed = true; take(itemID, h[2] or 0) end
         end
-        local keep = 1 - removed / total
-        farm.coins = math.floor((farm.coins or 0) * keep + .5)
-        farm.xp = math.floor((farm.xp or 0) * keep + .5)
+        if not observed then
+            local ids = {}
+            for itemID in pairs(farm.items or {}) do ids[#ids + 1] = itemID end
+            for _, itemID in ipairs(ids) do take(itemID, math.floor(farm.items[itemID] * share * 100 + .5) / 100) end
+        end
+        local c = math.floor((farm.coins or 0) * share + .5)
+        farm.coins, taken.coins = (farm.coins or 0) - c, c
     end
-    local function without(list)
-        local out = {}
-        for _, n in ipairs(list or {}) do if npcKey(n) ~= key then out[#out + 1] = n end end
-        return out
+    if removed > 0 and total > 0 then
+        local x = math.floor((farm.xp or 0) * share + .5)
+        farm.xp, taken.xp = (farm.xp or 0) - x, x
     end
     for _, n in ipairs(farm.seen or {}) do
-        if npcKey(n) == key then farm.sightingCount = math.max(0, (farm.sightingCount or 0) - (n.count or 0)) end
+        if npcKey(n) == key then taken.sightings = taken.sightings + (n.count or 0) end
     end
+    farm.sightingCount = math.max(0, (farm.sightingCount or 0) - taken.sightings)
     local name
     for _, list in ipairs({kills, farm.npcs or {}, farm.seen or {}}) do
         for _, n in ipairs(list) do if not name and npcKey(n) == key then name = n.name end end
     end
-    farm.kills, farm.npcs, farm.seen, farm.spawns = without(farm.kills), without(farm.npcs), without(farm.seen), without(farm.spawns)
-    farm.removedNPCs = farm.removedNPCs or {}
-    farm.removedNPCs[#farm.removedNPCs + 1] = name or tostring(key)
+    local function split(list, out)
+        local rest = {}
+        for _, n in ipairs(list or {}) do if npcKey(n) == key then out[#out + 1] = n else rest[#rest + 1] = n end end
+        return rest
+    end
+    farm.kills, farm.npcs = split(farm.kills, taken.kills), split(farm.npcs, taken.npcs)
+    farm.seen, farm.spawns = split(farm.seen, taken.seen), split(farm.spawns, taken.spawns)
+    taken.name = name or tostring(key)
+    farm.removedMobs = type(farm.removedMobs) == 'table' and farm.removedMobs or {}
+    farm.removedMobs[#farm.removedMobs + 1] = taken
     if farm.id then changed() end                              -- a stored farm: lists and map redraw
     return true
+end
+
+-- Mobs taken out that can be put back: {{key, name, kills}} (one entry per mob, oldest first).
+function R.RemovedMobs(farm)
+    local out, byKey = {}, {}
+    for _, t in ipairs(type(farm) == 'table' and type(farm.removedMobs) == 'table' and farm.removedMobs or {}) do
+        if type(t) == 'table' and t.key ~= nil then
+            local e = byKey[t.key]
+            if not e then e = {key = t.key, name = t.name or tostring(t.key), kills = 0}; byKey[t.key] = e; out[#out + 1] = e end
+            e.kills = e.kills + (t.killCount or #(t.kills or {}))
+        end
+    end
+    return out
+end
+
+-- Restore: put a mob taken out back with exactly what was taken out (every removal of that mob).
+function R.RestoreNPC(farm, key)
+    if type(farm) ~= 'table' or type(farm.removedMobs) ~= 'table' or key == nil then return false end
+    local found = false
+    for i = #farm.removedMobs, 1, -1 do
+        local t = farm.removedMobs[i]
+        if type(t) == 'table' and t.key == key then
+            found = true
+            table.remove(farm.removedMobs, i)
+            if farm.killCount or (t.killCount or 0) > 0 then farm.killCount = (farm.killCount or 0) + (t.killCount or 0) end
+            farm.kills = farm.kills or {}
+            for _, k in ipairs(t.kills or {}) do farm.kills[#farm.kills + 1] = k end
+            while #farm.kills > R.MAX_STORED_KILLS do table.remove(farm.kills, 1) end
+            farm.npcs = mergeNpcList(farm.npcs, t.npcs)
+            farm.seen = mergeNpcList(farm.seen, t.seen)
+            -- Points with a position merge as usual; any without one are kept as they were.
+            local spawns = R.MergeSpawns(farm.spawns, t.spawns)
+            for _, src in ipairs({farm.spawns or {}, t.spawns or {}}) do
+                for _, p in ipairs(src) do if type(p) == 'table' and not p.x then spawns[#spawns + 1] = p end end
+            end
+            farm.spawns = spawns
+            farm.items = addCounts(farm.items, t.items)
+            farm.coins = (farm.coins or 0) + (t.coins or 0)
+            farm.xp = (farm.xp or 0) + (t.xp or 0)
+            farm.sightingCount = (farm.sightingCount or 0) + (t.sightings or 0)
+            if t.mobLoot then farm.mobLoot = mergeMobLoot(farm.mobLoot, {[key] = t.mobLoot}) end
+            if t.drop then
+                local d = farm.drop
+                if type(d) ~= 'table' then
+                    d = {v = 1, since = t.at, kills = {}, loot = {obs = {}, empty = {}, hits = {}}, skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}
+                    farm.drop = d
+                end
+                if t.drop.kills then d.kills = d.kills or {}; d.kills[key] = (d.kills[key] or 0) + t.drop.kills end
+                for _, name in ipairs({'loot', 'skin'}) do
+                    local src, dst = t.drop[name], d[name]
+                    if type(src) == 'table' and type(dst) == 'table' then
+                        for _, field in ipairs({'obs', 'empty'}) do
+                            if src[field] then dst[field] = dst[field] or {}; dst[field][key] = (dst[field][key] or 0) + src[field] end
+                        end
+                        if src.hits then dst.hits = mergeHits(dst.hits, {[key] = src.hits}) end
+                    end
+                end
+            end
+        end
+    end
+    if #farm.removedMobs == 0 then farm.removedMobs = nil end
+    if found and farm.id then changed() end
+    return found
 end
 
 -- Export / import of custom farms as a text code to paste (guild, friends).
@@ -1542,6 +1637,9 @@ function R.Import(text)
         removedNPCs = list(data.removedNPCs, 50, str), excluded = cleanExcluded(data.excluded)}
     if #farm.kills == 0 and #farm.spawns == 0 then return nil, 'The code has no kills or spawn points.' end
     farm.killCount = math.max(#farm.kills, num(data.killCount, 0, 1e7) or 0)
+    -- 3.0: the numbers came with someone else's code: kept in farm.legacy (shown, never a sample or
+    -- a drop chance). The farm's own sample starts at zero; its mobs and map points define it.
+    if ns.Migrate and ns.Migrate.SetAsideImported then ns.Migrate.SetAsideImported(farm, call(time)) end
     local taken = {}
     for _, f in ipairs(store() or {}) do taken[f.name] = true end
     local base, n = farm.name, 1
@@ -1613,53 +1711,59 @@ function R.CheckGrade()
     return grade
 end
 
--- A list/detail row for the UI, valued with current prices (loot per hour).
+-- A list/detail row for the UI: what the farm really brought in, valued with current prices.
+-- 3.0: no model and no estimate from drop tables - only the recorded items, coins, kills and time.
+--   lootValue    every item received (the items list, whether listed or not) at current prices
+--   listedValue  the items still on the farm's list (an item taken off the list is only hidden:
+--                lootValue, the pieces and the drop statistics keep it)
+--   total        coins + lootValue;  perHour = total / recorded hours
+--   missing      items without a price (never valued as 0: the totals are marked incomplete)
 function R.Evaluate(farm, options)
     options = options or {}
-    local hours = math.max(farm.seconds or 0, 60) / 3600
-    local row = {custom = farm, mode = 'ultimate', eligible = true, members = {}, details = {},
-        spot = {id = 'c' .. farm.id, name = farm.name, zone = farm.zone or '?', x = 0, y = 0},
-        loot = 0, skin = 0, vendor = 0, auction = 0, missing = 0, stale = 0,
-        -- Items taken off the list: listed apart (hidden), left out of loot / the estimate;
-        -- allLoot keeps every item received (what the recording really brought in).
-        hidden = {}, allLoot = 0, hiddenLoot = 0}
+    local seconds = farm.seconds or 0
+    local hours = math.max(seconds, 60) / 3600
+    local row = {custom = farm, eligible = true, members = {}, details = {}, hidden = {},
+        spot = {id = 'c' .. tostring(farm.id), name = farm.name, zone = farm.zone or '?', x = 0, y = 0},
+        hours = hours, lootValue = 0, listedValue = 0, hiddenValue = 0, vendor = 0, auction = 0,
+        missing = 0, listedMissing = 0, stale = 0, itemCount = 0}
     local excluded = R.Excluded(farm)
+    local info = C_Item and C_Item.GetItemInfo or GetItemInfo
     for itemID, count in pairs(farm.items or {}) do
         local q = ns.Prices.Quote(itemID, 1, nil, options.fee or .05)
         local price = q and q.total
         if options.vendorOnly then price = q and q.vendorUnit end
         local route = options.vendorOnly and 'vendor' or q and q.route
-        local perHour = count / hours
-        local info = C_Item and C_Item.GetItemInfo or GetItemInfo
         local name, _, quality = call(info, itemID)
-        local d = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = quality},
-            section = 'loot', price = price, route = route, quote = q, expectedQuantity = perHour,
+        local value = price and price * count or nil
+        local d = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = public(quality) and quality or nil},
+            section = 'loot', price = price, route = route, quote = q, count = count, value = value,
+            perHour = value and value / hours or nil,
             stale = q and route == 'auction' and type(q.marketMeta) == 'table' and q.marketMeta.stale or false}
-        if price then d.expected = price * perHour; row.allLoot = row.allLoot + d.expected end
+        row.itemCount = row.itemCount + count
+        if value then row.lootValue = row.lootValue + value else row.missing = row.missing + 1 end
+        if d.stale then row.stale = row.stale + 1 end
         if excluded[itemID] then
             d.excluded = true
             row.hidden[#row.hidden + 1] = d
-            if price then row.hiddenLoot = row.hiddenLoot + d.expected end
+            if value then row.hiddenValue = row.hiddenValue + value end
         else
-            if price then
-                row.loot = row.loot + d.expected
-                row[route] = (row[route] or 0) + d.expected
-            else row.missing = row.missing + 1 end
-            if d.stale then row.stale = row.stale + 1 end
+            if value then
+                row.listedValue = row.listedValue + value
+                row[route] = (row[route] or 0) + value
+            else row.listedMissing = row.listedMissing + 1 end
             row.details[#row.details + 1] = d
         end
     end
     -- Excluded items with no pieces left (their mob was removed): still listed, to bring back.
     for itemID in pairs(excluded) do
         if not (farm.items and farm.items[itemID]) then
-            local info = C_Item and C_Item.GetItemInfo or GetItemInfo
             local name, _, quality = call(info, itemID)
-            row.hidden[#row.hidden + 1] = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = quality},
-                section = 'loot', expectedQuantity = 0, excluded = true}
+            row.hidden[#row.hidden + 1] = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = public(quality) and quality or nil},
+                section = 'loot', count = 0, excluded = true}
         end
     end
     local function byValue(a, b)
-        local ea, eb = a.expected or -1, b.expected or -1
+        local ea, eb = a.value or -1, b.value or -1
         if ea ~= eb then return ea > eb end
         return a.item.id < b.item.id
     end
@@ -1672,47 +1776,97 @@ function R.Evaluate(farm, options)
     for _, n in ipairs(farm.npcs or {}) do
         local key = n.id ~= 0 and n.id or n.name
         listed[key] = true
-        row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = n.count, kills = n.count,
-            seen = seenBy[key], spot = {id = n.id, name = n.name}}
+        row.members[#row.members + 1] = {id = n.id, name = n.name, kills = n.count or 0, seen = seenBy[key], spot = {id = n.id, name = n.name}}
     end
     -- Mobs that were around but not killed.
     for _, n in ipairs(farm.seen or {}) do
         local key = n.id ~= 0 and n.id or n.name
         if not listed[key] then
-            row.members[#row.members + 1] = {id = n.id, name = n.name, locationCount = 0, kills = 0, seen = n.count,
-                spot = {id = n.id, name = n.name}}
+            row.members[#row.members + 1] = {id = n.id, name = n.name, kills = 0, seen = n.count, spot = {id = n.id, name = n.name}}
         end
     end
     row.seenCount = farm.sightingCount or #(farm.sightings or {})
-    local distance = farm.walked or R.PathLength(farm.path)
+    row.coins = farm.coins or 0
+    row.total = row.coins + row.lootValue
+    row.perHour = row.total / hours
+    row.lootPerHour, row.listedPerHour, row.coinsPerHour = row.lootValue / hours, row.listedValue / hours, row.coins / hours
     row.routeKills = farm.killCount or #(farm.kills or {})
     row.killsPerHour = row.routeKills / hours
     row.xpPerHour = (farm.xp or 0) / hours
-    row.distanceYards = distance
-    row.cycleSeconds = farm.seconds
-    row.coinsPerHour = (farm.coins or 0) / hours
-    -- Recorded: loot at current prices (+ coins) per recorded hour, listed items only; with every
-    -- item (also the excluded ones) in allRecordedPerHour.
-    row.recordedPerHour = row.loot
-    row.allRecordedPerHour = row.allLoot
-    -- Model: the database loot tables of the same mobs, in the recorded kill mix,
-    -- at the recorded kill rate (fills in for luck on short recordings).
-    local valued, weighted = 0, 0
-    for _, n in ipairs(farm.npcs or {}) do
-        local v = n.id and n.id ~= 0 and ns.Routes and ns.Routes.NpcValue and ns.Routes.NpcValue(n.id, options, next(excluded) and excluded or nil)
-        if v then valued = valued + n.count; weighted = weighted + v * n.count end
-    end
-    row.modelPerKill = valued > 0 and weighted / valued or nil
-    row.modelPerHour = row.modelPerKill and row.modelPerKill * row.killsPerHour or nil
-    -- Grade of the sample and the estimate that trusts it accordingly.
-    row.grade = R.Grade(row.routeKills, farm.seconds)
-    local w = row.grade.weight
-    if valued < row.routeKills * .5 then w = 1 end            -- mostly unknown mobs: the recording only
-    row.perHour = row.modelPerHour and (w * row.recordedPerHour + (1 - w) * row.modelPerHour) or row.recordedPerHour
-    row.recordedShare = row.modelPerHour and w or 1            -- display only: the recording's share of perHour
-    row.total, row.score = row.perHour, row.perHour
+    row.distanceYards = farm.walked or R.PathLength(farm.path)
+    row.cycleSeconds = seconds
+    row.grade = R.Grade(row.routeKills, seconds)
+    row.score = row.perHour
     row.spawnCount = #(farm.spawns or R.SpawnPoints(farm.kills))
     return row
+end
+
+-- ------------------------------------------------------------------ archived farms (3.0)
+-- Farms of the removed generator that were chosen or active in 2.x (Migrate.lua). Kept apart from
+-- your farms: a preview of their mobs and zone, Convert to farm, or Delete. Nothing is forecast.
+local function archive()
+    if type(NgcFarmDB) ~= 'table' then return {} end
+    if type(NgcFarmDB.archivedFarms) ~= 'table' then NgcFarmDB.archivedFarms = {} end
+    return NgcFarmDB.archivedFarms
+end
+function R.Archived()
+    local out = {}
+    for _, e in ipairs(archive()) do if type(e) == 'table' and e.id ~= nil then out[#out + 1] = e end end
+    return out
+end
+function R.GetArchived(id)
+    for _, e in ipairs(archive()) do if type(e) == 'table' and e.id == id then return e end end
+end
+function R.RemoveArchived(id)
+    local list = archive()
+    for i, e in ipairs(list) do
+        if type(e) == 'table' and e.id == id then table.remove(list, i); changed(); return true end
+    end
+    return false
+end
+-- Legacy drop observations of these mobs (NgcFarmDB.observed, 2.x): shown, never used. Which farm
+-- they came from is not known, so they are no sample and no drop chance of the converted farm.
+function R.LegacyObserved(npcs)
+    local store = type(NgcFarmDB) == 'table' and type(NgcFarmDB.observed) == 'table' and NgcFarmDB.observed or {}
+    local out, kills = {}, 0
+    for _, n in ipairs(npcs or {}) do
+        local o = type(n) == 'table' and store[n.id]
+        if type(o) == 'table' then
+            local copy = {}
+            for k, v in pairs(o) do copy[k] = v end
+            out[n.id] = copy
+            kills = kills + (tonumber(o.kills) or 0)
+        end
+    end
+    return next(out) and out or nil, kills
+end
+-- Convert to farm: a farm of yours with the archived mobs and zone; its sample starts at zero
+-- (nothing modelled becomes yours). The archive entry goes. Returns the new farm.
+function R.ConvertArchived(id)
+    local e = R.GetArchived(id)
+    if not e or not store() then return nil end
+    local now = call(time) or 0
+    local npcs = {}
+    for _, n in ipairs(e.npcs or {}) do
+        if type(n) == 'table' and type(n.id) == 'number' then npcs[#npcs + 1] = {id = n.id, name = npcName(n.id) or n.name or ('NPC ' .. n.id), count = 0} end
+    end
+    local taken = {}
+    for _, f in ipairs(store()) do taken[f.name] = true end
+    local name, k = e.name or 'Farm', 1
+    while taken[name] do k = k + 1; name = (e.name or 'Farm') .. ' ' .. k end
+    local observed = R.LegacyObserved(npcs)
+    local uiMap = e.zone and ns.MapOverlay and ns.MapOverlay.ZoneMapID and ns.MapOverlay.ZoneMapID(e.zone) or nil
+    local farm = {name = name, created = now, started = now, zone = e.zone, uiMap = uiMap, seconds = 0, xp = 0, coins = 0,
+        kills = {}, killCount = 0, npcs = npcs, items = {}, spawns = {}, seen = {}, walked = 0, sightingCount = 0,
+        converted = {source = e.source or 'generator', key = e.key, kind = e.kind, archivedAt = e.archivedAt, at = now},
+        legacy = observed and {source = 'observed', at = now, observed = observed} or nil}
+    local saved = R.Commit(farm)
+    if saved then
+        local list = archive()
+        for i, x in ipairs(list) do if x == e then table.remove(list, i); break end end
+        changed()
+    end
+    return saved
 end
 
 -- ------------------------------------------------------------------ saved farms around you

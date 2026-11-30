@@ -14,7 +14,7 @@ local _, ns = ...
 --   historical counts          - K: n per character (Kills.lua), drop data (NgcFarmDB.observed),
 --                                history and calibration: never written here;
 --   recording / active farm    - their own sessions; the passive session waits (suspended) meanwhile.
--- A segment is turned into a custom farm through a snapshot: a deep copy, so editing the summary
+-- A segment is turned into a farm through a snapshot: a deep copy, so editing the summary
 -- (mobs, items) or later events never change the other. The segment is frozen while its summary
 -- is open and marked with the farm's id once saved, so it is never offered or saved twice.
 local PS = {MAX_SEGMENTS = 12, MAX_KILL_POSITIONS = 200, RESTORE_SECONDS = 1800, MAX_LINKS = 600, EMPTY_CHECK = 1.5, SCHEMA = 1}
@@ -402,7 +402,7 @@ end
 -- The passive session is written per character (NgcFarmCharDB.passive) at logout and taken back
 -- after a /reload or a short break (RESTORE_SECONDS); a reset writes the new session, so a /reload
 -- never brings the cleared one back. Times are kept as seconds (GetTime starts again).
-local FIELDS = {'items', 'skinItems', 'clothItems', 'npcKills'}
+local FIELDS = {'items', 'npcKills'}           -- 3.0: no Skins / Cloth split (old packs: those fields are ignored)
 local NUMBERS = {'copper', 'kills', 'skins', 'busy', 'xp', 'hiddenLoot', 'hiddenDeaths', 'startedAt', 'segSeq'}
 function PS.Pack(s)
     if type(s) ~= 'table' or not s.passive or s.finished then return nil end
@@ -429,7 +429,7 @@ function PS.Unpack(t)
     if elapsed ~= elapsed or elapsed < 0 then elapsed = 0 end
     local s = {id = t.id, passive = true, suspended = true, farm = nil, minutes = math.max(elapsed, 1) / 60, started = now(),
         startedMark = ns.Tracker and ns.Tracker.Mark and ns.Tracker.Mark() or 0, zone = type(t.zone) == 'string' and t.zone or nil,
-        mode = type(NgcFarmDB) == 'table' and NgcFarmDB.mode or 'single', restored = true}
+        mode = 'passive', restored = true}
     for _, k in ipairs(FIELDS) do s[k] = counts(t[k]) end
     for _, k in ipairs(NUMBERS) do local v = tonumber(t[k]); s[k] = (v and v == v) and v or 0 end
     s.segments = {}

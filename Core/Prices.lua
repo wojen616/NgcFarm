@@ -317,20 +317,28 @@ end
 -- the imported snapshot. The live table is scanned at most every 30 seconds.
 local liveCache, auctionatorCache
 
--- Items the addon values: every spot and route NPC's loot and Skinning tables.
+-- Items the addon values (3.0): the items of your saved farms and of the current session - what
+-- you really looted, never a drop table.
 local function trackedItems()
     local ids, seen = {}, {}
-    local function add(list)
-        for _, item in ipairs(list or {}) do
-            if type(item) == 'table' and item.id and not seen[item.id] then seen[item.id] = true; ids[#ids + 1] = item.id end
+    local function add(items)
+        for id in pairs(type(items) == 'table' and items or {}) do
+            id = P.ItemID(id)
+            if id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
         end
     end
-    for _, spot in ipairs(ns.Spots or {}) do add(spot.loot); add(spot.skin) end
-    for _, npc in pairs(ns.RouteData and ns.RouteData.npcs or {}) do add(npc.loot); add(npc.skin) end
+    local db = type(NgcFarmDB) == 'table' and NgcFarmDB or {}
+    for _, farm in ipairs(type(db.customFarms) == 'table' and db.customFarms or {}) do
+        if type(farm) == 'table' then add(farm.items) end
+    end
+    local s = ns.Session and ns.Session.Current and ns.Session.Current()
+    if type(s) == 'table' then add(s.items) end
+    table.sort(ids)
     return ids
 end
+P.TrackedItems = trackedItems
 
--- Auctionator has no global scan time: report the freshest age (days) among farming items.
+-- Auctionator has no global scan time: report the freshest age (days) among your looted items.
 local function auctionatorStatus(clock)
     local api = auctionator()
     if not api then return {source = 'auctionator', unavailable = true} end
@@ -348,7 +356,7 @@ local function auctionatorStatus(clock)
     return value
 end
 
--- TSM: how many farming items have a price, and the age of the app data.
+-- TSM: how many of your looted items have a price, and the age of the app data.
 local tsmCache
 local function tsmStatus(clock)
     local api = tsm()

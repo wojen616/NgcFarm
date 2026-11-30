@@ -96,8 +96,8 @@ local function fresh(db, charDB)
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
     NgcFarmCharDB = charDB
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Core.lua', 'Watch.lua',
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua',
         'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
@@ -461,23 +461,22 @@ test('2.20 thresholds: saved farms regraded from their kills and time; no notice
     assert(#toasts == 0 and Rec.Get(1).killCount == 201 and Rec.Evaluate(Rec.Get(1), {}).grade.key == 'gold')
 end)
 
-test('a database farm: its own NPC kills this session, your drop data as the farm total; passive writes none', function()
+test('3.0: a generator farm cannot be made active; sessions write no drop data per NPC', function()
     local S = ns.Session
     login()
     kill(113)
     assert(NgcFarmDB.observed == nil or NgcFarmDB.observed[113] == nil)
-    S.ActivateFarm({key = 113, name = 'Stonetusk Boar', npcs = {113}})
+    local ok = S.ActivateFarm({key = 113, name = 'Stonetusk Boar', npcs = {113}})
+    assert(not ok and S.IsPassive(), 'refused: only your own farms (c<id>) can be active')
+    S.Start(true)
     local f = hud()
     kill(113); kill(113); kill(525)
     ns.SessionHUD:Refresh()
-    assert(S.GetReport().kills == 3 and NgcFarmDB.observed[113].kills == 2, 'farming session: observations as before')
-    assert(find(f.farm1:GetText(), '2 farm kills') and find(f.farm1:GetText(), '3 in all') and find(f.farm2:GetText(), '2 looted kills'),
-        f.farm1:GetText() .. ' / ' .. f.farm2:GetText())
-    assert(#ns.Recorder.List() == 0 and not ns.Recorder.IsTracking(), 'no custom farm made')
+    assert(S.GetReport().kills == 3 and NgcFarmDB.observed == nil, 'a session counts its kills; no drop data per NPC')
+    assert(f.farm1:GetText() == '' and not f.farmShown, 'no farm lines for a plain session')
+    assert(#ns.Recorder.List() == 0 and not ns.Recorder.IsTracking(), 'no farm made')
     S.Finish()
-    assert(S.IsPassive() and ns.Session.LastFinished().farm == 'Stonetusk Boar')
-    kill(113)
-    assert(NgcFarmDB.observed[113].kills == 2, 'passive again: no observations')
+    assert(S.IsPassive())
 end)
 
 test('bounded memory and no extra health events while passive', function()
@@ -681,12 +680,18 @@ test('removing mobs and items before saving: kills and loot recalculated, time k
     local source = draft.fromPassive
     d.save.scripts.OnClick()
     local farm = Rec.List()[1]
-    assert(farm.killCount == 5 and farm.excluded[769] and farm.seconds == 600 and farm.removedNPCs[1])
+    assert(farm.killCount == 5 and farm.excluded[769] and farm.seconds == 600 and farm.removedMobs[1].key == 525)
+    assert(Rec.RemovedMobs(farm)[1].name and Rec.RemovedMobs(farm)[1].kills == 3, 'the removed mob is listed with its kills')
     local g = P.Find(S.PassiveSession(), source.segment)
     assert(P.Kills(g) == 8 and g.mobLoot[525].items[2318] == 6, 'the passive data are not changed')
     assert(S.GetReport().kills == 8 and ns.Kills.Count(525) == 3, 'session totals and K counts kept')
     -- Later in the farm's details: removing a mob there changes only that farm.
     assert(Rec.RemoveNPC(farm, 113) and farm.killCount == 0 and P.Kills(g) == 8)
+    -- Restore (3.0): the same numbers come back, for each mob.
+    assert(Rec.RestoreNPC(farm, 525) and farm.killCount == 3 and farm.items[2318] == 6 and farm.drop.loot.obs[525] == 3)
+    assert(Rec.RestoreNPC(farm, 113) and farm.killCount == 8 and farm.items[769] == 5 and farm.removedMobs == nil)
+    assert(ns.Kills.Count(525) == 3 and ns.Kills.Count(113) == 5, 'K counts never touched')
+
 end)
 
 test('R: passive only, in the header beside Rec, confirm or cancel; resets only the current passive session', function()

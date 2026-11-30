@@ -1,5 +1,53 @@
 # NgcFarm changelog
 
+## 3.0.0 — milestone: farms from your own play (2026-11-30)
+- **One kind of farm**, with one or many mobs, made only by you: **Rec** (Start new recording / Save
+  recent location from passive tracking / Continue farm) and the save summary. Saved farms can be
+  activated, continued and edited. The UI says *Farm*; internally the storage stays
+  `NgcFarmDB.customFarms` (ids and fields unchanged).
+- **Main window:** the sidebar is **Farms**, **History**, **Settings** (was Options), then a
+  **Farms** section with your saved farms (and **Archived farms** when there are some) where
+  *Modes* was, then **Modules**. The Farms page: *Record a farm*, *Import*, the archive button,
+  your farms on the left, the chosen farm on the right (Activate, TomTom, name, Gold / hour,
+  Kills / hour, Sample, mobs, collected coins / loot / total, items with pieces and value, my drop
+  chance, removed items, Delete (click twice), Export, Continue recording).
+- **Removed:** Single Mob and Extended Farm with their rankings, the farm generator and its data
+  (`Core/Recommendations.lua`, `Core/Routes.lua`, `Data/SpotsExtra.lua`, `Data/RouteData.lua`, the
+  data tools), "recording + loot tables" estimates, the Skinning / Tailoring switches, *Show
+  unavailable*, *Use my kill rate*, *Use my drop rates*, the Level / Skinning / Kills/h inputs, the
+  drop / spawn data line, "try another farm" when crowded, `/ngc skins` and the *Record custom
+  farms* switch (Rec is always there). Drop data per NPC (`NgcFarmDB.observed`) and kill-rate
+  samples are no longer written.
+- **One Loot:** no separate Skins / Cloth anywhere (session window rows, hover card, chat report,
+  history, farm details, tooltips, settings). Every item received counts once in Items, Loot, the
+  quality rows, Total, Gold / h, the history and the farm. Coins = coins looted; Loot = the value of
+  the items really received at current prices (an estimate, not a sale); Total = Coins + Loot;
+  Gold / h = Total / active (recorded) time. A missing price is never zero (`*`).
+- **Sources stay apart where it matters:** Skinning windows are never corpse observations, area
+  loot is split per corpse, a re-opened corpse adds nothing, loot without a verified corpse stays
+  unattributed. **My drop chance** = corpses with the item / corpses observed, raw counts merged.
+- **Farms:** Gold / hour from coins + all loot (an item off the list stays in Loot; the listed
+  items' value is shown apart). Removing a mob takes exactly its numbers out (loot per corpse, else
+  its observed pieces, else by kills - never a drop table) and **Restore** puts them back; K counts
+  and other farms are untouched. Imported farms keep the sender's numbers as *imported* (shown,
+  never a sample or drop chance); their own sample starts at zero. Sample grades unchanged (Bronze
+  20 & 5 min, Silver 75 & 15, Gold 200 & 30, both needed), only from your own kills and time.
+- **Markers and map:** the gold X marks the active farm's mobs (or the chosen farm's) during a farm
+  session; mobs are recognised by NPC id, by name only when the client hides the GUID (names seen
+  this login, your farms, `Data/NpcNames.lua`). The map draws your farm's recorded points.
+- **Prices:** Blackthornes TS, Auctionator, TradeSkillMaster, the fallback chain and vendor prices
+  are unchanged; the AH status counts your looted items instead of generator items.
+- **Data migration** (`Core/Migrate.lua`, `NgcFarmDB.dataVersion = 3`, once, idempotent): a snapshot
+  of every changed part in `NgcFarmDB.backup30` (written once); farms kept as they are; imported
+  farms' numbers set aside; unreadable records moved to `NgcFarmDB.brokenFarms`; history entries get
+  `itemValue = total - coins` (old fields kept); the generator farm that was chosen or active goes to
+  `NgcFarmDB.archivedFarms` (preview, *Convert to farm* with a zero sample, delete); settings of
+  removed features removed. `/ngc backup` shows the snapshot, `/ngc backup restore` puts the 2.x data
+  back for a downgrade. No grade-up notice is replayed by the migration or a /reload.
+- Tests: new tools/test_migration.lua (fresh install, every old mode, imported and broken farms,
+  history without double counting, archive and conversion, sample and drop chance, restore, /reload)
+  and tools/test_main_window.lua (replaces test_routes.lua); the other suites updated.
+
 ## 2.24.0 — milestone: statistics rows and loot by quality in the full session window (2026-11-30)
 - **Full session window:** the big gold/h figure, the `Total:` line and the `Loot • Skins • Cloth`
   line are replaced by rows with the name on the left and right-aligned columns for pieces and
