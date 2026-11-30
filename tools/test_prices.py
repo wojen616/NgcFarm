@@ -29,7 +29,7 @@ class PricesTest(unittest.TestCase):
             LOOT_ITEM_SELF = 'You receive loot: %s.'
             LOOT_ITEM_SELF_MULTIPLE = 'You receive loot: %sx%d.'
         ''')
-        for name in ('ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua', 'Core.lua'):
+        for name in ('ImportedPrices.lua', 'Prices.lua', 'Migrate.lua', 'Core.lua'):
             self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source(name))
         self.lua.execute("frame.event(frame, 'ADDON_LOADED', 'NgcFarm')")
 
@@ -103,122 +103,12 @@ class PricesTest(unittest.TestCase):
             assert(ns.Prices.Market(99999)==nil)
         ''')
 
-    def test_recommendation_requirements_and_rank(self):
-        self.lua.execute('''
-            local r=ns.Recommendations
-            assert(r.RequiredSkill(10)==1 and r.RequiredSkill(11)==10)
-            assert(r.RequiredSkill(20)==100 and r.RequiredSkill(21)==105)
-            assert(r.RequiredSkill(60)==300)
-            local rows=r.Rank({level=38,skill=185,faction='Horde'}, {})
-            assert(#rows>0)
-            local previous=math.huge
-            for _,row in ipairs(rows) do
-                assert(row.eligible and row.required<=185 and row.spot.max<=40)
-                assert(row.score<=previous);previous=row.score
-                assert(row.spot.side~='Alliance')
-            end
-            assert(#r.Rank({level=38,skill=0,faction='Horde'}, {})==0)
-            assert(#r.Rank({level=38,skill=nil,faction='Horde'}, {})==0)
-            local locked=r.Rank({level=38,skill=0,faction='Horde'}, {showLocked=true})
-            assert(#locked>0, 'farms within reach (+75 Skinning, +10 levels)')
-            for _,row in ipairs(locked) do assert(not row.eligible and row.required<=75 and row.reason) end
-        ''')
-
-    def test_expected_loot_separate_skin_and_vendor_only(self):
-        self.lua.execute('''
-            local spot={id=1,min=5,max=6,loot={{id=7072,quality=0,chance=.5,quantity=2}},
-                skin={{id=8170,quality=1,chance=.5,quantity=1}}}
-            local p={level=20,skill=100}
-            local r=ns.Recommendations.Evaluate(spot,p,{killsPerHour=120})
-            assert(r.loot==150)
-            assert(r.skin==ns.Prices.Quote(8170,1,1).total*.5)
-            assert(r.total==r.loot+r.skin and r.total==r.vendor+r.auction)
-            assert(r.perHour==r.total*120)
-            ns.Prices.Vendor=function() return nil end; ns.Prices.InvalidateQuotes()
-            r=ns.Recommendations.Evaluate(spot,p,{vendorOnly=true})
-            assert(r.total==0 and r.missing==2 and r.auction==0)
-        ''')
-
-    def test_forever_skill_line_detection(self):
-        self.lua.execute('''
-            function UnitLevel() return 38 end
-            C_TradeSkillUI={GetProfessionInfoBySkillLineID=function(id)
-                if id==2947 then return {skillLevel=185,maxSkillLevel=225} end
-                return {skillLevel=0,maxSkillLevel=0}
-            end}
-            local p=ns.Recommendations.Profile()
-            assert(p.level==38 and p.skill==185 and p.faction=='Horde')
-            C_TradeSkillUI=nil
-            assert(ns.Recommendations.Profile().skill==nil)
-            function GetProfessions() return nil,2 end
-            function GetProfessionInfo(i) return 'Localized',nil,190,300,nil,nil,393 end
-            assert(ns.Recommendations.Profile().skill==190)
-        ''')
-
-    def test_spot_data_integrity(self):
-        self.lua.execute('''
-            local ids,hand={},0
-            for _,s in ipairs(ns.Spots) do
-                if ({[113]=1,[3099]=1,[547]=1,[3256]=1,[3824]=1,[2408]=1,[767]=1,[5425]=1,[2505]=1,[7458]=1})[s.id] then hand=hand+1 end
-                assert(not ids[s.id]);ids[s.id]=true
-                assert(s.min<=s.max and s.min>0 and s.max<=60)
-                assert(#s.loot>0 and (#s.skin>0 or s.cloth), s.name)
-                for _,group in ipairs({s.loot,s.skin}) do
-                    for _,i in ipairs(group) do
-                        assert(ns.Prices.ItemID(i.id) and i.chance>0 and i.chance<=1 and i.quantity>=1, s.name)
-                    end
-                end
-            end
-            assert(hand==10, 'the ten original farms are always generated: '..hand)
-        ''')
-
-    def test_spawn_weight_boundaries(self):
-        self.lua.execute('''
-            local r=ns.Recommendations
-            assert(r.SpawnWeight(0)==0)
-            assert(r.SpawnWeight(5)==.25)
-            assert(r.SpawnWeight(15)==.5)
-            assert(r.SpawnWeight(45)==.75)
-            local prev=0
-            for n=0,1000 do local w,k=r.SpawnWeight(n);assert(k and w>=prev and w<1);prev=w end
-            for _,v in ipairs({-1,1.5,math.huge,'5',0/0}) do
-                local w,k=r.SpawnWeight(v);assert(w==.5 and not k)
-            end
-            local w,k=r.SpawnWeight(nil);assert(w==.5 and not k)
-        ''')
-
-    def test_spawn_counts_come_from_questie_for_every_spot(self):
-        self.lua.execute('''
-            local r=ns.Recommendations
-            assert(ns.SpawnCounts==nil, 'the old Wowhead snapshot is gone')
-            local byId={}
-            for _,s in ipairs(ns.Spots) do byId[s.id]=s end
-            assert(r.SpawnAvailability(byId[3099])==116 and r.SpawnAvailability(byId[547])==30)
-            local n,w,known=r.SpawnAvailability({id=547,zone='Unknown'})
-            assert(n==nil and w==.5 and not known)
-            for _,s in ipairs(ns.Spots) do local n,w,k=r.SpawnAvailability(s);assert(k and n>0) end
-        ''')
-
-    def test_fewer_spawns_lower_rank_without_changing_loot(self):
-        self.lua.execute('''
-            local r=ns.Recommendations
-            local function s(id,quantity,spawns) return {id=id,min=5,max=6,zone='Test',spawnCount=spawns,
-                loot={{id=7072,quality=0,chance=1,quantity=quantity}},skin={},cloth=true} end
-            ns.Spots={s(1,2,5),s(2,1,45)}
-            local p={level=20,skill=100}
-            local rows=r.Rank(p,{killsPerHour=60,farmType='cloth'})
-            assert(rows[1].spot.id==2) -- abundant mob beats the twice-valued rare one
-            assert(rows[2].total==300 and rows[2].perHour==18000 and rows[2].score==75)
-            ns.Spots[1].spawnCount=0
-            rows=r.Rank(p,{farmType='cloth'})
-            assert(rows[2].score==0 and rows[2].total==300)
-            assert(#r.Rank(p,{farmType='skin'})==0, 'cloth-only mobs are not Skinning farms')
-        ''')
-
     def test_ui_lifecycle_and_interaction(self):
+        """3.0 main window: Farms / History / Settings, your farms, one Loot, missing prices, mobs and archive."""
         self.lua.execute('''
             local M={}; M.__index=M
             function M:SetScript(k,v) self.scripts[k]=v end
+            function M:GetScript(k) return self.scripts[k] end
             function M:RegisterEvent(k) self.events[k]=true end
             function M:SetText(v) self.text=tostring(v) end
             function M:GetText() return self.text or '' end
@@ -245,6 +135,7 @@ class PricesTest(unittest.TestCase):
             function M:SetVerticalScroll(v) self.scroll=v end
             function M:GetVerticalScroll() return self.scroll or 0 end
             function M:SetOwner() end
+            function M:SetEnabled(v) self.enabledState=v end
             function M:AddLine(line) self.lines=self.lines or {};self.lines[#self.lines+1]=line end
             local noop=function() end
             for _,k in ipairs({'SetJustifyH','SetJustifyV','SetFont','SetFontObject','SetTextColor',
@@ -261,78 +152,92 @@ class PricesTest(unittest.TestCase):
             function M:CreateTexture() return CreateFrame() end
             UIParent=CreateFrame();Minimap=CreateFrame();Minimap:SetSize(140,140);GameTooltip=CreateFrame()
             function UnitLevel() return 38 end
-            C_TradeSkillUI={GetProfessionInfoBySkillLineID=function(id) if id==393 or id==2947 then return {skillLevel=185,maxSkillLevel=225} end return {skillLevel=0,maxSkillLevel=0} end}
+            local info=GetItemInfo
+            function GetItemInfo(id) if id==999999 then return 'Odd Thing', nil, 1 end return info(id) end
+        ''')
+        for name in ('NpcNames.lua', 'History.lua', 'Recorder.lua'):
+            self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source(name))
+        self.lua.execute('''
+            NgcFarmDB.customFarms={{id=1,name='Boars',zone='Elwynn Forest',started=1795280000,seconds=1800,killCount=24,coins=500,xp=0,map=0,
+                kills={{id=113,name='Stonetusk Boar',x=1,y=2},{id=525,name='Mangy Wolf',x=40,y=2}},
+                npcs={{id=113,name='Stonetusk Boar',count=20},{id=525,name='Mangy Wolf',count=4}},
+                items={[8170]=10,[2318]=4,[999999]=1},spawns={{id=113,name='Stonetusk Boar',x=1,y=2,kills=20},{id=525,name='Mangy Wolf',x=40,y=2,kills=4}},
+                mobLoot={[525]={items={[2318]=4},coins=100}},seen={},sightingCount=0,walked=0}}
+            NgcFarmDB.customNextID=2
         ''')
         self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source('UI.lua'))
         self.lua.execute('''
             ns.UI:CreateMinimap()
             assert(NgcFarmMinimapButton and NgcFarmMinimapButton.point)
             NgcFarmMinimapButton.scripts.OnClick()
-            assert(ns.UI.panel:IsShown() and ns.UI.panel.cards[1].value:GetText()~='')
             local panel=ns.UI.panel
-            assert(panel.groups.loot:IsShown() and panel.groups.skin:IsShown())
-            assert(not panel.notes:IsShown())
-            local closedHeight=panel.content:GetHeight()
-            panel.notesButton.scripts.OnClick()
-            assert(panel.notes:IsShown() and panel.content:GetHeight()>closedHeight)
-            panel.scroll:SetVerticalScroll(120)
-            ns.UI:Refresh()
-            assert(panel.notes:IsShown() and panel.scroll:GetVerticalScroll()==120)
-            panel.notesButton.scripts.OnClick()
-            assert(not panel.notes:IsShown() and panel.content:GetHeight()==closedHeight)
-            local cell=panel.groups.loot.rows[1]
-            assert(cell.data and cell.name:GetText()==cell.data.item.name)
-            assert(cell.vendor:GetText()~='' and cell.value:GetText()~='')
+            assert(panel:IsShown() and panel.header:GetText()=='Farms', panel.header:GetText())
+            -- Navigation: Farms, History, Settings; no modes, no generator inputs, no Skinning / Tailoring switches.
+            assert(panel.tabs.farming:GetText():find('Farms',1,true) and panel.tabs.history:GetText():find('History',1,true)
+                and panel.tabs.options:GetText():find('Settings',1,true))
+            assert(panel.modeButtons==nil and panel.matButtons==nil and panel.listTabs==nil and panel.level==nil and panel.kph==nil)
+            assert(panel.farmsTitle:GetText()=='Farms' and panel.moduleTitle:GetText()=='Modules')
+            assert(panel.sideFarms[1]:IsShown() and panel.sideFarms[1]:GetText():find('Boars',1,true) and not panel.sideArchive:IsShown())
+            -- The farm: one Loot (every item received), coins apart, gold/h from the recorded time.
+            local row=panel.rows[1].row
+            assert(row.custom.id==1 and panel.selected=='c1' and panel.rows[1].title:GetText():find('Boars',1,true))
+            local a, b = ns.Prices.Quote(8170,1,nil,.05).total*10, ns.Prices.Quote(2318,1,nil,.05).total*4
+            assert(row.lootValue==a+b and row.total==500+a+b and math.abs(row.perHour-row.total*2)<1e-6, 'gold/h = (coins + loot) / 0.5 h')
+            assert(row.missing==1 and row.itemCount==15, 'an item without a price is never valued as 0')
+            assert(panel.cards[1].title:GetText()=='GOLD / HOUR' and panel.cards[1].value:GetText():find('*',1,true))
+            assert(panel.cards[3].title:GetText()=='SAMPLE' and panel.cards[3].value:GetText():find('Bronze',1,true), panel.cards[3].value:GetText())
+            assert(panel.split:GetText():find('Coins',1,true) and panel.split:GetText():find('Loot',1,true) and panel.split:GetText():find('Total',1,true))
+            assert(panel.warnings:IsShown() and panel.warnings:GetText():find('No price for 1 item',1,true))
+            assert(panel.farmThis:IsShown() and panel.farmThis:GetText()=='Activate')
+            local group=panel.groups.loot
+            assert(group:IsShown() and group.rows[3]:IsShown() and not (group.rows[4] and group.rows[4]:IsShown()))
+            local odd
+            for _,cell in ipairs(group.rows) do if cell.data and cell.data.item.id==999999 then odd=cell end end
+            assert(odd and odd.value:GetText()=='—' and odd.route:GetText():find('No price',1,true) and odd.rate:GetText()=='1')
+            local cell=group.rows[1]
+            assert(cell.data and cell.name:GetText()==cell.data.item.name and cell.vendor:GetText()~='' and cell.value:GetText()~='')
             cell.scripts.OnEnter(cell)
             assert(GameTooltip:IsShown() and GameTooltip:GetText()==cell.data.item.name)
             cell.scripts.OnLeave(cell)
             assert(not GameTooltip:IsShown())
-            panel.mobLink.scripts.OnClick(panel.mobLink)
-            local popup=ns.UI.linkPopup
-            assert(popup:IsShown() and popup.box.focused)
-            assert(popup.box:GetText()=='https://bindonforever.com/npc/'..panel.selected)
-            assert(popup.box.highlight[1]==0 and popup.box.highlight[2]==-1)
-            popup.box.scripts.OnEscapePressed()
-            assert(not popup:IsShown())
-            panel.manual=true;panel.skill:SetText('0');ns.UI:Refresh()
-            assert(panel.detail:GetText():find('No available farming spots',1,true))
-            assert(panel.scroll:GetVerticalScroll()==0)
-            assert(not panel.stats:IsShown() and not panel.groups.loot:IsShown() and not panel.notesButton:IsShown())
-            panel.locked:SetChecked(true);ns.UI:Refresh()
-            assert(panel.warnings:IsShown() and panel.warnings:GetText():find('Unavailable',1,true))
-            panel.rows[2].scripts.OnClick(panel.rows[2])
-            assert(panel.selected==panel.rows[2].row.spot.id)
-            panel.mobLink.scripts.OnClick(panel.mobLink)
-            assert(popup.box:GetText()=='https://bindonforever.com/npc/'..panel.selected)
-            local profile={level=60,skill=300,faction='Horde'}
-            local function byID(id) for _,s in ipairs(ns.Spots) do if s.id==id then return s end end end
-            local large=ns.Recommendations.Evaluate(byID(547),profile,{})   -- Great Goretusk: 7+ loot rows
-            local small=ns.Recommendations.Evaluate(byID(113),profile,{})   -- Stonetusk Boar: 3
-            ns.UI:Details(large)
-            assert(panel.groups.loot.rows[7]:IsShown())
-            ns.UI:Details(small)
-            assert(not panel.groups.loot.rows[7]:IsShown() and panel.groups.loot.rows[7].data==nil)
-            small.details[1].price=nil;small.details[1].expected=nil;small.missing=1
-            ns.UI:Details(small)
-            assert(panel.groups.loot.rows[1].value:GetText()=='—')
-            assert(panel.groups.loot.rows[1].route:GetText():find('Missing price',1,true))
-            assert(panel.warnings:IsShown())
+            -- Mobs: X takes one out with its loot, Restore puts it back.
+            local wolf
+            for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.remove.key==525 then wolf=b end end
+            assert(wolf and wolf.title:GetText():find('Mangy Wolf',1,true))
+            wolf.remove.scripts.OnClick(wolf.remove)
+            local farm=ns.Recorder.Get(1)
+            assert(farm.killCount==20 and farm.items[2318]==nil and farm.coins==400 and #farm.npcs==1)
+            local back
+            for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.restore:IsShown() then back=b end end
+            assert(back and back.title:GetText():find('removed',1,true) and back.restore.key==525)
+            back.restore.scripts.OnClick(back.restore)
+            assert(farm.killCount==24 and farm.items[2318]==4 and farm.coins==500 and #farm.npcs==2 and farm.removedMobs==nil)
+            -- Member names copy a link (the click target stays).
+            for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.spot then b.scripts.OnClick(b); break end end
+            assert(ns.UI.linkPopup:IsShown() and ns.UI.linkPopup.box:GetText():find('bindonforever.com/npc/',1,true))
+            ns.UI.linkPopup.box.scripts.OnEscapePressed()
+            -- Delete asks with a second click.
+            panel.customDelete.scripts.OnClick(panel.customDelete)
+            assert(ns.Recorder.Get(1) and panel.customDelete:GetText():find('Click again',1,true))
+            -- The archive (generator farms of 2.x): its own section, preview, Convert to farm.
+            NgcFarmDB.archivedFarms={{id=1,key=113,kind='single',name='Stonetusk Boar',zone='Elwynn Forest',archivedAt=1795280000,
+                npcs={{id=113,name='Stonetusk Boar'}},source='generator',migrated=true}}
+            ns.UI:Refresh()
+            assert(panel.sideArchive:IsShown() and panel.archiveButton:IsShown() and panel.archiveButton:GetText():find('(1)',1,true))
+            assert(#ns.Recorder.List()==1, 'archived farms are not mixed with your farms')
+            panel.archiveButton.scripts.OnClick(panel.archiveButton)
+            assert(panel.view=='archive' and panel.listTitle:GetText()=='ARCHIVED FARMS' and panel.rows[1].row.archived)
+            assert(panel.routeTitle:GetText():find('archived farm',1,true) and panel.archiveConvert:IsShown() and panel.archiveDelete:IsShown())
+            assert(not panel.stats:IsShown() and not panel.groups.loot:IsShown(), 'nothing forecast for an archived farm')
+            panel.archiveConvert.scripts.OnClick(panel.archiveConvert)
+            local converted=ns.Recorder.List()[1]
+            assert(#ns.Recorder.List()==2 and converted.name=='Stonetusk Boar', converted.name)
+            assert(converted.killCount==0 and converted.seconds==0 and converted.npcs[1].id==113 and converted.converted.key==113)
+            assert(#ns.Recorder.Archived()==0 and panel.view=='farms' and panel.selected=='c'..converted.id)
             NgcFarmMinimapButton.scripts.OnClick()
             assert(not panel:IsShown())
             SlashCmdList.NGCFARM('show')
             assert(panel:IsShown())
-            panel.manual=false;panel.locked:SetChecked(true);ns.UI:Refresh()
-            panel.listScroll:SetVerticalScroll(999999)
-            panel.locked:SetChecked(false);ns.UI:Refresh()
-            local maxScroll=math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())
-            assert(panel.listContent:GetHeight()>=panel.listScroll:GetHeight() and panel.listScroll:GetVerticalScroll()<=maxScroll, 'scroll kept inside the list')
-            panel.locked.scripts.OnClick()
-            assert(panel.listScroll:GetVerticalScroll()==0)
-            panel.manual=true;panel.skill:SetText('0');panel.kph:SetText('');ns.UI:Refresh()
-            assert(not panel.stats:IsShown() and not panel.rows[1]:IsShown())
-            assert(panel.rows[1].row==nil and panel.detail:GetText():find('Results paused',1,true))
-            panel.skill:SetText('185');panel.kph:SetText('60');ns.UI:Refresh()
-            assert(panel.stats:IsShown() and panel.rows[1]:IsShown())
         ''')
 
 class ParserTest(unittest.TestCase):

@@ -1,54 +1,40 @@
-<p><strong>NgcFarm</strong> helps you decide <em>where</em> to farm and shows <em>how much</em> you are really making while you do it. It ranks skinnable mobs and nearby farming routes by expected gold per hour for your level and Skinning skill, and tracks every session: loot value, gold/h, XP/h and kills to level.</p>
+<p><strong>NgcFarm</strong> turns your own play into farms. Record a farm, or save the place you just farmed, and NgcFarm shows what it really brought in: kills, loot, coins, gold per hour, XP per hour and your own drop chances, valued with your Auction House prices.</p>
 <p>Built for <strong>WoW Forever</strong> (Classic-era world).</p>
 
 <h3>Features</h3>
 
-<p><strong>Farming spots and routes</strong></p>
+<p><strong>Your farms</strong></p>
 <ul>
-<li><strong>500 farming spots (Skinning and cloth)</strong>: every worthwhile skinnable or cloth-dropping mob with a dense spawn area, generated from the Classic database and Questie, plus hand-picked classics.</li>
-<li><strong>Single Mob</strong> – compare skinnable mobs by loot + Skinning value per kill and how common they are.</li>
-<li><strong>Extended Farm</strong> – a farm area around each spot: the main mob plus nearby mobs added only when they raise modeled gold/hour (walking included; respawn times are not modeled).</li>
-<li>Filters for your level, Skinning skill and faction; <strong>No Skinning</strong> mode values corpse loot only.</li>
-<li>Detailed breakdown per item: drop chance, vendor and Auction House price, value per kill or per loop.</li>
+<li><strong>Rec</strong> in the session window: start a new recording, save the place you just farmed (passive tracking), or continue a saved farm.</li>
+<li>One kind of farm with one or many mobs. <strong>Activate</strong> a farm to farm it: its kills and loot are added to it.</li>
+<li>Per farm: kills per mob, map points, every item with its pieces and value, coins, gold/h, kills/h and a <strong>sample grade</strong> (Bronze, Silver, Gold) from your own kills and time.</li>
+<li><strong>My drop chance</strong>: corpses with the item / corpses you observed. Skinning is counted apart, never as a corpse drop.</li>
+<li>Rename, remove and restore mobs and items, export and import farms as a text code.</li>
 </ul>
 
-<p><strong>Live session tracking</strong></p>
+<p><strong>Live session</strong></p>
 <ul>
-<li>Small, movable and scalable session window: gold per hour, total, <strong>XP/h</strong> and time to level.</li>
-<li><strong>Real gold</strong>: coins you loot are counted as real gold; items are split into <strong>corpse loot</strong> and <strong>Skins</strong> at current prices.</li>
-<li><strong>Pause / Resume / Stop</strong>; every stopped session is saved.</li>
-<li>A small gold <strong>X</strong> beside the names of the mobs you are farming (nameplates and tooltips), while the farm is running.</li>
-</ul>
-
-<p><strong>Learns from your play</strong></p>
-<ul>
-<li><strong>Your kill rate</strong>: kills, fight/loot/Skinning time are measured in every session; turn on <em>Use my kill rate</em> to rank spots and routes with it.</li>
-<li><strong>Your drop rates</strong>: every corpse you loot and skin is counted per mob and shown next to the Classic baseline (green <em>you 38% (34)</em>); <em>Use my drop rates</em> blends them into the values.</li>
+<li>Movable, scalable session window: Kills, Items, Coins, Loot (by quality), Gold / h, Total, XP/h and time to level.</li>
+<li><strong>Passive tracking</strong> counts your activity per place when no farm is active.</li>
+<li>One <strong>Loot</strong>: every item once, Skinning and cloth included. Coins are real gold; Loot is the value of your items at current prices.</li>
+<li>Auto-pause when idle, bag space, players nearby, collapsed bar with time to level.</li>
 </ul>
 
 <p><strong>History</strong></p>
 <ul>
-<li>Every session with date, duration, spot, value (coins + items), gold/h, kills and XP.</li>
-<li>Totals and averages across all sessions; delete or merge records.</li>
+<li>Every session with date, duration, farm, value (coins + loot), gold/h, kills and XP; chart and farms compared; merge or delete records.</li>
 </ul>
 
-<p><strong>Maps</strong></p>
+<p><strong>Maps and nameplates</strong></p>
 <ul>
-<li>Shade the selected farm area (about 10 m around every spawn) on the <strong>world map</strong> and <strong>minimap</strong> (rotating minimap supported).</li>
-<li>Works with <strong>OpenMap</strong>'s stitched map and adds a toggle to its menu.</li>
+<li>The chosen farm's area on the <strong>world map</strong> (OpenMap supported) and <strong>minimap</strong>; TomTom arrow.</li>
+<li>A gold X beside your farm's mobs while you farm it; <code>K: n</code> kill counts beside enemy nameplates.</li>
 </ul>
 
 <p><strong>Prices</strong></p>
 <ul>
-<li>Uses <strong>Blackthornes TS</strong>, <strong>Auctionator</strong> or <strong>TradeSkillMaster</strong> – your choice in Options.</li>
-<li>Shows how fresh your AH data is and when a new scan is due.</li>
-<li>Gray items use vendor prices; other items use the better of vendor price and AH price after the AH cut (adjustable).</li>
-</ul>
-
-<p><strong>Experimental: record your own farm</strong></p>
-<ul>
-<li>Turn it on in Options, press Start and farm: kills (each corpse counted once), mob locations and your path are recorded.</li>
-<li>Stop saves it under <strong>Extended Farm → Custom</strong>, with value/h, kills/h and XP/h at current prices, drawn on the map.</li>
+<li><strong>Blackthornes TS</strong>, <strong>Auctionator</strong> or <strong>TradeSkillMaster</strong>, with a fallback to the next source and then the vendor price.</li>
+<li>Shows how fresh your AH data is. Items without a price are never counted as zero.</li>
 </ul>
 
 <h3>Commands</h3>
@@ -57,18 +43,17 @@
 <li><code>/ngc hud</code> – session window</li>
 <li><code>/ngc start</code>, <code>/ngc pause</code>, <code>/ngc resume</code>, <code>/ngc stop</code>, <code>/ngc report</code></li>
 <li><code>/ngc fee PERCENT</code> – Auction House cut</li>
-<li><code>/ngc map</code> – explains what the map drawing and nameplate markers are doing</li>
+<li><code>/ngc map</code> – explains the map drawing and nameplate markers</li>
 </ul>
 
 <h3>Optional addons</h3>
 <ul>
-<li><strong>Blackthornes TS</strong> or <strong>Auctionator</strong> for Auction House prices (vendor prices work without them).</li>
-<li><strong>OpenMap</strong> for drawing on its stitched world map.</li>
+<li><strong>Blackthornes TS</strong>, <strong>Auctionator</strong> or <strong>TradeSkillMaster</strong> for Auction House prices (vendor prices work without them).</li>
+<li><strong>OpenMap</strong> for drawing on its stitched world map, <strong>TomTom</strong> for waypoints.</li>
 </ul>
 
 <h3>Good to know</h3>
 <ul>
-<li>Values are <strong>estimates</strong>: drop rates and spawn positions come from a Classic baseline database (wowforeverfriends.org), not verified Forever data. Prices are only as fresh as your last AH scan.</li>
-<li>Coins are real gold; item values are what your loot is worth at current prices. Repairs and failed auctions are not included.</li>
-<li>No data is sent anywhere. Settings, history and recorded farms are stored in your SavedVariables.</li>
+<li>Every farm value comes from what you recorded. Loot values are estimates at your latest AH prices; repairs and failed auctions are not included.</li>
+<li>No data is sent anywhere. Settings, history and farms are stored in your SavedVariables.</li>
 </ul>

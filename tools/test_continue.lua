@@ -93,8 +93,8 @@ local function fresh(db)
     GameTooltipTextLeft1 = GameTooltip:CreateFontString()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -251,7 +251,7 @@ test('new farm: 21 kills, leave, come back, Continue recording, 9 more: 30 kills
     f.resume.scripts.OnClick()
     local p = choice()
     assert(p:IsShown() and not Rec.IsRecording(), 'the pictogram opens the choice, nothing starts')
-    assert(p.title:GetText() == 'Record a farm' and p.sub:GetText() == 'A saved custom farm is available here.', p.sub:GetText())
+    assert(p.title:GetText() == 'Record a farm' and p.sub:GetText() == 'A saved farm is available here.', p.sub:GetText())
     assert(p.new:GetText() == 'Start new recording' and p.recent:GetText() == 'Save recent location' and p.cont:GetText() == 'Continue farm' and p.cancel:GetText() == 'Cancel')
     assert(p.selected == farm.id and find(p.target:GetText(), farm.name) and p.cont.enabled and p.new.enabled, 'one farm: it is the one named')
     assert(p.rows[1]:IsShown() and find(p.rows[1].right:GetText(), '21 kills') and find(p.rows[1].right:GetText(), 'yd'))
@@ -311,7 +311,7 @@ test('several saved farms here: you choose; a zone-only match says so; nothing i
     f.rec.scripts.OnClick()
     local p = choice()
     assert(p and p:IsShown() and not Rec.IsRecording(), 'a list, no recording yet')
-    assert(p.sub:GetText() == '3 saved custom farms are available here.', p.sub:GetText())
+    assert(p.sub:GetText() == '3 saved farms are available here.', p.sub:GetText())
     assert(p.rows[1]:IsShown() and p.rows[2]:IsShown() and p.rows[3]:IsShown() and find(p.rows[3].right:GetText(), 'in this zone'))
     assert(p.selected == nil and not p.cont.enabled and p.new.enabled, 'nothing is picked for you')
     assert(find(p.target:GetText(), 'Choose the farm to continue'), p.target:GetText())
@@ -327,7 +327,7 @@ test('several saved farms here: you choose; a zone-only match says so; nothing i
     px, py = -8600, 600; refresh()
     assert(f.resume:IsShown() and find(tipText(f.rec), 'Saved farm in this zone: ' .. c.name), tipText(f.rec))
     f.rec.scripts.OnClick()
-    assert(p:IsShown() and p.sub:GetText() == 'A saved custom farm is available in this zone.' and find(p.rows[1].right:GetText(), 'in this zone'), p.sub:GetText())
+    assert(p:IsShown() and p.sub:GetText() == 'A saved farm is available in this zone.' and find(p.rows[1].right:GetText(), 'in this zone'), p.sub:GetText())
     p.cancel.scripts.OnClick()
     assert(not p:IsShown() and not Rec.IsRecording() and #Rec.List() == 3)
     -- Another zone: nothing to continue; in passive mode Rec still asks (no farm rows, no Continue farm).
@@ -544,7 +544,7 @@ test('old farms keep everything, get the current schema without made-up statisti
     assert(Rec.DropRate(old.drop, 769, 113).obs == 2, 'statistics only from the new session')
 end)
 
-test('a corpse from the last session is no new kill after continuing at once; export keeps the counts', function()
+test('a corpse from the last session is no new kill after continuing at once; an imported copy keeps the counts apart', function()
     local Rec = ns.Recorder
     local farm, f = recordFirst(2)
     local last = guid(113, serial)                  -- the last corpse of the saved session
@@ -554,10 +554,16 @@ test('a corpse from the last session is no new kill after continuing at once; ex
     assert(#Rec.Current().kills == 0 and Rec.Current().corpseCount == 0, 'already counted in the farm')
     f.rec.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick(); ns.SessionHUD.summary.discard.scripts.OnClick()
     local copy = Rec.Import(Rec.Export(farm))
-    assert(copy and copy.id ~= farm.id and copy.killCount == farm.killCount and copy.drop.loot.obs[113] == farm.drop.loot.obs[113])
+    -- 3.0: someone else's numbers: kept in legacy, never a sample or a drop chance of the copy.
+    assert(copy and copy.id ~= farm.id and copy.imported and copy.legacy and copy.legacy.source == 'import')
+    assert(copy.legacy.killCount == farm.killCount and copy.legacy.drop.loot.obs[113] == farm.drop.loot.obs[113])
+    assert(copy.killCount == 0 and (copy.seconds or 0) == 0 and copy.drop == nil and next(copy.items) == nil, 'its own sample starts at zero')
+    assert(Rec.Grade(copy.killCount, copy.seconds).key == 'poor' and #copy.spawns > 0 and copy.npcs[1].id == 113, 'mobs and map points kept')
     assert(copy.mergedSessions == nil or #copy.mergedSessions == 0, 'session ids are not shared')
-    -- Removing a mob takes its kills and observations.
-    assert(Rec.RemoveNPC(copy, 113) and copy.killCount == 0 and copy.drop.loot.obs[113] == nil)
+    -- Removing a mob takes its kills and observations (here: the original farm's).
+    local obs = farm.drop.loot.obs[113]
+    assert(Rec.RemoveNPC(farm, 113) and farm.killCount == 0 and farm.drop.loot.obs[113] == nil)
+    assert(Rec.RestoreNPC(farm, 113) and farm.killCount == 2 and farm.drop.loot.obs[113] == obs, 'Restore puts the same numbers back')
 end)
 
 -- ------------------------------------------------------------------ 2.16: Rec as the one start
@@ -643,7 +649,7 @@ test('a farm removed while the choice is open: the choice follows, nothing start
     assert(Rec.Remove(b.id))
     assert(p:IsShown() and #p.shownRows == 1 and p.rows[1].farmID == a.id and not p.rows[2]:IsShown(), 'the removed farm left the list')
     assert(p.selected == nil and not p.cont.enabled and find(p.target:GetText(), 'no longer exists'), 'its selection too: ' .. p.target:GetText())
-    assert(p.sub:GetText() == 'A saved custom farm is available here.')
+    assert(p.sub:GetText() == 'A saved farm is available here.')
     assert(p.cont.scripts.OnClick() == nil and not Rec.IsRecording() and #Rec.List() == 1)
     -- Removed without any notice (saved variables changed under it): checked again at the click.
     HUD:SelectStartFarm(a.id)

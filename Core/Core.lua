@@ -3,7 +3,7 @@ local P = ns.Prices
 local session
 local S = {}
 ns.Session = S
-local cached, cachedSkin, cachedCloth, cachedQuality, cachedAt, cachedFee, cachedRealm, cachedSource
+local cached, cachedQuality, cachedAt, cachedFee, cachedRealm, cachedSource
 
 function S.Invalidate()
     cached = nil
@@ -31,11 +31,11 @@ function S.IsRecording() return ns.Recorder ~= nil and ns.Recorder.IsRecording()
 --   passive   - automatic (Options -> Session -> Passive tracking, on by default): runs when no
 --               farm is active and nothing is recorded. Session statistics only: never archived
 --               to the history, no calibration sample, no drop observations per NPC
---               (NgcFarmDB.observed), no farm is created or changed.
---   session   - Start / /ngc start without a farm: as before (history, calibration, observed).
---   farm      - a farm chosen for farming (Farm this in the main window, Auto-start in the chosen
---               farm): a session plus that farm's own statistics (Recorder:Track for a custom
---               farm, merged once by session id when the session ends).
+--               no farm is created or changed (Rec -> Save recent location makes one).
+--   session   - Start / /ngc start without a farm: a session for the history only.
+--   farm      - a saved farm made active (Activate on the Farms page, Auto-start in the chosen
+--               farm): a session plus that farm's own statistics (Recorder:Track, merged once by
+--               session id when the session ends).
 --   recording - Rec (Recorder:Start): a new session of its own, saved through the save window.
 -- Every session has an id (session.id); a new context always begins a new session, so its
 -- current counters start at 0 and nothing from before is carried over.
@@ -93,13 +93,13 @@ local function zone()
     return ok and type(name) == 'string' and name ~= '' and name or nil
 end
 
+-- The saved farm id of a key as NgcFarmDB.mapSpot / activeFarm hold it ('c<id>'), or nil.
+local function farmID(key) return type(key) == 'string' and tonumber(key:match('^c(%d+)$')) or nil end
+S.FarmID = farmID
 local function spotName()
-    local id = NgcFarmDB and NgcFarmDB.mapSpot
-    if type(id) == 'string' and ns.Recorder then                  -- a custom farm ('c<id>')
-        local farm = ns.Recorder.Get(tonumber(id:match('^c(%d+)$')))
-        return farm and farm.name
-    end
-    for _, spot in ipairs(ns.Spots or {}) do if spot.id == id then return spot.name end end
+    local id = farmID(NgcFarmDB and NgcFarmDB.mapSpot)
+    local farm = id and ns.Recorder and ns.Recorder.Get(id)
+    return farm and farm.name
 end
 
 -- The last finished (non-passive) session: its report and label, kept for the Stop report and
@@ -119,21 +119,21 @@ function S.Archive()
     if not ns.History then return nil end
     session.archived = true
     if ns.Recorder then ns.Recorder:Finish(session) end
-    if ns.Tracker then ns.Tracker.AddSample(session, r) end
     if r.total <= 0 and (r.xp or 0) <= 0 and r.elapsed < 60 then return nil end
+    -- 3.0: itemValue = every looted item (Skinning included, once); lootValue is the same number.
     return ns.History.Add({started = session.startedAt or (time and time()) or 0, seconds = math.floor(r.elapsed + .5),
         total = r.total, vendor = r.vendor, auction = r.auction, unknown = r.unknown, stale = r.stale,
-        coins = r.coins, skinValue = r.skinValue, clothValue = r.clothValue, lootValue = r.lootValue, kills = r.kills,
+        coins = r.coins, itemValue = r.itemValue, lootValue = r.itemValue, items = r.itemCount, kills = r.kills,
         xp = r.xp or 0, zone = session.zone or zone(), spot = session.spot, mode = session.mode})
 end
 
 local function newSession(passive, farm)
-    session = {id = S.NewID(), passive = passive and true or nil, farm = farm, items = {}, skinItems = {}, clothItems = {},
+    session = {id = S.NewID(), passive = passive and true or nil, farm = farm, items = {},
         npcKills = {}, copper = 0, kills = 0, skins = 0, busy = 0, started = GetTime(), xp = 0,
         startedMark = ns.Tracker and ns.Tracker.Mark and ns.Tracker.Mark() or 0,
         startedAt = time and time() or 0, zone = zone(),
         spot = farm and farm.name or (not passive and spotName() or nil),
-        mode = farm and farm.custom and 'custom' or (NgcFarmDB and NgcFarmDB.mode or 'single')}
+        mode = farm and 'custom' or passive and 'passive' or 'session'}
     if passive then
         passiveSession = session
         if ns.Passive then ns.Passive.Update(session) end      -- its first location
@@ -274,10 +274,10 @@ function S.ReleaseSnapshot(source, farmID)
     return ns.Passive.Release(p, source.segment, farmID)
 end
 
--- Farm this (main window), Auto-start in the chosen farm, or the farm that was active before a
--- /reload. farm: {key = the farm's id as NgcFarmDB.mapSpot holds it ('c<id>' for a custom farm),
--- name, npcs = {NPC ids of the farm}}. The current session ends (passive: dropped; a session or
--- another farm: archived, its farm increment merged) and a new one begins with zero counters.
+-- Activate (Farms page), Auto-start in the chosen farm, or the farm that was active before a
+-- /reload. farm: {key = the saved farm's id as NgcFarmDB.mapSpot holds it ('c<id>'), name,
+-- npcs = {NPC ids of the farm}}. The current session ends (passive: waits; a session or another
+-- farm: archived, its farm increment merged) and a new one begins with zero counters.
 -- The farm already active: nothing happens (no reset). Refused while recording.
 -- Returns ok, 'already' | 'started' | 'recording'.
 function S.ActivateFarm(farm)
@@ -285,8 +285,8 @@ function S.ActivateFarm(farm)
     if ns.Recorder and ns.Recorder.IsRecording() then return false, 'recording' end
     local active = S.ActiveFarm()
     if active and active.key == farm.key then return true, 'already' end
-    local custom = type(farm.key) == 'string' and tonumber(farm.key:match('^c(%d+)$')) or nil
-    if custom and not (ns.Recorder and ns.Recorder.Get(custom)) then return false end
+    local custom = farmID(farm.key)
+    if not (custom and ns.Recorder and ns.Recorder.Get(custom)) then return false end
     closeSession()
     local npcs = {}
     for _, id in ipairs(type(farm.npcs) == 'table' and farm.npcs or {}) do
@@ -320,11 +320,8 @@ function S.Restore()
     end
     local saved = type(NgcFarmDB) == 'table' and NgcFarmDB.activeFarm
     if type(saved) == 'table' and saved.key ~= nil and not (session and not session.finished) then
-        local valid = false
-        if type(saved.key) == 'string' then
-            local id = tonumber(saved.key:match('^c(%d+)$'))
-            valid = id ~= nil and ns.Recorder ~= nil and ns.Recorder.Get(id) ~= nil
-        else for _, spot in ipairs(ns.Spots or {}) do if spot.id == saved.key then valid = true; break end end end
+        local id = farmID(saved.key)
+        local valid = id ~= nil and ns.Recorder ~= nil and ns.Recorder.Get(id) ~= nil
         if valid and S.ActivateFarm(saved) then return end
         NgcFarmDB.activeFarm = nil
     end
@@ -381,7 +378,7 @@ function S.GetReport()
     if not session then
         return {active = false, running = false, elapsed = 0, minutes = 0,
             total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, perHour = 0, xp = 0, xpPerHour = 0, paused = false, finished = false,
-            coins = 0, items = 0, skinValue = 0, clothValue = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0,
+            coins = 0, items = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0,
             itemCount = 0, itemValue = 0, pending = 0, qualities = {},
             passive = false, context = S.Context()}
     end
@@ -393,8 +390,6 @@ function S.GetReport()
     -- Revalue changed loot/data immediately; live AH scans are picked up within 5s.
     if not cached or fee ~= cachedFee or realm ~= cachedRealm or source ~= cachedSource or now < cachedAt or now - cachedAt >= 5 then
         cached = P.Basket(session.items, 1, fee)
-        cachedSkin = next(session.skinItems or {}) ~= nil and P.Basket(session.skinItems, 1, fee) or nil
-        cachedCloth = next(session.clothItems or {}) ~= nil and P.Basket(session.clothItems, 1, fee) or nil
         -- 2.24: the same loot by item quality (the session window's breakdown), from the same quotes.
         cachedQuality = P.Breakdown and P.Breakdown(session.items, fee) or nil
         cachedAt, cachedFee, cachedRealm, cachedSource = now, fee, realm, source
@@ -406,29 +401,19 @@ function S.GetReport()
     result.segment = session.passive and ns.Passive and ns.Passive.Current(session) or nil     -- where you are (passive)
     result.paused, result.finished = session.minutes ~= nil and not session.finished, session.finished == true
     result.elapsed, result.minutes = elapsed, elapsed / 60
-    -- Total = item value + coins looted; items split into Skinning materials and corpse loot.
-    result.items = cached.total
-    -- Skins / Cloth are shown separately only when that farming is switched on
-    -- (farm type, No Skinning); otherwise they count as ordinary loot (same AH value).
-    local db = NgcFarmDB or {}
-    local R = ns.Recommendations
-    -- Custom farms count Skinning and cloth both; otherwise the Skinning / Tailoring switches decide.
-    local custom = session.mode == 'custom'
-    result.showSkins = custom or not R or R.CountsSkinning(nil, {})
-    result.showCloth = custom or (R and select(2, R.Wants())) or false
-    result.skinValue = result.showSkins and math.min(cachedSkin and cachedSkin.total or 0, cached.total) or 0
-    result.clothValue = result.showCloth and math.min(cachedCloth and cachedCloth.total or 0, cached.total - result.skinValue) or 0
-    result.lootValue = cached.total - result.skinValue - result.clothValue
-    result.coins = session.copper or 0
-    result.total = cached.total + result.coins
-    -- 2.24 (session window): every looted item, Skins and Cloth included (they are parts of it,
-    -- never added again), its pieces and its split by item quality.
-    --   itemValue  = the estimated value of all looted items (Total = coins + itemValue)
+    -- 3.0: one Loot. Every item you receive counts in it once, whatever it came from (corpse,
+    -- Skinning, a chest ...): Total = coins looted + the estimated value of the items.
+    --   coins      = coins looted (real gold)
+    --   itemValue  = the estimated value of all looted items, not gold earned (lootValue: the same)
     --   itemCount  = pieces looted (stack quantities, not item ids)
     --   pending    = pieces whose item data has not loaded yet (no quality, no price so far)
     --   qualities  = {[quality] = {count, value, unknown}} (see Prices.Breakdown)
     local b = cachedQuality
+    result.items = cached.total
     result.itemValue = cached.total
+    result.lootValue = cached.total
+    result.coins = session.copper or 0
+    result.total = cached.total + result.coins
     result.itemCount = b and b.count or 0
     result.pending = b and b.pending or 0
     result.qualities = b and b.qualities or {}
@@ -499,10 +484,9 @@ local function report(r)
     printLine(string.format('Session %.1f min: %s; estimated %s/h.', r.minutes, money(r.total), money(r.perHour)))
     printLine(string.format('Vendor: %s | AH after cut: %s | Unpriced items: %d | Items with stale AH prices: %d',
         money(r.vendor), money(r.auction), r.unknown, r.stale))
-    printLine(string.format('Coins looted: %s | Loot: %s%s%s | Kills: %d (%.0f/h)',
-        money(r.coins), money(r.lootValue), r.showSkins and (' | Skins: ' .. money(r.skinValue)) or '',
-        r.showCloth and (' | Cloth: ' .. money(r.clothValue)) or '', r.kills, r.killsPerHour))
-    printLine('Coins are real gold; item values are estimates, not gold earned. Does not account for repairs, lost deposits or items failing to sell.')
+    printLine(string.format('Coins looted: %s | Loot: %s (%d items) | Kills: %d (%.0f/h)',
+        money(r.coins), money(r.itemValue or r.lootValue), r.itemCount or 0, r.kills, r.killsPerHour))
+    printLine('Coins are real gold; Loot is the estimated value of your items, not sold yet. Repairs, deposits and unsold items are not included.')
 end
 
 -- Match only localized SELF loot messages; other players' loot is not ours.
@@ -554,6 +538,12 @@ frame:SetScript('OnEvent', function(_, event, arg)
         local fee = NgcFarmDB.fee
         if type(fee) ~= 'number' or fee ~= fee or fee < 0 or fee > 1 then NgcFarmDB.fee = 0.05 end
         S.MigrateSavedVariables(NgcFarmDB)
+        -- 3.0: one kind of farm (Migrate.lua). Versioned: runs once, a /reload finds nothing to do.
+        if ns.Migrate then
+            local ok, report = pcall(ns.Migrate.Run, NgcFarmDB)
+            S.migration = ok and report or {status = 'error', error = tostring(report)}
+            if not ok then printLine('data migration failed (' .. tostring(report) .. '). Your data was not changed further; /ngc backup shows the snapshot.') end
+        end
         if ns.History then ns.History.Validate() end
     elseif event == 'PLAYER_ENTERING_WORLD' then
         S.Restore()            -- passive tracking, or the farm active before a /reload (once per login)
@@ -596,15 +586,11 @@ frame:SetScript('OnEvent', function(_, event, arg)
         if not link and single then link = arg:match(single) end
         local id = P.ItemID(link)
         if id then
+            -- Every item received counts once in Loot (corpse, Skinning, chests ...). Where it came
+            -- from is worked out from the loot windows (Tracker, Recorder, Passive) for the drop
+            -- statistics only: a Skinning window is never a corpse observation.
             local n = tonumber(count) or 1
             session.items[id] = (session.items[id] or 0) + n
-            if ns.Tracker and ns.Tracker.SourceOf(id, n) == 'skin' then
-                session.skinItems = session.skinItems or {}
-                session.skinItems[id] = (session.skinItems[id] or 0) + n
-            elseif ns.Tracker and ns.Tracker.IsClothItem(id) then
-                session.clothItems = session.clothItems or {}
-                session.clothItems[id] = (session.clothItems[id] or 0) + n
-            end
             if session.passive and ns.Passive then ns.Passive.Received(session, id, n) end
             S.Invalidate()
         end
@@ -647,13 +633,19 @@ SlashCmdList.NGCFARM = function(text)
         local count = quantity == '' and 1 or quantity and quantity:match('^%d+$') and tonumber(quantity)
         if id and count and count >= 1 and count <= 2147483647 then quote(id, count)
         else printLine('/ngc price ID [COUNT] or an item link (COUNT must be a positive whole number)') end
-    elseif command == 'skins' then
-        for _, id in ipairs({2318, 2319, 4234, 4304, 8170}) do quote(id, 1) end
+    elseif command == 'backup' then
+        local M = ns.Migrate
+        if not M then return end
+        if rest:lower() == 'restore' then
+            local ok, why = M.Restore(NgcFarmDB)
+            printLine(ok and 'the 2.x data is back from the snapshot. Install NgcFarm 2.24 now, or /reload to migrate again.'
+                or ('nothing restored: ' .. tostring(why) .. '.'))
+        else printLine(M.Describe(NgcFarmDB)) end
     elseif command == 'start' then
         S.Start(true)
         printLine('Session started. Tracking your new loot from chat messages. Use /ngc stop to finish.')
     elseif command == 'stop' then
-        if S.IsPassive() then printLine('Passive tracking runs on its own (Options -> Session). /ngc start begins a session.'); return end
+        if S.IsPassive() then printLine('Passive tracking runs on its own (Settings -> Session). /ngc start begins a session.'); return end
         report(S.Finish())
     elseif command == 'pause' then
         if S.IsPassive() then printLine('Passive tracking runs on its own. /ngc start begins a session.')
@@ -682,7 +674,7 @@ SlashCmdList.NGCFARM = function(text)
             printLine('Auction House cut: ' .. percent .. '%')
         else printLine('/ngc fee PERCENT (0-100)') end
     else
-        printLine('/ngc hud [reset] | map | plates | debug | skins | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT')
+        printLine('/ngc hud [reset] | map | plates | debug | price ID [COUNT] | start | pause | resume | stop | report | add ID COUNT | minutes N | fee PERCENT | backup')
         printLine('Market: ' .. (P.RealmKey() or 'realm/faction unavailable') .. '. Auction House cut: ' .. NgcFarmDB.fee * 100 .. '%.')
     end
 end

@@ -1,12 +1,10 @@
 local _, ns = ...
--- Approximate farming area on the world map and the minimap (toggles in the
--- main window; the world map one is also in OpenMap's menu): a soft circle of
--- AREA_YARDS around every spawn point - no paths.
--- Extended Farm: every spawn of the mobs selected for the farm.
--- Single Mob:    every known spawn of the example NPC near the farming spot.
+-- The area of the chosen farm on the world map and the minimap (Settings -> Map; the world map
+-- one is also in OpenMap's menu): one outline around its spawn points, or a soft circle of
+-- AREA_YARDS around every point - no paths. 3.0: only your own farms, from the places where you
+-- killed or saw their mobs (spawn points of the recording), and the recording in progress.
 -- With OpenMap's stitched map, positions come from OpenMapAPI.CanvasFromWorldPos
 -- (and the drawing sits above its art); otherwise from Blizzard's C_Map APIs.
--- Positions are Classic-baseline spawns, so this shows an area, not live mobs.
 local O = {pins = {}, rings = {}, lines = {}, drawn = {pins = 0, lines = 0}}
 ns.MapOverlay = O
 
@@ -141,8 +139,8 @@ function O:SetRow(row)
     if self.UpdateMinimap then self:UpdateMinimap(true) end
 end
 
--- After /reload the main window may not have been opened yet: rebuild the last
--- selected spot from saved settings so the map still has something to draw.
+-- After /reload the main window may not have been opened yet: rebuild the chosen farm's row from
+-- NgcFarmDB.mapSpot ('c<id>') so the map still has something to draw.
 function O:CurrentRow()
     -- Right-click preview from the farm list: shown until the world map closes.
     if self.previewRow then return self.previewRow end
@@ -155,22 +153,10 @@ function O:CurrentRow()
     end
     if self.row then return self.row end
     local db = NgcFarmDB
-    if type(db) ~= 'table' or not db.mapSpot or not ns.Recommendations then return nil end
-    if type(db.mapSpot) == 'string' and ns.Recorder then
-        local farm = ns.Recorder.Get(tonumber(db.mapSpot:match('^c(%d+)$')))
-        if farm then self.row = ns.Recorder.Evaluate(farm, {fee = db.fee}); return self.row end
-        return nil
-    end
-    for _, spot in ipairs(ns.Spots or {}) do
-        if spot.id == db.mapSpot then
-            local profile = ns.Recommendations.Profile()
-            local options = {fee = db.fee, killsPerHour = db.killsPerHour or 60, mode = db.mode}
-            local ok, row
-            if db.mode == 'ultimate' and ns.Routes then ok, row = pcall(ns.Routes.Evaluate, spot, profile, options)
-            else ok, row = pcall(ns.Recommendations.Evaluate, spot, profile, options) end
-            if ok then self.row = row; return row end
-        end
-    end
+    if type(db) ~= 'table' or type(db.mapSpot) ~= 'string' or not ns.Recorder then return nil end
+    local farm = ns.Recorder.Get(tonumber(db.mapSpot:match('^c(%d+)$')))
+    if farm then self.row = ns.Recorder.Evaluate(farm, {fee = db.fee}); return self.row end
+    return nil
 end
 
 -- World-yard points for a ranked row; second value is the map instance (0/1).
@@ -194,18 +180,7 @@ function O.BuildPoints(row)
         if #list == 0 or farm.map == nil then return nil end
         return list, farm.map, {x = sx / #list, y = sy / #list}
     end
-    local spot = row and row.spot
-    local data = spot and ns.RouteData and ns.RouteData.routes and ns.RouteData.routes[spot.id]
-    if not data then return nil end
-    local list = {}
-    if row.mode == 'ultimate' and type(row.order) == 'table' then
-        for _, n in ipairs(row.order) do list[#list + 1] = {x = data.x + n.x, y = data.y + n.y, anchor = n.npc == spot.id} end
-        return list, data.map, data
-    end
-    for _, n in ipairs(ns.Routes and ns.Routes.Nodes(spot.id) or {}) do
-        if n.npc == spot.id then list[#list + 1] = {x = data.x + n.x, y = data.y + n.y, anchor = true} end
-    end
-    return list, data.map, data
+    return nil
 end
 
 local function canvas()
@@ -383,7 +358,7 @@ function O:InstallOpenMap()
     end
     if type(api.RegisterMenuToggle) == 'function' then
         pcall(api.RegisterMenuToggle, 'NgcFarm', {id = 'farmArea', label = 'NgcFarm: farm area',
-            icon = 'Interface\\Icons\\INV_Misc_Pelt_Wolf_01', section = 'NgcFarm',
+            icon = 'Interface\\AddOns\\NgcFarm\\Media\\icon', section = 'NgcFarm',
             get = function() return O:IsEnabled() end,
             set = function(on) O:SetEnabled(on); if ns.UI and ns.UI.panel and ns.UI.panel.map then ns.UI.panel.map:SetChecked(O:IsEnabled()) end end})
     end
@@ -423,7 +398,8 @@ end
 -- TomTom waypoint at the middle of a farm's spawns (zone map coordinates).
 function O.WaypointTarget(row)
     local spot = type(row) == 'table' and row.spot
-    local mapID = spot and O.ZoneMapID(spot.zone)
+    local farm = type(row) == 'table' and row.custom
+    local mapID = (farm and type(farm.uiMap) == 'number' and farm.uiMap) or (spot and O.ZoneMapID(spot.zone))
     if not mapID then return nil end
     local list, instance = O.Points(row)
     if list and #list > 0 then
@@ -433,7 +409,6 @@ function O.WaypointTarget(row)
         local nx, ny = toMap(instance, sx / #list, sy / #list, mapID, conv)
         if nx then return mapID, nx, ny end
     end
-    if type(spot.x) == 'number' and spot.x > 0 and type(spot.y) == 'number' then return mapID, spot.x / 100, spot.y / 100 end
 end
 function O.TomTom() local t = _G.TomTom; return type(t) == 'table' and type(t.AddWaypoint) == 'function' and t or nil end
 function O:Waypoint(row)
@@ -453,7 +428,8 @@ function O:Preview(row)
     self.previewRow = row
     if not self.installed then self:Install() end
     local map = _G.WorldMapFrame
-    local mapID = O.ZoneMapID(row.spot and row.spot.zone)
+    local farm = row.custom
+    local mapID = (farm and type(farm.uiMap) == 'number' and farm.uiMap) or O.ZoneMapID(row.spot and row.spot.zone)
     if map then
         if not map:IsShown() then
             if type(ToggleWorldMap) == 'function' then pcall(ToggleWorldMap)
@@ -605,8 +581,8 @@ end)
 function O:Diagnose(out)
     local function yes(v) return v and 'yes' or 'NO' end
     local row = self:CurrentRow()
-    out('Map overlay enabled: ' .. yes(self:IsEnabled()) .. ' (toggle "Show on world map" in the main window)')
-    out('Spot: ' .. (row and (row.spot.name .. ' / ' .. tostring(row.mode or 'single')) or 'NONE - open the main window and pick a spot'))
+    out('Map overlay enabled: ' .. yes(self:IsEnabled()) .. ' (Settings -> Map -> World map / OpenMap)')
+    out('Farm: ' .. (row and tostring(row.spot and row.spot.name) or 'NONE - choose a farm on the Farms page'))
     local map, child = canvas()
     out('WorldMapFrame: ' .. yes(map) .. ', open: ' .. yes(map and map:IsShown()) .. ', canvas: ' .. yes(child)
         .. ', hooks: ' .. yes(self.installed))

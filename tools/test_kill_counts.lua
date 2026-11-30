@@ -97,8 +97,8 @@ local function fresh(db, chardb)
     GameTooltipTextLeft1 = GameTooltip:CreateFontString()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'KillPlates.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'KillPlates.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -503,14 +503,15 @@ test('session and farm statistics are unchanged by the kill counts', function()
     loot({g(113, 1)})
     local s = ns.Session.Current()
     assert(ns.Tracker.SessionKills(s) == 1, 'session kills ' .. tostring(ns.Tracker.SessionKills(s)))
-    assert(NgcFarmDB.observed[113].kills == 1, 'drop-chance denominator: one corpse')
+    assert(NgcFarmDB.observed == nil, '3.0: no drop data per NPC is written any more')
     assert(K.Count(113) == 1)
     -- Counted globally without touching the farms: kills before the session are not in it.
     loot({g(113, 2)})
-    assert(K.Count(113) == 2 and NgcFarmDB.observed[113].kills == 2 and ns.Tracker.SessionKills(s) == 2)
+    assert(K.Count(113) == 2 and ns.Tracker.SessionKills(s) == 2)
     ns.Session.Stop()
     loot({g(113, 3)})
-    assert(K.Count(113) == 3 and NgcFarmDB.observed[113].kills == 2, 'paused session: only the kill count grows')
+    assert(K.Count(113) == 3 and ns.Tracker.SessionKills(s) == 2, 'paused session: only the kill count grows')
+
 end)
 
 test('UNIT_HEALTH is listened to out of a session only while fighting', function()

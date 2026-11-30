@@ -96,8 +96,8 @@ local function fresh(db, charDB)
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
     NgcFarmCharDB = charDB
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Core.lua', 'Watch.lua',
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Kills.lua', 'Passive.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua',
         'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
@@ -294,7 +294,8 @@ end
 
 test('statistics: rows in order, three aligned columns, every basic quality at zero from the start', function()
     local f, rows = stats()
-    assert(shownKeys(f) == 'kills,items,coins,loot,q0,q1,q2,q3,q4,q5,skins,perHour,total', shownKeys(f))
+    assert(shownKeys(f) == 'kills,items,coins,loot,q0,q1,q2,q3,q4,q5,perHour,total', shownKeys(f))
+    assert(rows.skins == nil and rows.cloth == nil, '3.0: no Skins / Cloth rows')
     for q = 0, 5 do
         local row = rows['q' .. q]
         assert(row.count:GetText() == '|cff6f6f740|r' and plain(row.value:GetText()) == '0' and row.mark:GetText() == '', 'q' .. q .. ' at zero')
@@ -314,7 +315,7 @@ test('statistics: rows in order, three aligned columns, every basic quality at z
         and rows.q2.name:GetText() == '|cff1eff00Uncommon|r' and rows.q3.name:GetText() == '|cff0070ddRare|r'
         and rows.q4.name:GetText() == '|cffa335eeEpic|r' and rows.q5.name:GetText() == '|cffff8000Legendary|r')
     -- A thin line above Gold / h; Total a size larger.
-    assert(f.statRule:IsShown() and y(f.statRule) > y(rows.skins.name) and y(f.statRule) < y(rows.perHour.name))
+    assert(f.statRule:IsShown() and y(f.statRule) > y(rows.q5.name) and y(f.statRule) < y(rows.perHour.name))
     assert(f.sizes.statTotal > f.sizes.stat and rows.total.name:GetText() == 'Total' and rows.perHour.name:GetText() == 'Gold / h')
     -- XP/h stays a line of its own below the statistics.
     assert(f.xp:IsShown() and y(f.xp) > y(rows.total.name))
@@ -347,7 +348,7 @@ test('statistics: qualities, stacks, coins, loot and total agree with the sessio
     -- Tooltips: short, one line each when nothing is missing.
     local t, lines = tipOf(rows.items.hit); assert(t == 'Items' and lines[1] == 'Total items looted, including stack quantities.' and #lines == 1)
     t, lines = tipOf(rows.coins.hit); assert(t == 'Coins' and lines[1] == 'Gold collected during this session.' and #lines == 1)
-    t, lines = tipOf(rows.loot.hit); assert(t == 'Loot' and lines[1] == 'Estimated value of looted items.' and #lines == 1)
+    t, lines = tipOf(rows.loot.hit); assert(t == 'Loot' and lines[1] == 'Estimated value of every looted item, Skinning included.' and #lines == 1)
     t, lines = tipOf(rows.total.hit); assert(t == 'Total' and lines[1] == 'Coins + estimated loot value.' and #lines == 1)
     t, lines = tipOf(rows.q1.hit); assert(t == '|cffffffffCommon|r' and lines[1] == '4 items • ' .. ns.Money(net(100, 4)) and #lines == 1, tostring(lines[1]))
     t, lines = tipOf(rows.q2.hit); assert(lines[1] == '1 item • ' .. ns.Money(net(10000, 1)))
@@ -399,39 +400,36 @@ test('statistics: late item data keeps its pieces, joins its quality once, a mis
     assert(n == r.itemCount and v == r.itemValue)
 end)
 
-test('statistics: Skins and Cloth are parts of Loot, never added again', function()
+test('statistics 3.0: one Loot - skinned items and cloth count once in Items, Loot, qualities, Total and gold/h; history too', function()
     local f, rows = stats()
-    local T = ns.Tracker
-    local source, cloth = T.SourceOf, T.IsClothItem
-    T.SourceOf = function(id) return id == 900001 and 'skin' or nil end
-    T.IsClothItem = function(id) return id == 900002 end
-    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = true, true
-    ns.Recommendations.ResetProfessions()
-    local before = ns.Session.GetReport()
+    local S = ns.Session
+    S.Start(true); refresh(f)
+    -- A Skinning window right before the chat line: still one item of Loot, never a second count.
+    ns.Tracker._SkinCast()
     loot(900001, 4); loot(900002); loot(900003); coins(100)
     refresh(f)
-    local r = ns.Session.GetReport()
-    T.SourceOf, T.IsClothItem = source, cloth
-    assert(r.showSkins and r.showCloth, 'both counted')
-    assert(r.skinValue == net(100, 4) and r.clothValue == net(10000, 1))
-    assert(r.itemValue == net(100, 4) + net(10000, 1) + net(50000, 1), 'Loot holds Skins and Cloth once')
-    assert(r.total == r.coins + r.itemValue and r.coins == before.coins + 100)
+    local r = S.GetReport()
+    assert(r.skinValue == nil and r.clothValue == nil and r.showSkins == nil, 'no separate Skins / Cloth numbers')
+    assert(r.itemCount == 6 and r.itemValue == net(100, 4) + net(10000, 1) + net(50000, 1), 'every item once in Loot')
+    assert(r.lootValue == r.itemValue and r.total == r.coins + r.itemValue, 'Total = Coins + Loot')
+    assert(r.perHour == r.total * 3600 / math.max(r.elapsed, 1), 'gold/h from the recorded total and the active time')
     local n, v = qualitySums(r)
     assert(n == 6 and v == r.itemValue, 'the quality rows hold them once')
-    assert(rows.skins.name:IsShown() and rows.skins.name:GetText() == 'incl. Skins' and rows.skins.value:GetText() == ns.Money(r.skinValue))
-    assert(rows.cloth.name:IsShown() and rows.cloth.name:GetText() == 'incl. Cloth' and rows.cloth.value:GetText() == ns.Money(r.clothValue))
-    assert(y(rows.skins.name) > y(rows.q5.name) and y(rows.cloth.name) > y(rows.skins.name) and y(rows.cloth.name) < y(rows.perHour.name))
-    local t, lines = tipOf(rows.skins.hit)
-    assert(t == 'Skins' and lines[1] == 'Skinning materials, already part of Loot.')
-    -- Total only hides them, as it hid the old Loot / Skins / Cloth line.
-    HUD:SetTotalOnly(true); HUD:Refresh()
-    assert(not rows.skins.name:IsShown() and not rows.cloth.name:IsShown())
-    HUD:SetTotalOnly(false)
-    -- Skinning and Tailoring off: no parts shown, the same Loot.
-    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = false, false
-    refresh(f)
-    assert(not rows.skins.name:IsShown() and not rows.cloth.name:IsShown() and ns.Session.GetReport().itemValue == r.itemValue)
-    NgcFarmDB.useSkinning, NgcFarmDB.useCloth = nil, nil
+    assert(rows.loot.value:GetText() == ns.Money(r.itemValue) and rows.skins == nil and rows.cloth == nil)
+    for _, key in ipairs({'kills', 'items', 'coins', 'loot', 'perHour', 'total'}) do assert(rows[key].name:IsShown(), key) end
+    -- The hover card and the chat report say the same: no Skins / Cloth lines.
+    HUD:SetCollapsed(true); HUD:Refresh()
+    GameTooltip.lines = nil; f.barHit.scripts.OnEnter(f.barHit)
+    local card = table.concat(GameTooltip.lines, '\n')
+    assert(not card:find('Skins', 1, true) and not card:find('Cloth', 1, true) and not card:find('Skinned', 1, true), card)
+    f.barHit.scripts.OnLeave(f.barHit); HUD:SetCollapsed(false)
+    -- History: one item value (coins apart), the same as the window showed.
+    local before = #(NgcFarmDB.history or {})
+    clock = clock + 120
+    S.Finish()
+    local e = NgcFarmDB.history[#NgcFarmDB.history]
+    assert(#NgcFarmDB.history == before + 1 and e.itemValue == r.itemValue and e.lootValue == r.itemValue and e.coins == r.coins)
+    assert(e.total == e.coins + e.itemValue and e.skinValue == nil and e.clothValue == nil, 'no double counting in the history')
 end)
 
 test('statistics: reset, pause, a new session, an active farm and a recording start from zero; history kept', function()
@@ -460,7 +458,8 @@ test('statistics: reset, pause, a new session, an active farm and a recording st
     r = S.GetReport()
     assert(r.passive and r.itemCount == 3 and r.qualities[2].count == 2 and rows.items.value:GetText() == '3')
     -- An active farm: a new session.
-    assert(S.ActivateFarm({key = 1, name = 'Test farm', npcs = {113}}))
+    local farm = ns.Recorder.Commit({name = 'Test farm', kills = {}, npcs = {{id = 113, name = 'Boar', count = 0}}, items = {}, seconds = 0})
+    assert(S.ActivateFarm({key = 'c' .. farm.id, name = 'Test farm', npcs = {113}}))
     refresh(f)
     assert(S.Context() == 'farm' and S.GetReport().itemCount == 0)
     loot(900004); refresh(f); assert(rows.q4.count:GetText() == '1' and rows.items.value:GetText() == '1')
@@ -479,7 +478,7 @@ test('statistics: quality switch, Total only first, collapse and expand; the col
     local all = shownKeys(f)
     local h = f.height
     HUD:SetShowQuality(false)
-    assert(NgcFarmDB.hud.showQuality == false and shownKeys(f) == 'kills,items,coins,loot,skins,perHour,total', shownKeys(f))
+    assert(NgcFarmDB.hud.showQuality == false and shownKeys(f) == 'kills,items,coins,loot,perHour,total', shownKeys(f))
     assert(f.height < h)
     -- Total only wins over the breakdown switch.
     HUD:SetTotalOnly(true)
@@ -591,10 +590,11 @@ test('statistics: another quality gets its own row once looted; the game colours
     ITEM_QUALITY_COLORS = {[2] = {r = .1, g = 1, b = 0}}
     local f, rows = stats()
     assert(rows.q2.name:GetText() == '|cff1aff00Uncommon|r', rows.q2.name:GetText())
-    assert(rows.q7 == nil and shownKeys(f):find('q5,skins', 1, true))
+    assert(rows.q7 == nil and shownKeys(f):find('q5,perHour', 1, true))
     loot(900007, 2); refresh(f)
     rows = f.statRows
-    assert(rows.q7 and rows.q7.name:GetText() == '|cff00ccffHeirloom|r' and shownKeys(f):find('q5,q7,skins', 1, true), shownKeys(f))
+    assert(rows.q7 and rows.q7.name:GetText() == '|cff00ccffHeirloom|r' and shownKeys(f):find('q5,q7,perHour', 1, true), shownKeys(f))
+
     assert(rows.q7.count:GetText() == '2' and rows.q7.value:GetText() == ns.Money(net(1000, 2)))
     local r = ns.Session.GetReport()
     local n, v = qualitySums(r)

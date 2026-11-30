@@ -1,4 +1,4 @@
--- Items taken off a custom farm's list (save window, main data) and the sample grade-up notice.
+-- Items taken off a farm's list (save window, main data) and the sample grade-up notice.
 -- Run with any Lua 5.1-compatible interpreter (texlua) or via test_exclusions.py.
 -- Mocked WoW APIs only: nothing here was run in the game client.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
@@ -93,8 +93,8 @@ local function fresh(db)
     GameTooltipTextLeft1 = GameTooltip:CreateFontString()
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
-    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'SpotsExtra.lua', 'Recommendations.lua',
-        'RouteData.lua', 'Routes.lua', 'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
+    for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -246,8 +246,8 @@ test('new farm: X takes an item off the list before saving, Undo and Restore bri
     assert(d.removedShown and removedFor(d, MEAT) and d.undo:IsShown(), 'listed under Removed items, Undo offered')
     assert(find(d.lootLabel:GetText(), '1 listed') and find(d.removedLabel:GetText(), 'REMOVED ITEMS (1)'), d.lootLabel:GetText())
     assert(totalLine(d) == total, 'what you received does not change: ' .. tostring(totalLine(d)) .. ' vs ' .. tostring(total))
-    assert(find(d.money:GetText(), 'Listed items') and find(d.grade:GetText(), 'estimate (listed items)'), d.money:GetText())
-    assert(d.grade:GetText() ~= grade, 'the estimate counts listed items only')
+    assert(find(d.money:GetText(), 'Listed items') and find(d.money:GetText(), 'still in the totals'), d.money:GetText())
+    assert(d.grade:GetText() == grade, '3.0: gold/h is what you received, the list does not change it')
     assert(NgcFarmDB.recordDraft.excludeAdd[MEAT], 'kept in the draft (survives a /reload)')
     assert(#Rec.List() == 0, 'nothing stored before Save')
     -- Undo, then remove again and restore with the Restore button.
@@ -268,7 +268,7 @@ test('new farm: X takes an item off the list before saving, Undo and Restore bri
     assert(farm.mobLoot[113].items[MEAT] == 5, 'loot per mob kept')
     local row = Rec.Evaluate(farm, {})
     assert(row.listedCount == 1 and row.excludedCount == 1 and row.hidden[1].item.id == MEAT and row.details[1].item.id == LEATHER)
-    assert(row.allLoot > row.loot and math.abs(row.allLoot - row.loot - row.hiddenLoot) < 1e-6, 'listed + removed = everything received')
+    assert(row.lootValue > row.listedValue and math.abs(row.lootValue - row.listedValue - row.hiddenValue) < 1e-6, 'listed + removed = everything received')
 end)
 
 test('continued farm: changes are a draft until Save changes; Discard leaves the saved list; a dropped excluded item stays off', function()
@@ -342,7 +342,8 @@ test('main data: SetExcluded saves at once, restores, never touches kills, other
     -- Every item off the list: an empty list, the totals stay.
     Rec.SetExcluded(a.id, MEAT, true); Rec.SetExcluded(a.id, LEATHER, true)
     local row = Rec.Evaluate(a, {})
-    assert(row.listedCount == 0 and #row.details == 0 and row.excludedCount == 2 and row.loot == 0 and row.allLoot > 0)
+    assert(row.listedCount == 0 and #row.details == 0 and row.excludedCount == 2 and row.listedValue == 0 and row.lootValue > 0)
+    assert(row.total == row.lootValue + row.coins and row.perHour > 0, 'Loot and gold/h keep every item received')
     -- Export / import carries the list.
     local copy = Rec.Import(Rec.Export(a))
     assert(copy.excluded[MEAT] and copy.excluded[LEATHER] and copy.id ~= a.id)
@@ -372,7 +373,8 @@ test('old saved variables: no exclusions, broken fields are cleaned once', funct
         {id = 5, name = 'Odd', seconds = 600, kills = {}, npcs = {}, items = {[MEAT] = 1}, excluded = {[MEAT] = true, x = 3, [-1] = 4, [2.5] = 1}, schema = 2}}
     NgcFarmDB.customSchema = 2
     local list = ns.Recorder.List()
-    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 3)
+    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 4)
+
     local old, odd = ns.Recorder.Get(4), ns.Recorder.Get(5)
     assert(old.excluded == nil and old.items[MEAT] == 2 and ns.Recorder.Evaluate(old, {}).listedCount == 1, 'no field: nothing excluded')
     assert(odd.excluded[MEAT] == 0 and odd.excluded.x == nil and odd.excluded[-1] == nil and odd.excluded[2.5] == nil)

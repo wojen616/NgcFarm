@@ -1,8 +1,10 @@
 local _, ns = ...
 -- Saved farming sessions (NgcFarmDB.history) and their totals.
 -- A session is archived when it is stopped, replaced by a new one, reset,
--- or still open at logout. total = coins looted + estimated item value
--- (coins, skinValue and lootValue are kept separately since 1.1.0).
+-- or still open at logout. total = coins looted + estimated item value.
+-- 3.0: itemValue = every looted item once (Skinning and cloth included); entries saved by 2.x got
+-- itemValue = total - coins from the migration and keep their old lootValue / skinValue /
+-- clothValue fields as they were (those were parts of the item value, never added on top).
 local H = {MAX = 500}
 ns.History = H
 
@@ -70,7 +72,7 @@ function H.Merge(ids)
     end
     if #picked < 2 then return nil end
     local merged = {started = math.huge, seconds = 0, total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, xp = 0, merged = 0}
-    local extra = {'coins', 'skinValue', 'clothValue', 'lootValue', 'kills'}
+    local extra = {'coins', 'itemValue', 'skinValue', 'clothValue', 'lootValue', 'kills', 'items'}
     local function join(field, sep)
         local seen, out = {}, {}
         for _, e in ipairs(picked) do
@@ -114,8 +116,14 @@ end
 -- Label of the farm a session was on: the spot / custom farm, else the zone.
 function H.FarmName(e)
     if type(e.spot) == 'string' and e.spot ~= '' then return e.spot end
-    if e.mode == 'custom' then return 'Custom recording' end
+    if e.mode == 'custom' then return 'Recording' end
     return e.zone or '?'
+end
+
+-- The item value of an entry (one Loot, see the top of this file).
+function H.ItemValue(e)
+    if ns.Migrate and ns.Migrate.ItemValue then return ns.Migrate.ItemValue(e) end
+    return number(e.itemValue) and e.itemValue or (number(e.total) and number(e.coins) and e.total - e.coins) or e.total or 0
 end
 
 -- Sessions grouped by farm, best average gold/h first: {name, count, seconds, total,

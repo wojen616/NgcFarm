@@ -95,49 +95,34 @@ function W.CheckIdle(t)
     return true
 end
 
--- Inside the chosen farm? (Database farm: within the farm radius of its centre;
--- custom farm: within 300 yd of one of its spawn points.)
+-- The saved farm chosen on the Farms page (NgcFarmDB.mapSpot = 'c<id>'), or nil.
+local function chosen()
+    local id = db().mapSpot
+    id = type(id) == 'string' and tonumber(id:match('^c(%d+)$'))
+    return id and ns.Recorder and ns.Recorder.Get(id) or nil
+end
+
+-- Inside the chosen farm? Within 300 yd of one of its spawn points (same map instance).
 function W.InChosenFarm()
     local O = ns.MapOverlay
     if not (O and O.PlayerWorld) then return false end
     local x, y, instance = O.PlayerWorld()          -- (an and/or chain would keep only x)
     if not x then return false end
-    local id = db().mapSpot
-    if type(id) == 'string' and ns.Recorder then
-        local farm = ns.Recorder.Get(tonumber(id:match('^c(%d+)$')))
-        if not farm or farm.map ~= instance then return false end
-        for _, p in ipairs(farm.spawns or {}) do
-            if p.x and (p.x - x) ^ 2 + (p.y - y) ^ 2 <= 300 ^ 2 then return true end
-        end
-        return false
+    local farm = chosen()
+    if not farm or farm.map ~= instance then return false end
+    for _, p in ipairs(farm.spawns or {}) do
+        if p.x and (p.x - x) ^ 2 + (p.y - y) ^ 2 <= 300 ^ 2 then return true end
     end
-    local r = ns.RouteData and ns.RouteData.routes and ns.RouteData.routes[id]
-    local radius = ns.RouteData and ns.RouteData.candidateRadius or 800
-    return r ~= nil and r.map == instance and (r.x - x) ^ 2 + (r.y - y) ^ 2 <= radius ^ 2
+    return false
 end
 
--- The chosen farm (NgcFarmDB.mapSpot) as Session.ActivateFarm takes it: {key, name, npcs}.
--- NPC ids: a custom farm's recorded mobs, a database farm's own NPC (Single Mob) or the
--- members of its route (NgcFarmDB.routeNPCs, set when the farm was shown).
+-- The chosen farm as Session.ActivateFarm takes it: {key, name, npcs = its recorded mobs}.
 function W.ChosenFarm()
-    local id = db().mapSpot
-    if id == nil then return nil end
-    local name, npcs = nil, {}
-    if type(id) == 'string' and ns.Recorder then
-        local farm = ns.Recorder.Get(tonumber(id:match('^c(%d+)$')))
-        if not farm then return nil end
-        name = farm.name
-        for _, n in ipairs(farm.npcs or {}) do if type(n.id) == 'number' and n.id > 0 then npcs[#npcs + 1] = n.id end end
-    else
-        for _, spot in ipairs(ns.Spots or {}) do if spot.id == id then name = spot.name; break end end
-        if type(id) == 'number' then npcs[1] = id end
-        if db().mode == 'ultimate' then
-            for _, n in ipairs(type(db().routeNPCs) == 'table' and db().routeNPCs or {}) do
-                if type(n) == 'number' and n ~= id then npcs[#npcs + 1] = n end
-            end
-        end
-    end
-    return {key = id, name = name, npcs = npcs}
+    local farm = chosen()
+    if not farm then return nil end
+    local npcs = {}
+    for _, n in ipairs(farm.npcs or {}) do if type(n.id) == 'number' and n.id > 0 then npcs[#npcs + 1] = n.id end end
+    return {key = 'c' .. farm.id, name = farm.name, npcs = npcs}
 end
 
 -- Entering combat: resume an auto-paused session, or start one in the chosen farm.
@@ -186,16 +171,6 @@ function W.Crowd(t)
     return {players = n, tapped = #tapped, crowded = n >= W.CROWD_PLAYERS or #tapped >= W.CROWD_TAPPED}
 end
 function W.ResetCrowd() players, tapped = {}, {} end
-
--- A better-ranked farm to suggest when this one is crowded (from the main window list).
-function W.Alternative()
-    local panel = ns.UI and ns.UI.panel
-    local current = db().mapSpot
-    for _, b in ipairs(panel and panel.rows or {}) do
-        local row = b.row
-        if row and row.eligible ~= false and row.spot and row.spot.id ~= current and not row.custom then return row.spot end
-    end
-end
 
 -- Events ------------------------------------------------------------------------
 local events = CreateFrame('Frame')
