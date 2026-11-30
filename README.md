@@ -39,8 +39,14 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
 
 **Farms**
-- Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed or saw them (map
-  points), every item received with its pieces and value, coins, XP.
+- Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed them (map points;
+  seeing one of those mobs elsewhere adds a point too), every item received with its pieces and
+  value, coins, XP.
+- **Only mobs you killed**: a mob is on a farm only with at least one kill of yours in that farm's
+  own data (the recording, the location, the session, or the farm being continued). Seeing,
+  targeting or walking past a mob, or kills of it elsewhere (`K: n`), never add it. A kill of yours
+  is a mob tagged by you or your group that you or your pet fought, or a corpse you opened; Skinning
+  a corpse is not a kill. A recording with no such kill is not saved ("No recorded kills to save.").
 - **Gold / hour** = (coins + loot value) / recorded time. **Sample** grade from your own kills and
   time: Bronze 20 kills and 5 min, Silver 75 and 15, Gold 200 and 30 (both needed).
 - **My drop chance** per item: corpses that had it / corpses you observed (opened alone while

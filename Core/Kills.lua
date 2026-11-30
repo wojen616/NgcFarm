@@ -138,19 +138,23 @@ function K.Credit(guid, npc)
 end
 
 -- Nameplate deaths -------------------------------------------------------------------
+-- The rule for "this nameplate death is a kill of yours" is Tracker.Verdict (3.0.3): the same
+-- one for these counts, the sessions and the recordings / active farms.
+function K.Verdict(unit)
+    local T = ns.Tracker
+    if not (T and T.Verdict) then return nil end
+    return T.Verdict(unit)
+end
+
 -- Called by the Tracker's event frame (UNIT_HEALTH and NAME_PLATE_UNIT_REMOVED) after its own
 -- engagement check and before it forgets the nameplate, so "fought" is the same as for sessions.
 local deadPlates = {}
 function K.CheckDeath(unit)
     if type(unit) ~= 'string' or deadPlates[unit] then return false end
-    local dead = call(UnitIsDead, unit)
-    if not public(dead) or dead ~= true then return false end
+    local verdict = K.Verdict(unit)
+    if verdict == nil then return false end
     deadPlates[unit] = true
-    local denied = call(UnitIsTapDenied, unit)
-    if public(denied) and denied == true then return false end            -- someone else's kill
-    if call(UnitIsPlayer, unit) == true then return false end
-    local T = ns.Tracker
-    if not (T and T.WasEngaged and T.WasEngaged(unit)) then return false end   -- only mobs you fought
+    if verdict ~= 'yours' then return false end
     local guid = call(UnitGUID, unit)
     return K.Credit(guid, K.NPCID(guid))
 end

@@ -193,19 +193,40 @@ function T.WasEngaged(unit)
     -- One-shot kills: no health update before death, but it is your target.
     return call(UnitIsUnit, 'target', unit) == true
 end
+-- The one rule for "this nameplate death is a kill of yours", used by the K counts, the sessions
+-- (here) and the recordings / active farms (Recorder) alike (3.0.3):
+--   'yours'    - dead, not tap-denied (tagged by you or your group: the game gives you the kill),
+--                not a player, and you fought it (T.WasEngaged: you or your pet on its threat
+--                table, it targeted you or your pet, or it was your target);
+--   'denied'   - tagged by someone outside your group: their kill, never yours;
+--   'player'   - a player character;
+--   'unfought' - tagged by nobody else but you never fought it (a guard's or a group member's
+--                fight you took no part in);
+--   nil        - not dead (or the client hides it).
+-- Who dealt the last blow is not asked: the client gives addons no combat log, so taking part
+-- (threat) and the tag are what can be read.
+function T.Verdict(unit)
+    if type(unit) ~= 'string' then return nil end
+    local dead = call(UnitIsDead, unit)
+    if not public(dead) or dead ~= true then return nil end
+    local denied = call(UnitIsTapDenied, unit)
+    if public(denied) and denied == true then return 'denied' end
+    if call(UnitIsPlayer, unit) == true then return 'player' end
+    if not T.WasEngaged(unit) then return 'unfought' end
+    return 'yours'
+end
+
 function T:CheckDeath(unit)
     local s = session()
     if not s or not running() or type(unit) ~= 'string' or deadUnits[unit] then return false end
-    local dead = call(UnitIsDead, unit)
-    if not public(dead) or dead ~= true then return false end
+    local verdict = T.Verdict(unit)                             -- the same rule as the K counts
+    if verdict == nil then return false end
     deadUnits[unit] = true
-    local denied = call(UnitIsTapDenied, unit)
-    if public(denied) and denied == true then
+    if verdict == 'denied' then
         if ns.Watch and ns.Watch.TappedByOthers then ns.Watch.TappedByOthers() end   -- someone else farms here
         return false
     end
-    if call(UnitIsPlayer, unit) == true then return false end
-    if not T.WasEngaged(unit) then return false end
+    if verdict ~= 'yours' then return false end
     local guid = call(UnitGUID, unit)
     if type(guid) == 'string' and public(guid) then
         if killed[guid] or T.OldCorpse(guid, s.startedMark) then return false end   -- (a kill of an earlier session)
@@ -306,7 +327,9 @@ function T:OnLoot()
     for guid, npc in pairs(corpses) do
         local hidden = guid:find('^t:') ~= nil
         local skin = skinCast or (not hidden and seen[guid] ~= nil)
-        local newKill = (hidden and not skin) or (not hidden and not seen[guid])
+        -- 3.0.3: a Skinning window is never a kill by itself (anyone may skin a corpse once it is
+        -- looted), the same rule as the K counts (Kills.OnLoot).
+        local newKill = not skin
         -- A corpse of an earlier session (see T.OldCorpse): no kill, no drop observation here.
         old[guid] = not hidden and T.OldCorpse(guid, s.startedMark) or nil
         if newKill and not old[guid] then
