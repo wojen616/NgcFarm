@@ -176,7 +176,7 @@ class PricesTest(unittest.TestCase):
             assert(panel.tabs.farming:GetText():find('Farms',1,true) and panel.tabs.history:GetText():find('History',1,true)
                 and panel.tabs.options:GetText():find('Settings',1,true))
             assert(panel.modeButtons==nil and panel.matButtons==nil and panel.listTabs==nil and panel.level==nil and panel.kph==nil)
-            assert(panel.farmsTitle:GetText()=='Farms' and panel.moduleTitle:GetText()=='Modules')
+            assert(panel.farmsTitle==panel.tabs.farming and panel.farmsTitle:GetText():find('Farms',1,true) and panel.moduleTitle:GetText()=='Modules')
             assert(panel.sideFarms[1]:IsShown() and panel.sideFarms[1]:GetText():find('Boars',1,true) and not panel.sideArchive:IsShown())
             -- The farm: one Loot (every item received), coins apart, gold/h from the recorded time.
             local row=panel.rows[1].row

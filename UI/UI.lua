@@ -652,7 +652,7 @@ function UI:LayoutSidebar()
     local R=ns.Recorder
     local farms=R and R.List() or {}
     local archived=R and R.Archived and R.Archived() or {}
-    local y=-246
+    local y=-214
     panel.sideFarms=panel.sideFarms or {}
     local shown=math.min(#farms,UI.SIDE_FARMS)
     for i=1,shown do
@@ -752,6 +752,10 @@ function UI:PaintSidebar()
     local onFarms = panel.tab == 'farming'
     for _, b in ipairs(panel.sideFarms or {}) do UI.SetActive(b, onFarms and panel.view ~= 'archive' and b.farmID ~= nil and panel.selected == 'c' .. b.farmID) end
     if panel.sideArchive then UI.SetActive(panel.sideArchive, onFarms and panel.view == 'archive') end
+    -- One mark in the Farms section: the farm (or the archive) shown, else the heading itself.
+    local entry = onFarms and panel.view == 'archive' and panel.sideArchive and panel.sideArchive:IsShown()
+    for _, b in ipairs(panel.sideFarms or {}) do if onFarms and panel.view ~= 'archive' and b:IsShown() and b.farmID ~= nil and panel.selected == 'c' .. b.farmID then entry = true end end
+    if entry then UI.SetActive(panel.tabs.farming, false) end
     if panel.sessionButton then
         -- Open counts, also while a fight or Show on mouseover keeps it out of sight.
         local H = ns.SessionHUD
@@ -762,6 +766,11 @@ end
 
 UI.TAB_NAMES={farming='Farms',history='History',options='Settings'}
 UI.TAB_TITLES={farming='Farms',history='Session History',options='Settings'}
+-- Sidebar labels: the Farms heading is always in the accent colour (it heads your farms, like Modules).
+function UI.TabText(key, active)
+    if key == 'farming' then return '|cffd9a06bFarms|r' end
+    return (active and '|cffd9a06b' or '|cffd0d0d0') .. UI.TAB_NAMES[key] .. '|r'
+end
 function UI:SelectTab(name)
     if not panel then return end
     local moduleID = type(name) == 'string' and name:match('^module:(.+)$')
@@ -778,13 +787,13 @@ function UI:SelectTab(name)
     end
     if module then
         self:ShowModulePage(module)
-        for key, b in pairs(panel.tabs) do b:SetText('|cffd0d0d0' .. UI.TAB_NAMES[key] .. '|r') end
+        for key, b in pairs(panel.tabs) do b:SetText(UI.TabText(key, false)) end
         if panel.header then panel.header:SetText(module.name) end
         self:PaintSidebar()
         return
     end
     for key, b in pairs(panel.tabs) do
-        b:SetText((key == panel.tab and '|cffd9a06b' or '|cffd0d0d0') .. UI.TAB_NAMES[key] .. '|r')
+        b:SetText(UI.TabText(key, key == panel.tab))
     end
     if panel.header then panel.header:SetText(UI.TAB_TITLES[panel.tab]) end
     self:PaintSidebar()
@@ -1684,12 +1693,17 @@ function UI:CreatePanel()
     local logoRule=side:CreateTexture(nil,'ARTWORK');logoRule:SetPoint('TOPLEFT',0,-90);logoRule:SetSize(229,1)
     logoRule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
     panel.tabs={}
-    panel.tabs.farming=navButton(side,'Farms',-104,function() panel.view='farms';UI:SelectTab('farming') end)
-    panel.tabs.history=navButton(side,'History',-138,function() UI:SelectTab('history') end)
-    panel.tabs.options=navButton(side,'Settings',-172,function() UI:SelectTab('options') end)
+    panel.tabs.history=navButton(side,'History',-104,function() UI:SelectTab('history') end)
+    panel.tabs.options=navButton(side,'Settings',-138,function() UI:SelectTab('options') end)
     local function section(text,y) local l=label(side,text,24,y,190,13);l:SetTextColor(gold[1],gold[2],gold[3]);return l end
-    -- Your farms (LayoutSidebar fills the list, the archive entry and places Modules below them).
-    panel.farmsTitle=section('Farms',-226)
+    -- Farms: one place, like Modules - a heading with your farms under it. The heading opens the
+    -- Farms page (all farms, Record a farm, Import); LayoutSidebar fills the list below it.
+    panel.tabs.farming=navButton(side,'Farms',-184,function() panel.view='farms';UI:SelectTab('farming') end)
+    panel.tabs.farming:SetHeight(UI.SIDE_ROW);if panel.tabs.farming.bar then panel.tabs.farming.bar:SetSize(3,UI.SIDE_ROW) end
+    do local fs=try(panel.tabs.farming,'GetFontString');if fs then try(fs,'ClearAllPoints');try(fs,'SetPoint','LEFT',24,0) end end
+    panel.tabs.farming:SetScript('OnEnter',function(self) tooltip(self,'Farms',{'All your farms: record, activate, continue and edit.'}) end)
+    panel.tabs.farming:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.farmsTitle=panel.tabs.farming
     panel.sideFarms={}
     panel.sideEmpty=label(side,'No farms yet: press Rec',28,-252,190,12);panel.sideEmpty:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     panel.sideMore=navButton(side,'',-500,function() panel.view='farms';UI:SelectTab('farming') end)

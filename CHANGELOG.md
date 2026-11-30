@@ -1,5 +1,11 @@
 # NgcFarm changelog
 
+## 3.0.1 — one Farms place in the sidebar (2026-11-30)
+- The sidebar showed **Farms** twice (a menu entry above History and the heading of your farms).
+  Now it is **History**, **Settings**, then **Farms** once, like **Modules**: the heading opens the
+  Farms page and your farms (and **Archived farms**) are listed under it. One mark in that section:
+  the farm shown, or the heading when no listed farm is shown.
+
 ## 3.0.0 — milestone: farms from your own play (2026-11-30)
 - **One kind of farm**, with one or many mobs, made only by you: **Rec** (Start new recording / Save
   recent location from passive tracking / Continue farm) and the save summary. Saved farms can be

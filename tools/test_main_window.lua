@@ -985,8 +985,19 @@ test('2.0: NgcFarm takes over Skinning Gold saved data; sidebar, header and wind
     local panel = ns.UI.panel
     assert(panel.titleLabel:GetText() == 'NgcFarm' and NgcFarmPanel == panel and panel.logo)
     assert(panel.sessionButton:GetText() == 'Session window' and panel.mapButton == nil)
-    assert(panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active page marked in the sidebar')
+    -- One mark in the Farms section: the farm shown (not the heading as well).
+    assert(panel.sideFarms[1].bar.shown and not panel.tabs.farming.bar.shown and not panel.tabs.history.bar.shown, 'active farm marked in the sidebar')
     assert(panel.modeButtons == nil and panel.version:GetText() ~= '')
+    -- "Farms" once in the sidebar: the heading of your farms (like Modules), under History and Settings.
+    local farmsLabels = 0
+    for _, w in ipairs({panel.tabs.farming, panel.tabs.history, panel.tabs.options, panel.moduleTitle, panel.sideMore, panel.sideArchive}) do
+        if w:IsShown() and tostring(w:GetText()):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') == 'Farms' then farmsLabels = farmsLabels + 1 end
+    end
+    assert(farmsLabels == 1 and panel.farmsTitle == panel.tabs.farming, 'Farms appears once')
+    local y = function(w) return w.point[3] end
+    assert(y(panel.tabs.history) > y(panel.tabs.options) and y(panel.tabs.options) > y(panel.tabs.farming)
+        and y(panel.tabs.farming) > y(panel.sideFarms[1]) and y(panel.sideFarms[1]) > y(panel.moduleTitle), 'History, Settings, Farms with its farms, Modules')
+
     panel.tabs.history.scripts.OnClick()
     assert(panel.header:GetText() == 'Session History' and panel.tabs.history.bar.shown and not panel.tabs.farming.bar.shown)
     panel.tabs.farming.scripts.OnClick()
