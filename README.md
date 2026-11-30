@@ -18,9 +18,11 @@ gold/h, XP/h and your own drop chances - valued with your Auction House prices.
    - **Continue farm**: a new session of a saved farm here, added to it once when you save.
 2. **Stop** opens the summary: rename the farm, take out mobs or items you do not want on it, then
    **Save** (or *Later* / *Discard*).
-3. **Farms page**: your farms in the list and in the sidebar. **Activate** one to farm it (its
-   kills and loot are added to it when the session ends), **Continue recording**, rename, remove and
-   restore mobs, remove and restore items, export, delete (click twice).
+3. **Farms page**: a searchable list of your farms (sample grade, name, zone, kills, gold/h). Click a
+   farm for its details, **Back to farms** returns to the list as you left it. In the details:
+   **Activate** (its kills and loot are added to it when the session ends), **Continue recording**,
+   rename, remove and restore mobs, remove and restore items, export, delete (click twice). Looking
+   at a farm never activates it or changes your session.
 
 There is one kind of farm, with one or many mobs. Skinning and cloth are ordinary loot.
 
@@ -121,9 +123,9 @@ to `NgcFarm.lua` in the same folder before starting the game; NgcFarm takes the 
 | `/ngc plates`, `/ngc debug` | kill labels on nameplates: what is shown now; debug lines on/off |
 | `/ngc backup [restore]` | the 3.0 migration snapshot; put the 2.x data back |
 
-The main window has a sidebar: **History**, **Settings**, then **Farms** (the heading opens the Farms
-page, your farms are listed under it, **Archived farms** only when there are some) and **Modules**.
-Settings has sub-pages: Prices, Map, Session, Your data.
+The main window has a sidebar: **Farms**, **History**, **Settings** and **Modules**. Farms opens the
+farm list (with *Archived farms* there when there are some); your farms are never listed in the
+sidebar. Settings has sub-pages: Prices, Map, Session, Your data.
 
 ## Data and accuracy
 

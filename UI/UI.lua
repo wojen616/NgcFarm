@@ -637,55 +637,13 @@ function UI:FillHistoryFarms()
     f.more:SetText(#groups > shown and ('+' .. (#groups - shown) .. ' more farms') or '')
 end
 
--- Sidebar (3.0): Farms / History / Settings, then the Farms section (your saved farms, the archive
--- when it holds anything), then Modules. Rebuilt when farms or modules change, never per frame.
-UI.SIDE_FARMS,UI.SIDE_ROW=8,28
-local function sideButton(parent,y)
-    local b=UI.NavButton(parent,'',y,nil)
-    b:SetHeight(UI.SIDE_ROW);if b.bar then b.bar:SetSize(3,UI.SIDE_ROW) end
-    local fs=try(b,'GetFontString');if fs then try(fs,'SetFont',STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF',12);try(fs,'SetWordWrap',false);try(fs,'SetWidth',190) end
-    return b
-end
+-- Sidebar (3.0.2): Farms / History / Settings, then Modules. Farms is one navigation button: the farm
+-- list is a page of its own, so the number of saved farms never changes the sidebar.
+UI.MODULES_Y=-226
 function UI:LayoutSidebar()
     if not panel or not panel.side then return end
     local side=panel.side
-    local R=ns.Recorder
-    local farms=R and R.List() or {}
-    local archived=R and R.Archived and R.Archived() or {}
-    local y=-214
-    panel.sideFarms=panel.sideFarms or {}
-    local shown=math.min(#farms,UI.SIDE_FARMS)
-    for i=1,shown do
-        local f=farms[i]
-        local b=panel.sideFarms[i]
-        if not b then
-            b=sideButton(side,y)
-            b:SetScript('OnClick',function(self) if self.farmID then UI:OpenFarm(self.farmID) end end)
-            b:SetScript('OnEnter',function(self)
-                local farm=self.farmID and ns.Recorder.Get(self.farmID)
-                if farm then
-                    local g=ns.Recorder.Grade(farm.killCount or 0,farm.seconds or 0)
-                    tooltip(self,farm.name,{(farm.zone or '?')..'  •  '..g.name..' sample  •  '..(farm.killCount or 0)..' kills'})
-                end
-            end)
-            b:SetScript('OnLeave',function() GameTooltip:Hide() end)
-            panel.sideFarms[i]=b
-        end
-        b.farmID=f.id
-        local g=R.Grade(f.killCount or 0,f.seconds or 0)
-        b:SetText(R.GradeIcon(g,12)..' '..tostring(f.name))
-        place(b,0,-y);b:Show()
-        y=y-UI.SIDE_ROW
-    end
-    for i=shown+1,#panel.sideFarms do panel.sideFarms[i]:Hide();panel.sideFarms[i].farmID=nil end
-    if #farms==0 then panel.sideEmpty:Show();place(panel.sideEmpty,28,-y+6);y=y-26 else panel.sideEmpty:Hide() end
-    if #farms>shown then
-        panel.sideMore:SetText('|cff8f8f94All '..#farms..' farms|r');place(panel.sideMore,0,-y);panel.sideMore:Show();y=y-UI.SIDE_ROW
-    else panel.sideMore:Hide() end
-    if #archived>0 then
-        panel.sideArchive:SetText('|cff8f8f94Archived farms ('..#archived..')|r');place(panel.sideArchive,0,-y);panel.sideArchive:Show();y=y-UI.SIDE_ROW
-    else panel.sideArchive:Hide() end
-    y=y-18
+    local y=UI.MODULES_Y
     place(panel.moduleTitle,24,-y);y=y-26
     local list=ns.Modules and ns.Modules.List() or {}
     for i,m in ipairs(list) do
@@ -708,11 +666,18 @@ function UI:LayoutSidebar()
     if #list==0 then panel.moduleEmpty:Show();place(panel.moduleEmpty,28,-y+6) else panel.moduleEmpty:Hide() end
 end
 
--- Open the Farms page at one of your farms (sidebar entries, after saving a recording).
+-- Open one of your farms' details on the Farms page (after saving a recording, an import, a conversion).
 function UI:OpenFarm(id)
     if not panel then return end
-    panel.view='farms'
+    panel.view,panel.mode='farms','detail'
     panel.selected='c'..tostring(id)
+    if panel.tab~='farming' then self:SelectTab('farming') else self:Refresh() end
+end
+
+-- Back to farms: the list as it was left (search text, scroll position and the farm it was opened from).
+function UI:BackToFarms()
+    if not panel then return end
+    panel.mode='list'
     if panel.tab~='farming' then self:SelectTab('farming') else self:Refresh() end
 end
 
@@ -745,17 +710,11 @@ function UI:ShowModulePage(m)
     return page
 end
 
+-- The page shown is marked: Farms stays marked on its list, a farm's details and the archive.
 function UI:PaintSidebar()
     if not panel or not panel.tabs then return end
     for key, b in pairs(panel.tabs) do UI.SetActive(b, key == (panel.tab or 'farming')) end
     for _, b in ipairs(panel.moduleButtons or {}) do UI.SetActive(b, b.moduleID ~= nil and panel.tab == 'module:' .. b.moduleID) end
-    local onFarms = panel.tab == 'farming'
-    for _, b in ipairs(panel.sideFarms or {}) do UI.SetActive(b, onFarms and panel.view ~= 'archive' and b.farmID ~= nil and panel.selected == 'c' .. b.farmID) end
-    if panel.sideArchive then UI.SetActive(panel.sideArchive, onFarms and panel.view == 'archive') end
-    -- One mark in the Farms section: the farm (or the archive) shown, else the heading itself.
-    local entry = onFarms and panel.view == 'archive' and panel.sideArchive and panel.sideArchive:IsShown()
-    for _, b in ipairs(panel.sideFarms or {}) do if onFarms and panel.view ~= 'archive' and b:IsShown() and b.farmID ~= nil and panel.selected == 'c' .. b.farmID then entry = true end end
-    if entry then UI.SetActive(panel.tabs.farming, false) end
     if panel.sessionButton then
         -- Open counts, also while a fight or Show on mouseover keeps it out of sight.
         local H = ns.SessionHUD
@@ -766,9 +725,7 @@ end
 
 UI.TAB_NAMES={farming='Farms',history='History',options='Settings'}
 UI.TAB_TITLES={farming='Farms',history='Session History',options='Settings'}
--- Sidebar labels: the Farms heading is always in the accent colour (it heads your farms, like Modules).
 function UI.TabText(key, active)
-    if key == 'farming' then return '|cffd9a06bFarms|r' end
     return (active and '|cffd9a06b' or '|cffd0d0d0') .. UI.TAB_NAMES[key] .. '|r'
 end
 function UI:SelectTab(name)
@@ -1494,11 +1451,29 @@ function UI:Details(row,emptyMessage)
     panel.scroll:SetVerticalScroll(0)
 end
 
-UI.EMPTY_FARMS='No farms yet.\n\nPress Rec in the session window (or Record a farm above), farm, then Stop and save.\nWith passive tracking on, Rec can also save the place you just farmed (Save recent location).'
+UI.EMPTY_FARMS='No saved farms yet.'
+-- Farms page (3.0.2): the list of your farms (search, scroll, Record a farm, Import, the archive) or
+-- one farm's details with Back to farms, in the same main area. panel.mode = 'list' | 'detail';
+-- the search text, the list's scroll position and the farm last opened stay while you look at a
+-- farm or another page. Looking never activates a farm, resets a session or starts a recording.
+function UI:FarmsLayout(detail)
+    for _,w in ipairs(panel.listWidgets) do if detail then w:Hide() else w:Show() end end
+    if detail then panel.backButton:Show();panel.scroll:Show() else panel.backButton:Hide();panel.scroll:Hide() end
+    if detail then panel.archiveButton:Hide();panel.listEmpty:Hide() end      -- (the list shows them as needed)
+end
+
+-- Rows that match the search (name or zone, any case, plain text).
+function UI.MatchesSearch(row,text)
+    if type(text)~='string' or text=='' then return true end
+    text=text:lower()
+    local name=tostring(row.spot and row.spot.name or ''):lower()
+    local zone=tostring(row.spot and row.spot.zone or ''):lower()
+    return name:find(text,1,true)~=nil or zone:find(text,1,true)~=nil
+end
+
 function UI:Refresh()
     if not panel or not panel:IsShown() then return end
     UI.dirty=false
-    self:LayoutSidebar()                 -- your farms in the sidebar follow saves, deletes and renames on any page
     if panel.tab=='history' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshHistory();return end
     if panel.tab=='options' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshOptions();return end
     if panel.tab:find('^module:') then return end                 -- a module page is open
@@ -1510,21 +1485,39 @@ function UI:Refresh()
     local farms=R.List()
     local options={fee=NgcFarmDB.fee,vendorOnly=panel.vendor:GetChecked() and true or false}
     NgcFarmDB.vendorOnly=options.vendorOnly
-    local rows={}
+    local all={}
     if archive then
-        for _,e in ipairs(archivedList) do rows[#rows+1]={archived=e,spot={id='a'..tostring(e.id),name=e.name,zone=e.zone or '?'}} end
+        for _,e in ipairs(archivedList) do all[#all+1]={archived=e,spot={id='a'..tostring(e.id),name=e.name,zone=e.zone or '?'}} end
     else
-        for _,farm in ipairs(farms) do rows[#rows+1]=R.Evaluate(farm,options) end
+        for _,farm in ipairs(farms) do all[#all+1]=R.Evaluate(farm,options) end
     end
+    if UI.pendingSelect then panel.selected,UI.pendingSelect=UI.pendingSelect,nil end   -- the farm just saved / imported
+    local recording=R.IsRecording()
+    -- A farm's details: the farm opened, while it still exists (deleted: back to the list).
+    if panel.mode=='detail' then
+        local row
+        for _,r in ipairs(all) do if r.spot.id==panel.selected then row=r end end
+        if row and not (recording and row.custom) then
+            self:FarmsLayout(true)
+            self:PaintSidebar()
+            return self:Details(row)
+        end
+        panel.mode='list'
+    end
+    self:FarmsLayout(false)
+    local text=panel.search and panel.search:GetText() or ''
+    local rows={}
+    for _,r in ipairs(all) do if UI.MatchesSearch(r,text) then rows[#rows+1]=r end end
     panel.listTitle:SetText(archive and 'ARCHIVED FARMS' or 'YOUR FARMS')
-    panel.listHint:SetText(archive and 'Generated farms of 2.x: preview, convert or delete' or 'What you recorded, current prices  •  right-click: map')
+    panel.listHint:SetText(recording and not archive and '|cffff8a8aRecording a farm: farms open again after Stop.|r'
+        or archive and 'Generated farms of 2.x: preview, convert or delete' or 'Click a farm for its details  •  right-click: map')
     panel.archiveButton:SetText(archive and 'Back to your farms' or ('Archived farms ('..#archivedList..')'))
     if #archivedList>0 or archive then panel.archiveButton:Show() else panel.archiveButton:Hide() end
-    panel.recordButton:SetEnabled((R.Enabled() and not R.IsRecording()) and true or false)
+    panel.recordButton:SetEnabled((R.Enabled() and not recording) and true or false)
     panel.status:SetText(string.format('%d farm%s  •  %s  •  AH cut %.0f%%%s',#farms,#farms==1 and '' or 's',
         ns.Prices.SOURCE_NAMES[ns.Prices.Source()] or '?',(NgcFarmDB.fee or .05)*100,options.vendorOnly and '  •  vendor prices only' or ''))
+    if panel.searchHint then if text=='' then panel.searchHint:Show() else panel.searchHint:Hide() end end
     self:PaintSidebar()
-    local selected
     local shown=math.min(#rows,UI.MAX_LIST)
     for i=1,shown do self:ListRow(i) end
     for i,b in ipairs(panel.rows) do
@@ -1532,88 +1525,76 @@ function UI:Refresh()
         if row then
             b:Show();b.row=row
             if row.archived then
+                local n=#(row.archived.npcs or {})
                 b.title:SetText('|cffb0b0b4'..tostring(row.spot.name)..'|r')
-                b.avg:SetText('|cff8f8f94archived|r')
-                b.subtitle:SetText(row.spot.zone..'\n'..#(row.archived.npcs or {})..' mob'..(#(row.archived.npcs or {})==1 and '' or 's')..'  •  not your recording')
-                b.value:SetText('')
+                b.subtitle:SetText(row.spot.zone)
+                b.value:SetText(n..' mob'..(n==1 and '' or 's')..'  •  not your recording')
+                b.avg:SetText('|cff8f8f94archived|r');b.kph:SetText('')
             else
                 b.title:SetText(ns.Recorder.GradeIcon(row.grade,14)..' |cffececec'..row.spot.name..'|r')
-                b.avg:SetText(UI.AverageText(row))
-                b.subtitle:SetText(row.spot.zone..'\n'..row.grade.name..' sample  •  '..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h')
-                b.value:SetText(string.format('%.0f kills/h  •  %d spawn%s',row.killsPerHour,row.spawnCount or 0,(row.spawnCount or 0)==1 and '' or 's')..(row.missing>0 and ' *' or ''))
+                b.subtitle:SetText(row.spot.zone)
+                b.value:SetText(row.grade.name..' sample  •  '..row.routeKills..' kills  •  '..duration(row.custom.seconds)..' h')
+                b.avg:SetText(UI.AverageText(row)..(row.missing>0 and ' *' or ''))
+                b.kph:SetText(string.format('%.0f kills/h',row.killsPerHour))
             end
-            if row.spot.id==panel.selected then selected=row end
-        else b:Hide();b.row=nil end
+            if row.spot.id==panel.selected then b.selected:Show() else b.selected:Hide() end
+        else b:Hide();b.row=nil;b.selected:Hide() end
     end
-    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),shown*94))
-    if #rows>shown then panel.listHint:SetText(string.format('Top %d of %d  •  ',shown,#rows)..panel.listHint:GetText()) end
+    panel.listContent:SetHeight(math.max(panel.listScroll:GetHeight(),shown*UI.ROW_STEP))
+    if #rows>shown then panel.listHint:SetText(string.format('First %d of %d  •  ',shown,#rows)..panel.listHint:GetText()) end
+    -- The scroll position stays (only kept inside a shorter list).
     panel.listScroll:SetVerticalScroll(math.min(panel.listScroll:GetVerticalScroll(),math.max(0,panel.listContent:GetHeight()-panel.listScroll:GetHeight())))
-    -- Recording a farm: no farm is selected or used (the choice comes back after Stop).
-    if R.IsRecording() and not archive then
-        if panel.selected then panel.selectedBeforeRec=panel.selected end
-        panel.selected=nil
-        for _,b in ipairs(panel.rows) do b.selected:Hide() end
-        self:Details(nil,'Recording a farm.\n\nNo farm is selected while recording: the session, the map and the nameplate marks follow only the mobs you kill now. Press Stop in the session window to save the recording and choose a farm again.')
-        self:PaintSidebar()
-        return
-    end
-    if UI.pendingSelect then
-        panel.selected,UI.pendingSelect,panel.selectedBeforeRec=UI.pendingSelect,nil,nil   -- the farm just recorded / imported
-        selected=nil
-    elseif panel.selectedBeforeRec then panel.selected,panel.selectedBeforeRec=panel.selectedBeforeRec,nil end
-    if not selected and panel.selected then
-        for _,row in ipairs(rows) do if row.spot.id==panel.selected then selected=row;break end end
-    end
-    selected=selected or rows[1]
-    panel.selected=selected and selected.spot.id
-    for _,b in ipairs(panel.rows) do
-        if b.row and b.row.spot.id==panel.selected then b.selected:Show() else b.selected:Hide() end
-    end
-    self:PaintSidebar()
-    self:Details(selected,archive and 'The archive is empty.' or UI.EMPTY_FARMS)
+    if #all==0 then
+        panel.listEmpty:SetText(archive and 'The archive is empty.' or UI.EMPTY_FARMS
+            ..'\n|cff8f8f94Record a farm above (or Rec in the session window), farm, then Stop and save.|r');panel.listEmpty:Show()
+    elseif #rows==0 then panel.listEmpty:SetText('No farms match "'..text..'".');panel.listEmpty:Show()
+    else panel.listEmpty:Hide() end
 end
 
--- After saving a recording (or importing a farm): show that farm on the Farms page and draw it on
--- the map. A recording that saved nothing leaves the previous choice in place.
+-- After saving a recording (or importing a farm): its details on the Farms page, drawn on the map.
+-- A recording that saved nothing leaves the previous choice in place.
 function UI:ShowRecorded(farm)
     if type(farm)~='table' or not farm.id then return end
     NgcFarmDB.mapSpot='c'..farm.id
     UI.pendingSelect='c'..farm.id
-    if panel then panel.view='farms';panel.listScroll:SetVerticalScroll(0) end
+    if panel then panel.view,panel.mode='farms','detail' end
     if ns.MapOverlay then ns.MapOverlay.row=nil end      -- rebuilt from mapSpot until the window sets it
 end
 
--- Gold per hour shown beside each farm name (coins + loot of the recording).
+-- Gold per hour shown for each farm (coins + loot of the recording).
 function UI.AverageText(row)
     local v=row.perHour
     return v and (money(v)..'/h') or ''
 end
 
-UI.MAX_LIST=100
--- One row of the left list; rows are created as needed.
+UI.MAX_LIST,UI.LIST_W,UI.ROW_H,UI.ROW_STEP=200,960,46,48
+-- One row of the farm list (created as needed): grade icon and name, zone, sample and kills, gold/h
+-- and kills/h. Left-click opens the farm's details, right-click previews its area on the map.
 function UI:ListRow(i)
     if panel.rows[i] then return panel.rows[i] end
     local listContent=panel.listContent
-    local b=CreateFrame('Button',nil,listContent);b:SetPoint('TOPLEFT',0,-(i-1)*94);b:SetSize(296,91)
+    local W,H=UI.LIST_W-24,UI.ROW_H
+    local b=CreateFrame('Button',nil,listContent);b:SetPoint('TOPLEFT',0,-(i-1)*UI.ROW_STEP);b:SetSize(W,H)
     local bg=b:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints();bg:SetColorTexture(.10,.10,.11,.9)
     b.selected=b:CreateTexture(nil,'ARTWORK');b.selected:SetAllPoints();b.selected:SetColorTexture(gold[1],gold[2],gold[3],.14);b.selected:Hide()
-    local bar=b:CreateTexture(nil,'OVERLAY');bar:SetPoint('TOPLEFT');bar:SetSize(3,91);bar:SetColorTexture(gold[1],gold[2],gold[3],1)
+    local bar=b:CreateTexture(nil,'OVERLAY');bar:SetPoint('TOPLEFT');bar:SetSize(3,H);bar:SetColorTexture(gold[1],gold[2],gold[3],1)
     b.selected.bar=bar;bar:Hide()
     local show,hide=b.selected.Show,b.selected.Hide
     b.selected.Show=function(self) show(self);bar:Show() end
     b.selected.Hide=function(self) hide(self);bar:Hide() end
     b:SetHighlightTexture(WHITE)
     local hl=try(b,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end
-    b.title=label(b,'',10,-8,170,14);b.subtitle=label(b,'',10,-31,276,13)
-    try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
-    b.avg=label(b,'',150,-9,136,12);b.avg:SetJustifyH('RIGHT');b.avg:SetTextColor(gold[1],gold[2],gold[3])
-    b.value=label(b,'',10,-70,276,13)
+    b.title=label(b,'',12,-7,380,14);try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
+    b.subtitle=label(b,'',12,-27,380,12);b.subtitle:SetTextColor(.58,.58,.6);try(b.subtitle,'SetWordWrap',false)
+    b.value=label(b,'',404,-16,300,12);try(b.value,'SetWordWrap',false)
+    b.avg=label(b,'',W-220,-7,208,13);b.avg:SetJustifyH('RIGHT');b.avg:SetTextColor(gold[1],gold[2],gold[3])
+    b.kph=label(b,'',W-220,-27,208,12);b.kph:SetJustifyH('RIGHT');b.kph:SetTextColor(.58,.58,.6)
     try(b,'RegisterForClicks','LeftButtonUp','RightButtonUp')
     b:SetScript('OnClick',function(self,mouse)
         -- Right-click: preview the farm's area on the world map (the choice stays as it is).
         if mouse=='RightButton' then if self.row and self.row.custom and ns.MapOverlay then ns.MapOverlay:Preview(self.row) end return end
-        if ns.Recorder and ns.Recorder.IsRecording() and not (self.row and self.row.archived) then return end   -- no farm can be chosen while recording
-        if self.row then panel.selected=self.row.spot.id;panel.scroll:SetVerticalScroll(0);UI:Refresh() end
+        if ns.Recorder and ns.Recorder.IsRecording() and not (self.row and self.row.archived) then return end   -- not while recording
+        if self.row then panel.selected,panel.mode=self.row.spot.id,'detail';panel.scroll:SetVerticalScroll(0);UI:Refresh() end
     end)
     panel.rows[i]=b
     return b
@@ -1693,29 +1674,15 @@ function UI:CreatePanel()
     local logoRule=side:CreateTexture(nil,'ARTWORK');logoRule:SetPoint('TOPLEFT',0,-90);logoRule:SetSize(229,1)
     logoRule:SetColorTexture(THEME.line[1],THEME.line[2],THEME.line[3],1)
     panel.tabs={}
-    panel.tabs.history=navButton(side,'History',-104,function() UI:SelectTab('history') end)
-    panel.tabs.options=navButton(side,'Settings',-138,function() UI:SelectTab('options') end)
+    -- Farms is one button: its page lists your farms (the sidebar never grows with them).
+    panel.tabs.farming=navButton(side,'Farms',-104,function() panel.view,panel.mode='farms','list';UI:SelectTab('farming') end)
+    panel.tabs.history=navButton(side,'History',-138,function() UI:SelectTab('history') end)
+    panel.tabs.options=navButton(side,'Settings',-172,function() UI:SelectTab('options') end)
     local function section(text,y) local l=label(side,text,24,y,190,13);l:SetTextColor(gold[1],gold[2],gold[3]);return l end
-    -- Farms: one place, like Modules - a heading with your farms under it. The heading opens the
-    -- Farms page (all farms, Record a farm, Import); LayoutSidebar fills the list below it.
-    panel.tabs.farming=navButton(side,'Farms',-184,function() panel.view='farms';UI:SelectTab('farming') end)
-    panel.tabs.farming:SetHeight(UI.SIDE_ROW);if panel.tabs.farming.bar then panel.tabs.farming.bar:SetSize(3,UI.SIDE_ROW) end
-    do local fs=try(panel.tabs.farming,'GetFontString');if fs then try(fs,'ClearAllPoints');try(fs,'SetPoint','LEFT',24,0) end end
-    panel.tabs.farming:SetScript('OnEnter',function(self) tooltip(self,'Farms',{'All your farms: record, activate, continue and edit.'}) end)
-    panel.tabs.farming:SetScript('OnLeave',function() GameTooltip:Hide() end)
-    panel.farmsTitle=panel.tabs.farming
-    panel.sideFarms={}
-    panel.sideEmpty=label(side,'No farms yet: press Rec',28,-252,190,12);panel.sideEmpty:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
-    panel.sideMore=navButton(side,'',-500,function() panel.view='farms';UI:SelectTab('farming') end)
-    panel.sideMore:SetHeight(UI.SIDE_ROW);panel.sideMore:Hide()
-    panel.sideArchive=navButton(side,'',-530,function() panel.view='archive';panel.selected=nil;UI:SelectTab('farming') end)
-    panel.sideArchive:SetHeight(UI.SIDE_ROW);panel.sideArchive:Hide()
-    panel.sideArchive:SetScript('OnEnter',function(self) tooltip(self,'Archived farms',{'Farms of the 2.x farm generator that you had chosen. Preview, convert to a farm of yours, or delete.'}) end)
-    panel.sideArchive:SetScript('OnLeave',function() GameTooltip:Hide() end)
     -- Modules: separate addons that add a page here (Modules.lua, NgcFarmAPI).
-    panel.moduleTitle=section('Modules',-560)
+    panel.moduleTitle=section('Modules',UI.MODULES_Y)
     panel.moduleButtons={}
-    panel.moduleEmpty=label(side,'No modules installed',28,-586,190,12);panel.moduleEmpty:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    panel.moduleEmpty=label(side,'No modules installed',28,UI.MODULES_Y-26,190,12);panel.moduleEmpty:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     panel.modulePages={}
     panel.version=label(side,'v'..(((C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata or function() end)(addon or 'NgcFarm','Version') or '3.0'),24,-792,190,11)
     panel.version:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
@@ -1764,8 +1731,7 @@ function UI:CreatePanel()
     local body=CreateFrame('Frame',nil,panel);body:SetPoint('TOPLEFT',236,-30);body:SetSize(1040,740)
     panel.body=body
 
-    -- Farms page: record / import / the archive, a status line, your farms on the left, the chosen
-    -- farm on the right.
+    -- Farms page, list: Record a farm / Import / the archive, search, a status line and your farms.
     panel.recordButton=button(body,'Record a farm',22,-85,150,function()
         local H=ns.SessionHUD
         if not H then return end
@@ -1779,26 +1745,41 @@ function UI:CreatePanel()
     panel.importButton:SetScript('OnEnter',function(self) tooltip(self,'Import a farm',{'Paste a farm code someone exported (NGCF1:...). Its numbers are kept apart: your sample starts at zero.'}) end)
     panel.importButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.archiveButton=button(body,'Archived farms',278,-85,190,function()
-        panel.view=panel.view=='archive' and 'farms' or 'archive';panel.selected=nil
-        panel.scroll:SetVerticalScroll(0);panel.listScroll:SetVerticalScroll(0);UI:Refresh()
+        panel.view=panel.view=='archive' and 'farms' or 'archive';panel.mode='list'
+        panel.listScroll:SetVerticalScroll(0);UI:Refresh()
     end)
     panel.archiveButton:SetScript('OnEnter',function(self) tooltip(self,'Archived farms',{'Farms of the 2.x farm generator that you had chosen. Kept apart from your farms.'}) end)
     panel.archiveButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.archiveButton:Hide()
     panel.status=label(body,'',24,-157,980,13)
     panel.listTitle=label(body,'YOUR FARMS',24,-186,220,14);panel.listTitle:SetTextColor(unpack(gold))
-    panel.listHint=label(body,'',24,-208,296,12);panel.listHint:SetTextColor(.58,.58,.6)
+    panel.listHint=label(body,'',24,-208,700,12);panel.listHint:SetTextColor(.58,.58,.6)
+    -- Search: by name or zone; the text stays while you look at a farm or another page.
+    local search=edit(body,UI.LIST_W-300,-85,300)
+    try(search,'SetNumeric',false);try(search,'SetMaxLetters',40);try(search,'SetJustifyH','LEFT')
+    search:SetScript('OnEnterPressed',function(self) self:ClearFocus() end)
+    search:SetScript('OnTextChanged',function(_,user) if user then panel.listScroll:SetVerticalScroll(0);UI:Refresh() end end)
+    panel.search=search
+    panel.searchHint=label(body,'Search farms (name or zone)',UI.LIST_W-292,-89,284,12);panel.searchHint:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
 
     panel.rows={}
     local listScroll=CreateFrame('ScrollFrame',nil,body,'UIPanelScrollFrameTemplate')
-    listScroll:SetPoint('TOPLEFT',22,-234);listScroll:SetSize(296,450)
-    local listContent=CreateFrame('Frame',nil,listScroll);listContent:SetSize(296,940)
+    listScroll:SetPoint('TOPLEFT',22,-234);listScroll:SetSize(UI.LIST_W,450)
+    local listContent=CreateFrame('Frame',nil,listScroll);listContent:SetSize(UI.LIST_W,940)
     listScroll:SetScrollChild(listContent)
     panel.listScroll=listScroll;panel.listContent=listContent
     for i=1,10 do UI:ListRow(i) end
+    panel.listEmpty=label(body,'',24,-240,960,14);panel.listEmpty:Hide()
+    -- Everything of the list view (hidden while one farm's details are shown).
+    panel.listWidgets={panel.recordButton,panel.importButton,panel.status,panel.listTitle,panel.listHint,panel.search,panel.searchHint,listScroll}
+    -- Farms page, details: Back to farms, then the farm (or the archived farm) in the same area.
+    panel.backButton=button(body,'< Back to farms',22,-85,160,function() UI:BackToFarms() end)
+    panel.backButton:SetScript('OnEnter',function(self) tooltip(self,'Back to farms',{'The list as you left it: search, position and the farm you opened.'}) end)
+    panel.backButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    panel.backButton:Hide()
 
     panel.scroll=CreateFrame('ScrollFrame',nil,body,'UIPanelScrollFrameTemplate')
-    panel.scroll:SetPoint('TOPLEFT',358,-186);panel.scroll:SetSize(638,498)
+    panel.scroll:SetPoint('TOPLEFT',190,-125);panel.scroll:SetSize(638,560)
     panel.content=CreateFrame('Frame',nil,panel.scroll);panel.content:SetSize(638,498)
     panel.scroll:SetScrollChild(panel.content)
     panel.routeTitle=label(panel.content,'',0,-2,638,18);panel.routeTitle:SetTextColor(unpack(gold))
@@ -1986,7 +1967,7 @@ function UI:CreatePanel()
     panel.history:Hide()
     self:CreateOptions()
     panel.tab='farming'
-    panel.view='farms'
+    panel.view,panel.mode='farms','list'
     local scale=tonumber(NgcFarmDB.windowScale) or 1
     panel.scaleSlider:SetValueQuiet(scale)
     self:ApplyScale(scale)
@@ -2059,7 +2040,7 @@ events:SetScript('OnUpdate',function(_,dt)
     if not panel or not panel:IsShown() then return end
     -- Event bursts (item data, skill updates) refresh at most every 3 s; otherwise once a minute.
     if not ((UI.dirty and sinceRefresh>=3) or sinceRefresh>=60) then return end
-    if panel.customName and panel.customName.edit and panel.customName.edit:HasFocus() then return end
+    if (panel.customName and panel.customName.edit and panel.customName.edit:HasFocus()) or (panel.search and panel.search:HasFocus()) then return end
     sinceRefresh=0
     UI:Refresh()
 end)
