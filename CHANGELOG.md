@@ -1,5 +1,34 @@
 # NgcFarm changelog
 
+## 2.24.0 — statistics rows and loot by quality in the full session window (2026-11-30, test build)
+- **Full session window:** the big gold/h figure, the `Total:` line and the `Loot • Skins • Cloth`
+  line are replaced by rows with the name on the left and right-aligned columns for pieces and
+  value: `Kills`, `Items`, `Coins`, `Loot`, then indented `Poor` … `Legendary` (pieces and value,
+  quality names in the game's colours), `incl. Skins` / `incl. Cloth` when that farming counts,
+  a thin line, `Gold / h` and `Total` (a size larger). Kills left the status line (a row now).
+  XP/h (with "level in"), bag / crowd warnings and the farm lines stay below.
+- **Meanings (one session model, Core GetReport):** Items = pieces looted (stacks counted);
+  Coins = coins looted this session; Loot = estimated value of every looted item (the same quotes
+  as before, Skins and Cloth included once); Total = Coins + Loot; Gold / h unchanged. New report
+  fields `itemCount`, `itemValue`, `pending`, `qualities`, from `Prices.Breakdown` (the same
+  cached quotes as `Prices.Basket`, recalculated with it on loot, item data and price changes).
+  No valuation rule changed; history, chat report and saved farms are as before.
+- **Quality rows:** Poor to Legendary always shown (zero dimmed), another quality (Heirloom, …)
+  gets a row of its own once looted. Items whose item data has not loaded keep their pieces in
+  Items and join their quality when the data arrives. A missing price is not zero: the row and
+  Loot / Gold / h / Total get a discreet `*` (its own column, so nothing shifts) and the tooltip
+  says how many items are loading or have no price.
+- **Option** Options -> Session -> *Show loot quality breakdown* (on by default): off hides only
+  the quality rows. *Total only* still wins: Kills, Gold / h and Total.
+- **Layout:** columns measured once per font size (longest name, `888,888`, `9,999g 99s 99c`;
+  from 10,000 g a value shows gold only), so updates never move a row; a large font widens the
+  window, the default font keeps 269 px. The collapsed layouts are unchanged; the collapsed hover
+  card now uses the same meaning of Loot (`incl. Skins` / `incl. Cloth`).
+- Tests: new tools/test_session_stats.lua (qualities, stacks, late item data, missing prices,
+  Skins/Cloth once, sums, reset / pause / new session / active farm / recording, switches,
+  collapse / expand, large values, fonts and scale, no bag reads, not every frame); updated
+  test_session_hud.py, test_leveling.lua, test_routes.lua, test_visibility.lua.
+
 ## 2.23.0 — vertical layout for the collapsed session window (2026-11-29)
 - **Option** Options -> Session -> *Collapsed layout*: *Horizontal* (the bar so far, default) or
   *Vertical*, saved in `NgcFarmDB.hud.collapsedLayout`. It applies at once (no /reload) and only

@@ -111,18 +111,15 @@ function HUD:Refresh()
     local tag = HUD.Collapsed() and HUD.ModeTag(r) or ''
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or '') .. tag)
     f.brand.grade = grade
-    set(f.value, money(r.perHour) .. (warning and ' |cffffc470*|r' or ''))
     local current = ns.Session.Current()
     local autoPaused = r.paused and current and current.autoPaused
     -- What the session counts for: Passive / Recording / Active farm: name (one fixed line).
     set(f.context, HUD.ModeText(r))
+    -- 2.24: kills have a row of their own in the statistics below.
     set(f.state, HUD.StatusWord(r, autoPaused) .. '  |  ' .. elapsed(r.elapsed)
-        .. ((r.kills or 0) > 0 and ('  |  ' .. r.kills .. ' kills') or '')
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
-    set(f.total, 'Total: ' .. money(r.total) .. (not HUD.TotalOnly() and (r.coins or 0) > 0 and ('  (coins ' .. money(r.coins) .. ')') or ''))
-    local splitChanged = set(f.split, 'Loot ' .. money(r.lootValue) .. (r.showSkins and ('  •  Skins ' .. money(r.skinValue)) or '')
-        .. (r.showCloth and ('  •  Cloth ' .. money(r.clothValue)) or ''))
-    if splitChanged then self:FitSplit() end
+    -- Statistics rows (2.24): new texts only; rows coming or going is a layout.
+    if f.statRows and not HUD.Collapsed() and self:SetStatTexts(r) then dirty = true end
     if r.leveling then
         local seconds = HUD.LevelETA(r)
         local eta = seconds and ('  |  level in ' .. HUD.ClockTime(seconds)) or ''
@@ -278,10 +275,12 @@ function HUD:ShowDetails(owner, r)
     row('Status', HUD.StatusWord(r, r.paused and current and current.autoPaused) .. '  ' .. elapsed(r.elapsed))
     row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
     row('Total', money(r.total), 1, .86, .53)
+    -- 2.24: the same meanings as the full window's rows: Loot is every looted item, Skins and
+    -- Cloth are parts of it.
     row('Coins', money(r.coins))
-    row('Loot', money(r.lootValue))
-    if r.showSkins then row('Skins', money(r.skinValue)) end
-    if r.showCloth then row('Cloth', money(r.clothValue)) end
+    row('Loot', money(r.itemValue or r.items))
+    if r.showSkins then row('incl. Skins', money(r.skinValue)) end
+    if r.showCloth then row('incl. Cloth', money(r.clothValue)) end
     row('Kills', string.format('%d  (%.0f/h)', r.kills or 0, r.killsPerHour or 0), .8, .9, .8)
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if r.showSkins then row('Skinned', tostring(r.skins or 0), .8, .9, .8) end
@@ -378,15 +377,16 @@ function HUD:ApplyStyle()
     local base, alpha = HUD.FontSize(), HUD.Opacity()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
-    f.sizes = {brand = base + 1, context = base, title = math.max(8, base - 2), value = math.floor(base * 1.8 + .5), state = base,
-        total = base, split = math.max(8, base - 1), xp = base, bar = base + 1, watch = math.max(8, base - 1),
-        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vtotal = base + 1, vkills = base + 1}
+    f.sizes = {brand = base + 1, context = base, state = base, xp = base, bar = base + 1, watch = math.max(8, base - 1),
+        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vtotal = base + 1, vkills = base + 1,
+        stat = base, statTotal = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
-    try(f.split, 'SetWordWrap', false); try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
+    try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
     try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
-    self:FitSplit()
+    for _, row in pairs(f.statRows or {}) do self:StyleStatRow(row) end
     self:MeasureBar()
+    self:MeasureStats()
     self:Layout()
 end
 
@@ -431,27 +431,9 @@ function HUD:FitBar(slot)
     f.bar:SetText(chosen); f.bar.shownText = chosen
 end
 
--- The Loot / Skins / Cloth line shrinks its font (down to 7) to stay on one line.
-HUD.LINE_WIDTH, HUD.MIN_SPLIT = 230, 7
-function HUD:FitSplit()
-    local f = self.frame
-    if not f or not f.sizes then return end
-    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
-    local size = f.sizes.splitBase or f.sizes.split
-    f.sizes.splitBase = size
-    try(f.split, 'SetFont', font, size)
-    local width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
-    while type(width) == 'number' and width > HUD.LINE_WIDTH and size > HUD.MIN_SPLIT do
-        size = math.max(HUD.MIN_SPLIT, size - .5)
-        try(f.split, 'SetFont', font, size)
-        width = try(f.split, 'GetUnboundedStringWidth') or try(f.split, 'GetStringWidth')
-    end
-    f.sizes.split = size
-end
-
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'context', 'title', 'value', 'state', 'total', 'split', 'xp', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
+local FULL_ONLY = {'watch', 'rule', 'context', 'state', 'xp', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -460,6 +442,7 @@ function HUD:Layout()
     for _, key in ipairs(FULL_ONLY) do
         if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
     end
+    if collapsed then self:HideStats() end
     if f.bar then
         if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
         if collapsed then f.barHit:Show() else f.barHit:Hide() end
@@ -515,7 +498,10 @@ function HUD:Layout()
         if f.accent then f.accent:SetSize(width - 2, 2) end
         return
     end
-    if f.accent then f.accent:SetSize(HUD.WIDTH - 2, 2) end
+    -- 2.24: the full window is as wide as its statistics columns need at this font size
+    -- (HUD:MeasureStats, never from the live values), at least HUD.WIDTH.
+    local width = math.max(HUD.WIDTH, f.fullWidth or HUD.WIDTH)
+    if f.accent then f.accent:SetSize(width - 2, 2) end
     f.brand:SetWidth(HUD.BrandWidth(false))
     local y = 8
     local function put(key, gap)
@@ -526,9 +512,9 @@ function HUD:Layout()
         y = y + h + (gap or 4)
     end
     put('brand', 6)
-    if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); y = y + 7 end
-    put('context', 4); put('title', 3); put('value', 7); put('state'); put('total')
-    if HUD.TotalOnly() then f.split:Hide() else f.split:Show(); put('split') end
+    if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); f.rule:SetSize(width, 1); y = y + 7 end
+    put('context', 4); put('state', 7)
+    y = self:LayoutStats(y, width) + 3
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
     if f.farm1 then
@@ -541,7 +527,7 @@ function HUD:Layout()
     for _, h in ipairs(f.hovers or {}) do
         if h.line:IsShown() then h:Show() else h:Hide() end
     end
-    f:SetSize(HUD.WIDTH, math.floor(y + 42 + .5))
+    f:SetSize(width, math.floor(y + 42 + .5))
 end
 
 -- Header buttons from the right: X, main window, collapse, Rec (the eye, the resume pictogram and R
@@ -663,6 +649,297 @@ function HUD:SetShowXP(on)
     self:ApplyStyle(); self:Refresh()
 end
 
+-- ---------------------------------------------------------------- statistics (full window, 2.24)
+-- The full window's statistics as rows: the name on the left, then two right-aligned columns,
+-- pieces and value (each its own font string with a fixed width, so nothing is lined up with
+-- spaces and a changing number moves nothing). A narrow last column holds the * of an
+-- incomplete value, so a value never shifts when it appears.
+--   Kills         qualifying kills (Tracker.SessionKills)
+--   Items         pieces looted, stack quantities included (report.itemCount)
+--   Coins         coins looted this session (report.coins, not the purse)
+--   Loot          estimated value of every looted item (report.itemValue)
+--     Poor .. Legendary   pieces and value by the game's item quality (report.qualities);
+--                         another quality gets a row of its own once it is looted
+--     incl. Skins / incl. Cloth   parts of Loot, as before only when that farming counts
+--   Gold / h      report.perHour       (after a thin line)
+--   Total         coins + loot (report.total), a size larger
+-- Options: Total only (Kills, Gold / h and Total only; it wins) and Show loot quality breakdown
+-- (on by default; off hides only the quality rows). The collapsed window is not touched.
+HUD.QUALITY_NAMES = {[0] = 'Poor', [1] = 'Common', [2] = 'Uncommon', [3] = 'Rare', [4] = 'Epic', [5] = 'Legendary'}
+-- The game's colours (ITEM_QUALITY_COLORS) where the client has them, these otherwise.
+HUD.QUALITY_HEX = {[0] = '9d9d9d', [1] = 'ffffff', [2] = '1eff00', [3] = '0070dd', [4] = 'a335ee', [5] = 'ff8000',
+    [6] = 'e6cc80', [7] = '00ccff', [8] = '00ccff'}
+HUD.BASIC_QUALITIES = {0, 1, 2, 3, 4, 5}           -- always shown (zero too): the rows never jump
+HUD.STAT_GAP, HUD.STAT_INDENT, HUD.STAT_ROW_GAP = 8, 10, 2
+HUD.STAT_MARK = ' |cffffc470*|r'
+HUD.STAT_ZERO = '|cff6f6f74'
+HUD.STAT_GOLD_ONLY = 100000000      -- copper: from 10,000 g a value shows gold only (narrower)
+HUD.STAT_TIPS = {
+    kills = {'Kills', 'Kills counted for this session.'},
+    items = {'Items', 'Total items looted, including stack quantities.'},
+    coins = {'Coins', 'Gold collected during this session.'},
+    loot = {'Loot', 'Estimated value of looted items.'},
+    skins = {'Skins', 'Skinning materials, already part of Loot.'},
+    cloth = {'Cloth', 'Cloth, already part of Loot.'},
+    perHour = {'Gold / hour', 'Estimated gold earned per hour.'},
+    total = {'Total', 'Coins + estimated loot value.'},
+}
+HUD.STAT_BASE = {
+    {key = 'kills', name = 'Kills'}, {key = 'items', name = 'Items'}, {key = 'coins', name = 'Coins'}, {key = 'loot', name = 'Loot'},
+    {key = 'skins', name = 'incl. Skins', indent = true}, {key = 'cloth', name = 'incl. Cloth', indent = true},
+    {key = 'perHour', name = 'Gold / h', rule = true}, {key = 'total', name = 'Total', big = true},
+}
+
+function HUD.ShowQuality() return settings().showQuality ~= false end
+function HUD:SetShowQuality(on)
+    settings().showQuality = on and true or false
+    if self.frame then self:Layout(); self:Refresh() end
+end
+
+function HUD.QualityName(q)
+    local global = type(q) == 'number' and _G['ITEM_QUALITY' .. q .. '_DESC']
+    return HUD.QUALITY_NAMES[q] or (type(global) == 'string' and global ~= '' and global) or ('Quality ' .. tostring(q))
+end
+function HUD.QualityHex(q)
+    local c = type(ITEM_QUALITY_COLORS) == 'table' and ITEM_QUALITY_COLORS[q]
+    if type(c) == 'table' and type(c.r) == 'number' and type(c.g) == 'number' and type(c.b) == 'number' then
+        local function byte(v) return math.max(0, math.min(255, math.floor(v * 255 + .5))) end
+        return string.format('%02x%02x%02x', byte(c.r), byte(c.g), byte(c.b))
+    end
+    return HUD.QUALITY_HEX[q] or 'c8c8c8'
+end
+-- A value in the NgcFarm money format; gold only from 10,000 g so it keeps to its column.
+function HUD.StatMoney(copper)
+    copper = tonumber(copper) or 0
+    if math.abs(copper) >= HUD.STAT_GOLD_ONLY then return HUD.CompactMoney(copper) end
+    return money(copper)
+end
+
+function HUD:StyleStatRow(row)
+    local f = self.frame
+    local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local size = f.sizes and (row.big and f.sizes.statTotal or f.sizes.stat) or 11
+    for _, key in ipairs({'name', 'count', 'value', 'mark'}) do
+        try(row[key], 'SetFont', font, size); try(row[key], 'SetWordWrap', false)
+    end
+end
+
+local function statRow(f, spec)
+    local row = {key = spec.key, indent = spec.indent, rule = spec.rule, big = spec.big, quality = spec.quality, counted = spec.quality ~= nil}
+    for _, key in ipairs({'name', 'count', 'value', 'mark'}) do
+        local fs = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        try(fs, 'SetJustifyH', key == 'name' and 'LEFT' or 'RIGHT'); try(fs, 'SetWordWrap', false)
+        fs:Hide()
+        row[key] = fs
+    end
+    if spec.quality ~= nil then
+        row.name:SetText('|cff' .. HUD.QualityHex(spec.quality) .. HUD.QualityName(spec.quality) .. '|r')
+    else
+        row.name:SetText(spec.name)
+    end
+    row.name:SetTextColor(.75, .75, .77)
+    row.count:SetTextColor(.85, .85, .87); row.value:SetTextColor(.96, .96, .96)
+    if spec.big then row.name:SetTextColor(.85, .63, .42); row.value:SetTextColor(1, .86, .53) end
+    if spec.key == 'perHour' then row.value:SetTextColor(1, .86, .53) end
+    -- Its tooltip and drag area: the whole row.
+    local hit = CreateFrame('Frame', nil, f)
+    hit.line, hit.key = row.name, 'stat_' .. spec.key
+    HUD.Draggable(hit, f)
+    hit:SetScript('OnEnter', function(self) HUD:StatTooltip(self, row) end)
+    hit:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    hit:Hide()
+    row.hit = hit
+    return row
+end
+
+function HUD:CreateStats()
+    local f = self.frame
+    f.statRows, f.statOrderKeys = {}, {}
+    local function add(spec)
+        f.statRows[spec.key] = statRow(f, spec)
+        f.statOrderKeys[#f.statOrderKeys + 1] = spec.key
+    end
+    for _, spec in ipairs(HUD.STAT_BASE) do add(spec) end
+    for _, q in ipairs(HUD.BASIC_QUALITIES) do add({key = 'q' .. q, quality = q, indent = true}) end
+    -- The thin line above Gold / h.
+    if type(f.CreateTexture) == 'function' then
+        f.statRule = f:CreateTexture(nil, 'ARTWORK'); f.statRule:SetColorTexture(.2, .2, .22, 1); f.statRule:Hide()
+    end
+    f.statMeasure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.statMeasure, 'SetWordWrap', false); f.statMeasure:Hide()
+end
+
+-- The row of another quality (Artifact, Heirloom, ...), made the first time one is looted.
+function HUD:QualityRow(q)
+    local f = self.frame
+    local key = 'q' .. q
+    if f.statRows[key] then return f.statRows[key] end
+    local row = statRow(f, {key = key, quality = q, indent = true})
+    f.statRows[key] = row
+    f.statOrderKeys[#f.statOrderKeys + 1] = key
+    self:StyleStatRow(row)
+    if f.hovers then f.hovers[#f.hovers + 1] = row.hit end
+    if f.mouseRegions then f.mouseRegions[#f.mouseRegions + 1] = row.hit end
+    if f.mouseTaken == false then try(row.hit, 'EnableMouse', false) end     -- faded out (Show on mouseover)
+    return row
+end
+
+-- The rows shown now, in order (Total only and the quality switch decide; other qualities only
+-- once looted; Skins / Cloth as the report says).
+function HUD:StatOrder(r)
+    local f = self.frame
+    local rows = f.statRows
+    local list = {rows.kills}
+    if not HUD.TotalOnly() then
+        list[#list + 1] = rows.items; list[#list + 1] = rows.coins; list[#list + 1] = rows.loot
+        if HUD.ShowQuality() then
+            for _, q in ipairs(HUD.BASIC_QUALITIES) do list[#list + 1] = rows['q' .. q] end
+            local other = {}
+            for q, entry in pairs(type(r.qualities) == 'table' and r.qualities or {}) do
+                if type(q) == 'number' and not HUD.QUALITY_NAMES[q] and type(entry) == 'table' and (entry.count or 0) > 0 then other[#other + 1] = q end
+            end
+            table.sort(other)
+            for _, q in ipairs(other) do list[#list + 1] = self:QualityRow(q) end
+        end
+        if r.showSkins then list[#list + 1] = rows.skins end
+        if r.showCloth then list[#list + 1] = rows.cloth end
+    end
+    list[#list + 1] = rows.perHour; list[#list + 1] = rows.total
+    return list
+end
+local function orderKey(list)
+    local keys = {}
+    for i, row in ipairs(list) do keys[i] = row.key end
+    return table.concat(keys, ',')
+end
+
+-- New texts for the rows shown; true when the rows themselves changed (a layout is needed).
+function HUD:SetStatTexts(r)
+    local f = self.frame
+    local list = self:StatOrder(r)
+    local function put(fs, text) if fs.shownText ~= text then fs:SetText(text); fs.shownText = text end end
+    local incomplete = (r.unknown or 0) > 0 or (r.stale or 0) > 0
+    local plain = {
+        kills = {thousands(r.kills)}, items = {thousands(r.itemCount)}, coins = {HUD.StatMoney(r.coins)},
+        loot = {HUD.StatMoney(r.itemValue), incomplete}, skins = {HUD.StatMoney(r.skinValue)}, cloth = {HUD.StatMoney(r.clothValue)},
+        perHour = {HUD.StatMoney(r.perHour), incomplete}, total = {HUD.StatMoney(r.total), incomplete},
+    }
+    for _, row in ipairs(list) do
+        if row.quality ~= nil then
+            local q = type(r.qualities) == 'table' and r.qualities[row.quality] or nil
+            local n, value, unknown = q and q.count or 0, q and q.value or 0, q and q.unknown or 0
+            local dim = n == 0 and HUD.STAT_ZERO or ''
+            put(row.count, dim .. thousands(n) .. (dim ~= '' and '|r' or ''))
+            put(row.value, dim .. HUD.StatMoney(value) .. (dim ~= '' and '|r' or ''))
+            put(row.mark, unknown > 0 and HUD.STAT_MARK or '')
+        else
+            local t = plain[row.key] or {''}
+            put(row.value, t[1]); put(row.mark, t[2] and HUD.STAT_MARK or '')
+        end
+    end
+    return orderKey(list) ~= f.statKey
+end
+
+function HUD:HideStats()
+    local f = self.frame
+    for _, row in pairs(f.statRows or {}) do
+        row.name:Hide(); row.count:Hide(); row.value:Hide(); row.mark:Hide(); row.hit:Hide()
+    end
+    if f.statRule then f.statRule:Hide() end
+    f.statKey = nil
+end
+
+-- Column widths for this font size, from typical widest texts (never the live values): the
+-- longest name with its indent, 888,888 pieces, 9,999g 99s 99c (wider values show gold only)
+-- and the *. The full window widens only when a large font needs it.
+function HUD:MeasureStats()
+    local f = self.frame
+    if not f or not f.sizes or not f.statMeasure then return end
+    local m, font = f.statMeasure, STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
+    local s, big = f.sizes.stat, f.sizes.statTotal
+    local function width(text, size, fallback)
+        try(m, 'SetFont', font, size); m:SetText(text)
+        return textWidth(m) or fallback
+    end
+    local indented = 0
+    for _, name in ipairs({'Legendary', 'Uncommon', 'Heirloom', 'Artifact', 'incl. Skins', 'incl. Cloth'}) do
+        indented = math.max(indented, width(name, s, s * 5.2))
+    end
+    local name = math.max(HUD.STAT_INDENT + indented, width('Gold / h', s, s * 4.5), width('Total', big, big * 3))
+    local count = width('888,888', s, s * 4)
+    -- The value column of the quality rows; Total's larger value may also use the pieces column
+    -- (no pieces on that row).
+    local value = math.max(width(money(99999999), s, s * 9), width(money(99999999), big, big * 9) - count - HUD.STAT_GAP)
+    local mark = width('*', big, big * .6) + 3
+    f.statGeom = {name = math.ceil(name), count = math.ceil(count), value = math.ceil(value), mark = math.ceil(mark)}
+    local g = f.statGeom
+    f.fullWidth = math.max(HUD.WIDTH, math.ceil(10 + g.name + HUD.STAT_GAP + g.count + HUD.STAT_GAP + g.value + g.mark + 10))
+    m:SetText('')
+    try(m, 'SetFont', font, s)
+end
+
+-- Places the rows from y (the distance from the top); returns the y below them.
+function HUD:LayoutStats(y, width)
+    local f = self.frame
+    if not f.statRows then return y end
+    if not f.statGeom then self:MeasureStats() end
+    local g, s = f.statGeom or {name = 70, count = 44, value = 108, mark = 10}, f.sizes
+    local r = f.report or ns.Session.GetReport()
+    local list = self:StatOrder(r)
+    local shown = {}
+    for _, row in ipairs(list) do shown[row] = true end
+    for _, row in pairs(f.statRows) do
+        if not shown[row] then row.name:Hide(); row.count:Hide(); row.value:Hide(); row.mark:Hide(); row.hit:Hide() end
+    end
+    if f.statRule then f.statRule:Hide() end
+    for _, row in ipairs(list) do
+        if row.rule then
+            y = y + 3
+            if f.statRule then
+                try(f.statRule, 'ClearAllPoints'); f.statRule:SetPoint('TOPLEFT', 10, -y); f.statRule:SetSize(width - 20, 1); f.statRule:Show()
+            end
+            y = y + 5
+        elseif row.key == 'skins' or (row.key == 'cloth' and not shown[f.statRows.skins]) then
+            y = y + 2           -- a little room before the parts of Loot
+        end
+        local size = row.big and s.statTotal or s.stat
+        local indent = row.indent and HUD.STAT_INDENT or 0
+        local function place(fs, point, x, w)
+            try(fs, 'ClearAllPoints'); fs:SetPoint(point, x, -y); fs:SetWidth(w); fs:Show()
+        end
+        place(row.name, 'TOPLEFT', 10 + indent, g.name - indent)
+        place(row.mark, 'TOPRIGHT', -10, g.mark)
+        if row.counted then
+            place(row.value, 'TOPRIGHT', -(10 + g.mark), g.value)
+            place(row.count, 'TOPRIGHT', -(10 + g.mark + g.value + HUD.STAT_GAP), g.count)
+        else
+            -- No pieces: the value may use that column too (same right edge).
+            place(row.value, 'TOPRIGHT', -(10 + g.mark), g.value + HUD.STAT_GAP + g.count)
+            row.count:Hide()
+        end
+        try(row.hit, 'ClearAllPoints'); row.hit:SetPoint('TOPLEFT', 6, -(y - 1)); row.hit:SetSize(width - 12, size + HUD.STAT_ROW_GAP)
+        y = y + size + HUD.STAT_ROW_GAP
+    end
+    f.statKey = orderKey(list)
+    return y
+end
+
+-- One short tooltip per row; missing prices only when there are some.
+function HUD:StatTooltip(owner, row)
+    local r = ns.Session.GetReport()
+    if row.quality ~= nil then
+        local q = type(r.qualities) == 'table' and r.qualities[row.quality] or nil
+        local n, value, unknown = q and q.count or 0, q and q.value or 0, q and q.unknown or 0
+        local lines = {thousands(n) .. ' ' .. (n == 1 and 'item' or 'items') .. ' • ' .. money(value)}
+        if unknown > 0 then lines[2] = {'* ' .. unknown .. ' without a price ' .. (unknown == 1 and 'adds' or 'add') .. ' nothing.', warn = true} end
+        return HUD.Tip(owner, '|cff' .. HUD.QualityHex(row.quality) .. HUD.QualityName(row.quality) .. '|r', lines)
+    end
+    local t = HUD.STAT_TIPS[row.key]
+    if not t then return end
+    local lines = {t[2]}
+    if row.key == 'loot' or row.key == 'perHour' or row.key == 'total' then HUD.PriceWarnings(r, lines) end
+    HUD.Tip(owner, t[1], lines)
+end
+
 function HUD:SetFontSize(size)
     size = tonumber(size)
     if not size or size ~= size then return false end
@@ -698,9 +975,13 @@ function HUD.Tip(owner, title, lines)
     GameTooltip:Show()
 end
 local function plural(n, word) return n .. ' ' .. word .. (n == 1 and '' or 's') end
--- Missing / outdated prices: only when there are some.
+-- Missing / outdated prices: only when there are some. 2.24: items whose item data is still
+-- loading are named apart from items that have no price.
 function HUD.PriceWarnings(r, lines)
-    if (r.unknown or 0) > 0 then lines[#lines + 1] = {'* ' .. plural(r.unknown, 'item') .. ' without a price ' .. (r.unknown == 1 and 'adds' or 'add') .. ' nothing.', warn = true} end
+    local pending = math.min(r.pending or 0, r.unknown or 0)
+    local unpriced = (r.unknown or 0) - pending
+    if pending > 0 then lines[#lines + 1] = {'* ' .. plural(pending, 'item') .. ' still loading item data.', warn = true} end
+    if unpriced > 0 then lines[#lines + 1] = {'* ' .. plural(unpriced, 'item') .. ' without a price ' .. (unpriced == 1 and 'adds' or 'add') .. ' nothing.', warn = true} end
     if (r.stale or 0) > 0 then lines[#lines + 1] = {'* ' .. plural(r.stale, 'item') .. ' with an outdated AH price.', warn = true} end
     return lines
 end
@@ -742,8 +1023,6 @@ HUD.LINE_TIPS = {
             return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Options -> Session turns passive tracking on.'})
         end
     end,
-    value = function(self, r) HUD.Tip(self, 'Gold / hour', HUD.PriceWarnings(r, {'Estimated gold earned per hour.'})) end,
-    total = function(self, r) HUD.Tip(self, 'Total', HUD.PriceWarnings(r, {'Looted gold + estimated item value.'})) end,
     xp = function(self, r)
         local lines = {'Experience gained per hour.'}
         if HUD.LevelETA(r) then lines[2] = 'Time to level: estimated at your current XP rate.' end
@@ -798,12 +1077,9 @@ function HUD:Create()
     if f.rule then f.rule:SetColorTexture(.2, .2, .22, 1); f.rule:SetSize(HUD.WIDTH, 1) end
     -- Mode line (2.17): Passive / Recording / Active farm: name. Always shown, one line.
     f.context = label(f, '', -10, 11); f.context:SetTextColor(.92, .92, .92)
-    f.title = label(f, 'GOLD / H (COINS + ITEMS)', -10, 11)
-    f.title:SetTextColor(.58, .58, .6)
-    f.value = label(f, '', -27, 20); f.value:SetTextColor(.96, .96, .96)
     f.state = label(f, '', -52, 11)
-    f.total = label(f, '', -67, 11)
-    f.split = label(f, '', -82, 10); f.split:SetTextColor(.75, .75, .77)
+    -- 2.24: the statistics rows (Kills ... Total) in name / pieces / value columns.
+    self:CreateStats()
     f.xp = label(f, '', -97, 11); f.xp:SetTextColor(.62, .82, 1)
     f.watch = label(f, '', -105, 10); f.watch:SetTextColor(.75, .75, .77)
     -- What the recording adds to (new farm / continued farm), or the unsaved recording.
@@ -945,6 +1221,7 @@ function HUD:Create()
         h.key = key
         f.hovers[#f.hovers + 1] = h
     end
+    for _, key in ipairs(f.statOrderKeys) do f.hovers[#f.hovers + 1] = f.statRows[key].hit end
     table.sort(f.hovers, function(a, b) return a.key < b.key end)
     for key, fn in pairs(HUD.BUTTON_TIPS) do
         f[key]:SetScript('OnEnter', function(self) fn(self, ns.Session.GetReport()) end)

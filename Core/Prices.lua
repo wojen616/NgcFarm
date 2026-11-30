@@ -309,7 +309,7 @@ function P.QuoteNow(item, count, quality, fee)
     else
         route, total = 'vendor', sell
     end
-    return {itemID = P.ItemID(item), count = count, vendorUnit = vendor, marketUnit = market,
+    return {itemID = P.ItemID(item), count = count, vendorUnit = vendor, marketUnit = market, quality = quality,
         vendorTotal = sell, auctionNet = net, route = route, total = total, vendorMeta = vm, marketMeta = am}
 end
 
@@ -406,6 +406,33 @@ function P.Basket(items, minutes, fee)
     end
     result.perHour = result.total * 60 / minutes
     return result
+end
+
+-- 2.24: the same items by the game's item quality, for the session window. The very quotes
+-- P.Basket adds up (P.Quote, cached), so the quality values always sum to the basket's total.
+-- Returns {count = all pieces, pending = pieces whose item data (quality) has not loaded yet,
+-- qualities = {[quality] = {count = pieces, value = copper, unknown = pieces without a price}}}.
+-- A pending item keeps its pieces and joins its quality once the data arrives (the session
+-- recalculates on GET_ITEM_INFO_RECEIVED): never lost, never counted twice. A missing price is
+-- never taken as zero: those pieces are counted in unknown, their value left out.
+function P.Breakdown(items, fee)
+    local out = {count = 0, pending = 0, qualities = {}}
+    for id, count in pairs(type(items) == 'table' and items or {}) do
+        if type(count) == 'number' and count > 0 then
+            out.count = out.count + count
+            local q = P.Quote(id, count, nil, fee)
+            local quality = q and q.quality
+            if type(quality) ~= 'number' then
+                out.pending = out.pending + count
+            else
+                local row = out.qualities[quality]
+                if not row then row = {count = 0, value = 0, unknown = 0}; out.qualities[quality] = row end
+                row.count = row.count + count
+                if q.total then row.value = row.value + q.total else row.unknown = row.unknown + count end
+            end
+        end
+    end
+    return out
 end
 
 -- Pick up new Auctionator scans as they are stored.

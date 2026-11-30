@@ -149,15 +149,15 @@ class SessionHUDTest(unittest.TestCase):
             SlashCmdList.NGCFARM('hud')
             assert(f:IsShown() and NgcFarmDB.hud.visible)
             assert(not ns.Session.GetReport().active and f.startStop:GetText() == 'Start')
-            assert(f.title:GetText() == 'GOLD / H (COINS + ITEMS)')
+            assert(f.statRows.total.name:GetText() == 'Total' and f.statRows.perHour.name:GetText() == 'Gold / h')
             f.startStop.scripts.OnClick()
             assert(ns.Session.GetReport().running and f.startStop:GetText() == 'Pause')
             coreFrame.event(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |Hitem:8170:0|h[Rugged Leather]|hx10.')
             clock = 1600
             f.scripts.OnUpdate(f, .5)
-            assert(f.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
+            assert(f.statRows.perHour.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
             f.scripts.OnUpdate(f, .5)
-            assert(f.value:GetText() == '11|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0:0:2:0|t 26|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0:0:2:0|t 32|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t' and f.state:GetText():find('10:00', 1, true))
+            assert(f.statRows.perHour.value:GetText() == '11|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0:0:2:0|t 26|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0:0:2:0|t 32|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t' and f.state:GetText():find('10:00', 1, true))
             f.scripts.OnDragStart(f); assert(f.moving)
             f:SetPoint('TOPLEFT', UIParent, 'TOPLEFT', 40, -50)
             f.scripts.OnDragStop(f)
@@ -169,7 +169,7 @@ class SessionHUDTest(unittest.TestCase):
             f.startStop.scripts.OnClick()
             assert(not ns.Session.GetReport().running and ns.Session.GetReport().paused and f.startStop:GetText() == 'Resume')
             f.reset.scripts.OnClick()
-            assert(ns.Session.GetReport().running and f.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
+            assert(ns.Session.GetReport().running and f.statRows.perHour.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
         ''')
 
     def test_persisted_visible_hud_restores_without_starting_session(self):
@@ -198,7 +198,7 @@ class SessionHUDTest(unittest.TestCase):
                     assert(h.scripts.OnDragStart, h.key .. ' hover area moves the window too')
                 end
             end
-            assert(seen.value == 'Gold / hour' and seen.total == 'Total' and seen.xp == 'XP / hour', tostring(seen.value))
+            assert(seen.stat_perHour == 'Gold / hour' and seen.stat_total == 'Total' and seen.stat_items == 'Items' and seen.xp == 'XP / hour', tostring(seen.stat_perHour))
             for key, title in pairs({startStop = 'Start', stop = 'Stop', reset = 'Reset'}) do
                 GameTooltip.lines, GameTooltip.text = nil, nil
                 f[key].scripts.OnEnter(f[key])
