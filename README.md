@@ -21,8 +21,9 @@ gold/h, XP/h and your own drop chances - valued with your Auction House prices.
 3. **Farms page**: a searchable list of your farms (sample grade, name, zone, kills, gold/h). Click a
    farm for its details, **Back to farms** returns to the list as you left it. In the details:
    **Activate** (its kills and loot are added to it when the session ends), **Continue recording**,
-   rename, remove and restore mobs, remove and restore items, export, delete (click twice). Looking
-   at a farm never activates it or changes your session.
+   rename, remove and restore mobs, remove items (for good), export, delete (click twice). Looking
+   at a farm never activates it or changes your session. **Sort** the list by Gold / h or name
+   (kept over /reload); search filters first.
 
 There is one kind of farm, with one or many mobs. Skinning and cloth are ordinary loot.
 
@@ -49,14 +50,20 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   a corpse is not a kill. A recording with no such kill is not saved ("No recorded kills to save.").
 - **Gold / hour** = (coins + loot value) / recorded time. **Sample** grade from your own kills and
   time: Bronze 20 kills and 5 min, Silver 75 and 15, Gold 200 and 30 (both needed).
-- **My drop chance** per item: corpses that had it / corpses you observed (opened alone while
-  recording or in passive tracking, area loot split per corpse by the game, plus your kills with
-  nothing to loot). Skinning windows are counted apart, never as corpse drops. Raw counts are added
-  when sessions are merged; percentages are computed again. Under 20 corpses: a small sample.
-- Removing an item only hides it on that farm's list: pieces, Loot and drop statistics stay, and
-  the listed items' value is shown apart. Removing a mob takes its kills and what it brought in
-  out of that farm (Restore puts the same numbers back); your `K: n` counts and other farms are
-  never changed.
+- **Pictures and links**: a portrait for each mob and an icon for each item; left-click opens one
+  small window with the full **Wowhead Forever** link selected (Ctrl+C to copy, Escape closes).
+  Portraits come from the mob's display id, learned when you target, mouse over or see its nameplate;
+  a mob not seen yet shows a neutral placeholder (its link still works).
+- **My drop** per item (`AH • My drop: 12.5% (5/40)`): sources that had the item / sources you
+  observed, for the farm's mobs. A source is a corpse you opened alone (area loot is split per corpse
+  by the game) or a kill of yours with nothing to loot; several pieces from one corpse count once.
+  Skinning is its own population (`Skinning: ...`), never mixed with corpse loot. Raw counts are
+  added when sessions are merged, the percentage is computed last. `—` = no source data for it.
+- Removing an item (X) takes it off that farm's list **for good**: it never comes back there (new
+  drops, Continue, merged sessions). Its pieces, Loot and drop statistics stay, so kills and other
+  items' drop chances do not change. Removing a mob takes its kills and what it brought in out of
+  that farm (Restore puts the same numbers back); your `K: n` counts and other farms are never
+  changed.
 - **Export / Import** as a text code. An imported farm keeps the sender's numbers apart (shown,
   never your sample or drop chance); your own sample starts at zero.
 - The chosen farm's area on the **world map** (OpenMap supported) and the **minimap**; TomTom arrow;
@@ -166,6 +173,7 @@ release/        ready-to-install packages (NgcFarm-<version>.zip)
 | `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `Core/History.lua`, `Core/Modules.lua` | saved sessions; module registry and `NgcFarmAPI` |
 | `UI/UI.lua`, `UI/SessionHUD.lua`, `UI/MapOverlay.lua`, `UI/MobMarkers.lua`, `UI/SampleToast.lua` | main window, session window, map drawing, farm mob markers, sample notice |
+| `UI/Media.lua` | mob portraits, item icons, the Wowhead Forever link window |
 
 ## Development
 

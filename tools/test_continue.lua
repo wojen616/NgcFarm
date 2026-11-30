@@ -94,7 +94,7 @@ local function fresh(db)
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
-        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'Media.lua', 'SessionHUD.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -476,20 +476,24 @@ test('duplicate events, area loot, several pieces, group, hidden sources, Skinni
     assert(Rec.DropRate(dr, 2592, 113).hits == 1 and Rec.DropRate(dr, 769, 113).hits == 1, 'group meat not counted')
     assert(dr.loose[2589] == 1 and dr.loose[4306] == 2 and dr.loose[769] == nil, 'unverified pieces kept apart')
     assert(draft.items[2589] == 4 and draft.items[769] == 4 and draft.items[4306] == 2, 'every piece received counts as loot')
-    local t = Rec.DropTexts(4306, dr, draft, 2)
-    assert(find(t.rate, 'source not verified') and t.short == nil)
-    t = Rec.DropTexts(2589, dr, draft, 4)
-    assert(t.rate == '40.0% — 2/5 obs. • 3 pcs' and find(t.sub, 'small sample') and t.small, t.rate)
-    local skin = Rec.DropTexts(2318, dr, draft, 2)
-    assert(find(skin.rate, '100.0% — 2/2') and find(skin.sub, 'Skinning'), skin.rate)
-    -- Rows in the window: icon, name, pieces, my chance, a dim second line; a tooltip explains.
+    -- 3.1 My drop: sources with the item / observed sources (several pieces of one corpse: one).
+    local t = Rec.MyDrop(draft, 4306)
+    assert(t.text == '—' and t.obs == nil and t.reason == 'Some loot could not be linked to a source.', 'a chest is no source')
+    t = Rec.MyDrop(draft, 2589)
+    assert(t.text == '40.0% (2/5)' and t.short == 'My drop: 40.0% (2/5)' and t.small, t.text)
+    t = Rec.MyDrop(draft, 769)
+    assert(t.text == '20.0% (1/5)', 'the group corpse is no source: ' .. t.text)
+    local skin = Rec.MyDrop(draft, 2318)
+    assert(skin.short == 'Skinning: 100.0% (2/2)' and skin.section == 'skin', skin.short)
+    -- Rows in the window: icon, name, pieces, My drop, a dim second line; short tooltips.
     local d = ns.SessionHUD.summary
     local row
     for _, r in ipairs(d.lootRows) do if r:IsShown() and r.data.id == 2589 then row = r end end
-    assert(row and row.count:GetText() == '×4' and row.rate:GetText() == '40.0% — 2/5 obs. • 3 pcs' and find(row.sub:GetText(), 'small sample'))
-    row.scripts.OnEnter(row)
+    assert(row and row.count:GetText() == '×4' and find(row.rate:GetText(), 'My drop: 40.0% (2/5)'), row and row.rate:GetText())
+    assert(row.icon.kind == 'item' and row.icon.id == 2589)
+    GameTooltip.lines = nil; row.rateHover.scripts.OnEnter(row.rateHover)
     local tip = table.concat(GameTooltip.lines or {}, '\n')
-    assert(find(tip, 'corpses with at least one / corpses observed') and find(tip, 'not the game') and find(tip, '1 from no observed corpse'), tip)
+    assert(find(tip, '2 of 5 observed sources.') and find(tip, 'Your sample, not the official drop rate.') and not find(tip, 'corpses observed'), tip)
 end)
 
 test('raw counts are merged, never percentages; never over 100%', function()
@@ -502,18 +506,24 @@ test('raw counts are merged, never percentages; never over 100%', function()
     local r = R.DropRate(m, 769, 113)
     assert(r.hits == 5 and r.obs == 30 and r.pieces == 6 and string.format('%.1f', r.rate * 100) == '16.7', 'not (10% + 30%) / 2')
     -- Example from the request: 6 of 30 corpses, 11 pieces: 20%, not 36.7%.
-    local t = R.DropTexts(769, drop(6, 30, 11), {npcs = {{id = 113, name = 'Stonetusk Boar', count = 30}}}, 11)
-    assert(t.rate == '20.0% — 6/30 obs. • 11 pcs' and not t.small and find(t.sub, 'Stonetusk Boar'), t.rate)
-    local found = false
-    for _, line in ipairs(t.lines) do if find(line[1], 'Pieces per observed corpse: 0.37 (an amount, not a chance)') then found = true end end
-    assert(found, 'pieces per corpse named as an amount')
+    local boars = {npcs = {{id = 113, name = 'Stonetusk Boar', count = 30}}}
+    local t = R.MyDrop(boars, 769, drop(6, 30, 11))
+    assert(t.text == '20.0% (6/30)' and not t.small and t.perNpc == nil, t.text)
     local bad = drop(9, 5, 9)
-    assert(R.DropRate(bad, 769, 113).rate == 1, 'clamped to 100%')
-    -- Two mobs drop it: the farm-wide number is the mix of every observed mob.
+    assert(R.DropRate(bad, 769, 113).rate == 1 and R.MyDrop(boars, 769, bad).text == '100.0% (5/5)', 'clamped to 100%')
+    -- Two mobs drop it: the farm-wide number is the mix of every observed mob, per mob in the tooltip.
     local mix = R.MergeDrop(drop(6, 30, 11), {v = 1, since = 1, kills = {}, loot = {obs = {[525] = 10}, empty = {}, hits = {[525] = {[769] = {4, 4}}}},
         skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0})
-    t = R.DropTexts(769, mix, {}, 15)
-    assert(t.rate == '25.0% — 10/40 obs. • 15 pcs' and find(t.sub, 'mix of 2 observed mobs'), t.rate)
+    t = R.MyDrop({}, 769, mix)
+    assert(t.text == '25.0% (10/40)' and #t.perNpc == 2 and t.perNpc[1].key == 113 and t.perNpc[1].hits == 6, t.text)
+    local title, lines = R.MyDropTip(t)
+    assert(title == 'My drop' and lines[1] == '10 of 40 observed sources.' and lines[3]:find(': 4/10', 1, true), tostring(lines[3]))
+    -- The farm's population: only its mobs (a mob that is not on the farm adds no sources).
+    assert(R.MyDrop(boars, 769, mix).text == '20.0% (6/30)')
+    -- 0.0% only with sources and the item known as corpse loot; <0.1% for a tiny rate.
+    local zero = {npcs = boars.npcs, mobLoot = {[113] = {items = {[769] = 1}, coins = 0}}}
+    assert(R.MyDrop(zero, 769, drop(0, 40, 0)).text == '0.0% (0/40)' and R.MyDrop(boars, 769, drop(0, 40, 0)).text == '—')
+    assert(R.MyDrop(boars, 769, drop(1, 5000, 1)).text == '<0.1% (1/5000)' and R.DropPercent(.125) == '12.5%')
 end)
 
 test('old farms keep everything, get the current schema without made-up statistics, and can be continued', function()
@@ -526,8 +536,8 @@ test('old farms keep everything, get the current schema without made-up statisti
     local old = Rec.List()[1]
     assert(NgcFarmDB.customSchema == Rec.SCHEMA and old.schema == Rec.SCHEMA and old.excluded == nil and old.id == 4 and old.killCount == 2)
     assert(old.items[769] == 5 and #old.kills == 2 and old.mobLoot[113].coins == 50 and old.drop == nil, 'nothing removed, no drop statistics invented')
-    local t = Rec.DropTexts(769, old.drop, old, 5)
-    assert(t.rate == '|cff8f8f94—|r' and t.short == nil)
+    local t = Rec.MyDrop(old, 769)
+    assert(t.text == '—' and t.obs == nil and t.short == 'My drop: —', 'no source data: no number')
     -- No uiMap on old farms: found by its spawn points (area) only.
     local f = hud(); refresh()
     assert(f.resume:IsShown() and find(tipText(f.rec), 'Saved farm here: Old boars'))

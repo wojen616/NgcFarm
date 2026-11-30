@@ -94,7 +94,7 @@ local function fresh(db)
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, m) messages[#messages + 1] = m end}
     C_NamePlate = {GetNamePlateForUnit = function(u) return plates[u] end, GetNamePlates = function() return {} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
-        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
+        'Leveling.lua', 'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'MobMarkers.lua', 'Media.lua', 'SessionHUD.lua', 'SampleToast.lua', 'MapOverlay.lua'}) do
         local before = #frames
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Leveling.lua' then levelEvents = frames[#frames] end
@@ -229,36 +229,28 @@ local function boars(n, items) local out = {} for i = 1, n do out[i] = {113, ite
 local function mixed(i) return (i % 2 == 0) and {{MEAT, 1}} or {{LEATHER, 1}} end
 
 local function rowFor(d, id) for _, r in ipairs(d.lootRows or {}) do if r:IsShown() and r.data and r.data.id == id then return r end end end
-local function removedFor(d, id) for _, r in ipairs(d.removedRows or {}) do if r:IsShown() and r.restore.itemID == id then return r end end end
 local function totalLine(d) return (d.money:GetText() or ''):match('Total ([^|]+)|r') end
 
-test('new farm: X takes an item off the list before saving, Undo and Restore bring it back, Save stores it', function()
+test('new farm: X removes an item from the list before saving (no Undo, no Restore), Save stores it', function()
     local Rec = ns.Recorder
     local d = record(boars(10, mixed))
     local meat = rowFor(d, MEAT)
     assert(meat and rowFor(d, LEATHER), 'both items listed')
     assert(meat.remove:GetText():find('X', 1, true) and meat.remove.itemID == MEAT, 'red X on the row')
     meat.remove.scripts.OnEnter(meat.remove)
-    assert(GameTooltip.text == "Remove the item from this farm's list", tostring(GameTooltip.text))
+    assert(GameTooltip.text == 'Remove' and GameTooltip.lines[1] == 'Remove permanently from this farm.', tostring(GameTooltip.text))
+    assert(d.undo == nil and d.removedRows == nil and d.removedLabel == nil, 'no Undo and no Removed items in the window')
     local total, grade = totalLine(d), d.grade:GetText()
+    local leatherDrop = rowFor(d, LEATHER).rate:GetText()
     meat.remove.scripts.OnClick(meat.remove)
     assert(not rowFor(d, MEAT) and rowFor(d, LEATHER), 'meat is off the list')
-    assert(d.removedShown and removedFor(d, MEAT) and d.undo:IsShown(), 'listed under Removed items, Undo offered')
-    assert(find(d.lootLabel:GetText(), '1 listed') and find(d.removedLabel:GetText(), 'REMOVED ITEMS (1)'), d.lootLabel:GetText())
+    assert(not find(d.lootLabel:GetText(), 'listed') and not find(d.note:GetText(), 'Restore'), d.lootLabel:GetText())
     assert(totalLine(d) == total, 'what you received does not change: ' .. tostring(totalLine(d)) .. ' vs ' .. tostring(total))
-    assert(find(d.money:GetText(), 'Listed items') and find(d.money:GetText(), 'still in the totals'), d.money:GetText())
+    assert(rowFor(d, LEATHER).rate:GetText() == leatherDrop, 'the other item keeps its My drop')
     assert(d.grade:GetText() == grade, '3.0: gold/h is what you received, the list does not change it')
     assert(NgcFarmDB.recordDraft.excludeAdd[MEAT], 'kept in the draft (survives a /reload)')
+    assert(not Rec.DraftExclude(NgcFarmDB.recordDraft, MEAT), 'once')
     assert(#Rec.List() == 0, 'nothing stored before Save')
-    -- Undo, then remove again and restore with the Restore button.
-    d.undo.scripts.OnClick()
-    assert(rowFor(d, MEAT) and not d.removedShown and not d.undo:IsShown() and NgcFarmDB.recordDraft.excludeAdd == nil)
-    assert(d.grade:GetText() == grade and totalLine(d) == total)
-    rowFor(d, MEAT).remove.scripts.OnClick(rowFor(d, MEAT).remove)
-    local r = removedFor(d, MEAT)
-    r.restore.scripts.OnClick(r.restore)
-    assert(rowFor(d, MEAT) and not d.undo:IsShown(), 'restored')
-    rowFor(d, MEAT).remove.scripts.OnClick(rowFor(d, MEAT).remove)
     d.save.scripts.OnClick(); d.save.scripts.OnClick()
     local farm = Rec.List()[1]
     assert(#Rec.List() == 1 and farm.excluded and farm.excluded[MEAT] and not farm.excluded[LEATHER], 'stored by item id in the farm')
@@ -267,11 +259,11 @@ test('new farm: X takes an item off the list before saving, Undo and Restore bri
     assert(farm.drop.loot.obs[113] == 10 and farm.drop.loot.hits[113][MEAT][1] == 5 and farm.drop.kills[113] == 10, 'observations kept')
     assert(farm.mobLoot[113].items[MEAT] == 5, 'loot per mob kept')
     local row = Rec.Evaluate(farm, {})
-    assert(row.listedCount == 1 and row.excludedCount == 1 and row.hidden[1].item.id == MEAT and row.details[1].item.id == LEATHER)
+    assert(row.listedCount == 1 and row.excludedCount == 1 and row.details[1].item.id == LEATHER)
     assert(row.lootValue > row.listedValue and math.abs(row.lootValue - row.listedValue - row.hiddenValue) < 1e-6, 'listed + removed = everything received')
 end)
 
-test('continued farm: changes are a draft until Save changes; Discard leaves the saved list; a dropped excluded item stays off', function()
+test('continued farm: removals are a draft until Save changes; Discard leaves the saved list; a dropped removed item stays off', function()
     local Rec = ns.Recorder
     local d = record(boars(6, mixed))
     rowFor(d, MEAT).remove.scripts.OnClick(rowFor(d, MEAT).remove)
@@ -279,28 +271,25 @@ test('continued farm: changes are a draft until Save changes; Discard leaves the
     local farm = Rec.List()[1]
     local excludedAt = farm.excluded[MEAT]
     local leatherRate = Rec.DropRate(farm.drop, LEATHER, 113)
-    -- Continue: the meat drops again. It is recorded but not put back on the list.
+    -- Continue: the meat drops again. It is recorded but never put back on the list.
     d = record(boars(4, function() return {{MEAT, 1}, {LEATHER, 1}} end), farm.id)
-    assert(not rowFor(d, MEAT) and rowFor(d, LEATHER) and removedFor(d, MEAT), 'excluded before: still off the list')
-    assert(find(removedFor(d, MEAT).count:GetText(), '×4 this session') and find(removedFor(d, MEAT).count:GetText(), '×7 after saving'), removedFor(d, MEAT).count:GetText())
-    -- Take the leather off too, then Discard: the saved farm is exactly as it was.
+    assert(not rowFor(d, MEAT) and rowFor(d, LEATHER), 'removed before: still off the list')
+    -- Remove the leather too, then Discard: the saved farm is exactly as it was.
     rowFor(d, LEATHER).remove.scripts.OnClick(rowFor(d, LEATHER).remove)
     assert(farm.excluded[LEATHER] == nil and next(farm.excluded) == MEAT, 'the saved farm is not touched by the window')
     d.discard.scripts.OnClick(); d.discard.scripts.OnClick()
     assert(farm.excluded[MEAT] == excludedAt and farm.excluded[LEATHER] == nil and farm.killCount == 6 and farm.items[MEAT] == 3)
-    -- Again: take the leather off, bring the meat back (Restore), Save changes once.
+    -- Again: remove the leather, Save changes once. The meat stays removed.
     d = record(boars(4, function() return {{MEAT, 1}, {LEATHER, 1}} end), farm.id)
     rowFor(d, LEATHER).remove.scripts.OnClick(rowFor(d, LEATHER).remove)
-    local r = removedFor(d, MEAT); r.restore.scripts.OnClick(r.restore)
-    assert(rowFor(d, MEAT) and removedFor(d, LEATHER) and not removedFor(d, MEAT))
-    assert(NgcFarmDB.recordDraft.excludeAdd[LEATHER] and NgcFarmDB.recordDraft.excludeDel[MEAT], 'changes kept apart in the draft')
     d.save.scripts.OnClick(); d.save.scripts.OnClick()
     farm = Rec.List()[1]
-    assert(#Rec.List() == 1 and farm.excluded[LEATHER] and farm.excluded[MEAT] == nil, 'Save changes stored the new list')
+    assert(#Rec.List() == 1 and farm.excluded[LEATHER] and farm.excluded[MEAT] == excludedAt, 'Save changes stored the new list')
     assert(farm.killCount == 10 and farm.items[MEAT] == 7 and farm.items[LEATHER] == 7 and #farm.mergedSessions == 2, 'one merge, raw counts added once')
-    assert(farm.drop.loot.obs[113] == 10 and farm.drop.loot.hits[113][MEAT][1] == 7, 'hidden drops were still recorded: restored with every statistic')
-    -- Restoring the meat changes no other statistic: kills and the leather's denominator are the corpses.
+    assert(farm.drop.loot.obs[113] == 10 and farm.drop.loot.hits[113][MEAT][1] == 7, 'drops of a removed item are still recorded')
+    -- Kills and the leather's denominator are the sources, whatever is on the list.
     assert(Rec.DropRate(farm.drop, LEATHER, 113).obs == 10 and leatherRate.obs == 6)
+    assert(Rec.Evaluate(farm, {}).listedCount == 0)
 end)
 
 test('a draft with removed items survives /reload; Later keeps it; Save after login applies it once', function()
@@ -310,7 +299,7 @@ test('a draft with removed items survives /reload; Later keeps it; Save after lo
     d.later.scripts.OnClick()
     reload()
     d = ns.SessionHUD.summary
-    assert(d:IsShown() and not rowFor(d, LEATHER) and removedFor(d, LEATHER), 'the removal came back with the draft')
+    assert(d:IsShown() and not rowFor(d, LEATHER) and rowFor(d, MEAT), 'the removal came back with the draft')
     d.save.scripts.OnClick()
     local farm = ns.Recorder.List()[1]
     assert(farm.excluded[LEATHER] and farm.items[LEATHER] == 2)
@@ -320,7 +309,7 @@ test('a draft with removed items survives /reload; Later keeps it; Save after lo
     assert(ns.Recorder.Evaluate(farm, {}).excludedCount == 1)
 end)
 
-test('main data: SetExcluded saves at once, restores, never touches kills, other drop chances or other farms', function()
+test('main data: SetExcluded removes for good at once, never touches kills, other drop chances or other farms', function()
     local Rec = ns.Recorder
     local d = record(boars(8, mixed)); d.save.scripts.OnClick()
     local a = Rec.List()[1]
@@ -328,19 +317,20 @@ test('main data: SetExcluded saves at once, restores, never touches kills, other
     d = record(boars(4, mixed)); d.save.scripts.OnClick()
     local b = Rec.List()[1]
     assert(a ~= b and a.id ~= b.id)
-    local before = Rec.DropRate(a.drop, LEATHER, 113)
+    local before = Rec.MyDrop(a, LEATHER)
     local changes = 0
     Rec.OnChange(function() changes = changes + 1 end)
-    assert(Rec.SetExcluded(a.id, MEAT, true) and not Rec.SetExcluded(a.id, MEAT, true), 'once')
+    assert(Rec.SetExcluded(a.id, MEAT) and not Rec.SetExcluded(a.id, MEAT), 'once')
     assert(changes == 1 and a.excluded[MEAT] and (b.excluded == nil or b.excluded[MEAT] == nil), 'only that farm')
     assert(Rec.Evaluate(b, {}).listedCount == 2 and Rec.Evaluate(a, {}).listedCount == 1, 'the same item is visible on the other farm')
-    local after = Rec.DropRate(a.drop, LEATHER, 113)
+    local after = Rec.MyDrop(a, LEATHER)
     assert(after.obs == before.obs and after.hits == before.hits and a.killCount == 8 and a.drop.kills[113] == 8)
     assert(Rec.DropRate(a.drop, MEAT, 113).obs == 8, 'its own statistics are kept')
-    assert(Rec.SetExcluded(a.id, MEAT, false) and a.excluded == nil and Rec.Evaluate(a, {}).listedCount == 2, 'restored, empty field removed')
-    assert(not Rec.SetExcluded(a.id, MEAT, false) and not Rec.SetExcluded(999, MEAT, true))
+    -- No way back: a "false" does nothing.
+    assert(not Rec.SetExcluded(a.id, MEAT, false) and a.excluded[MEAT] and not Rec.SetExcluded(999, MEAT))
+    assert(Rec.Restore == nil and Rec.ExcludedList == nil)
     -- Every item off the list: an empty list, the totals stay.
-    Rec.SetExcluded(a.id, MEAT, true); Rec.SetExcluded(a.id, LEATHER, true)
+    Rec.SetExcluded(a.id, LEATHER)
     local row = Rec.Evaluate(a, {})
     assert(row.listedCount == 0 and #row.details == 0 and row.excludedCount == 2 and row.listedValue == 0 and row.lootValue > 0)
     assert(row.total == row.lootValue + row.coins and row.perHour > 0, 'Loot and gold/h keep every item received')
@@ -354,30 +344,32 @@ test('save window: all items removed shows an empty list; a change in the main d
     local d = record(boars(4, mixed)); d.save.scripts.OnClick()
     local farm = Rec.List()[1]
     d = record(boars(2, mixed), farm.id)
-    rowFor(d, MEAT).remove.scripts.OnClick(rowFor(d, MEAT).remove)
     rowFor(d, LEATHER).remove.scripts.OnClick(rowFor(d, LEATHER).remove)
     assert(#Rec.List() == 1 and farm.excluded == nil)
-    assert(not rowFor(d, MEAT) and not rowFor(d, LEATHER) and find(d.loot:GetText(), 'all removed'), d.loot:GetText())
-    d.undo.scripts.OnClick(); d.undo.scripts.OnClick()
-    assert(rowFor(d, MEAT) and rowFor(d, LEATHER) and not d.undo:IsShown())
     -- The saved farm loses the meat in the main window while the save window is open: shown at once.
-    Rec.SetExcluded(farm.id, MEAT, true)
-    assert(not rowFor(d, MEAT) and removedFor(d, MEAT), 'the open window follows the saved list')
+    Rec.SetExcluded(farm.id, MEAT)
+    assert(not rowFor(d, MEAT) and not rowFor(d, LEATHER) and find(d.loot:GetText(), 'No items left on the list.'), d.loot:GetText())
     d.save.scripts.OnClick()
-    assert(farm.excluded[MEAT] and farm.killCount == 6)
+    assert(farm.excluded[MEAT] and farm.excluded[LEATHER] and farm.killCount == 6)
 end)
 
-test('old saved variables: no exclusions, broken fields are cleaned once', function()
+test('old saved variables: exclusions kept for good, broken fields cleaned once; a waiting draft cannot bring items back', function()
     NgcFarmDB.customFarms = {
         {id = 4, name = 'Old boars', seconds = 600, kills = {{id = 113, name = 'Boar'}}, npcs = {{id = 113, name = 'Boar', count = 1}}, items = {[MEAT] = 2}, schema = 2},
-        {id = 5, name = 'Odd', seconds = 600, kills = {}, npcs = {}, items = {[MEAT] = 1}, excluded = {[MEAT] = true, x = 3, [-1] = 4, [2.5] = 1}, schema = 2}}
-    NgcFarmDB.customSchema = 2
+        {id = 5, name = 'Odd', seconds = 600, kills = {}, npcs = {}, items = {[MEAT] = 1}, excluded = {[MEAT] = true, [LEATHER] = 1795000000, x = 3, [-1] = 4, [2.5] = 1}, schema = 5}}
+    -- 3.0.x draft of a continued farm that had brought the leather back with Restore.
+    NgcFarmDB.recordDraft = {continues = 5, name = 'Odd', seconds = 60, kills = {}, npcs = {}, items = {[LEATHER] = 1},
+        excludeAdd = {[PELT] = 1795000001}, excludeDel = {[LEATHER] = true}}
+    NgcFarmDB.customSchema = 5
     local list = ns.Recorder.List()
-    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 5)
-
+    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 6)
     local old, odd = ns.Recorder.Get(4), ns.Recorder.Get(5)
     assert(old.excluded == nil and old.items[MEAT] == 2 and ns.Recorder.Evaluate(old, {}).listedCount == 1, 'no field: nothing excluded')
-    assert(odd.excluded[MEAT] == 0 and odd.excluded.x == nil and odd.excluded[-1] == nil and odd.excluded[2.5] == nil)
+    assert(odd.excluded[MEAT] == 0 and odd.excluded[LEATHER] == 1795000000 and odd.excluded.x == nil and odd.excluded[-1] == nil and odd.excluded[2.5] == nil)
+    assert(NgcFarmDB.recordDraft.excludeDel == nil and ns.Recorder.Excluded(NgcFarmDB.recordDraft)[LEATHER], 'the Restore of the old draft is dropped')
+    assert(ns.Recorder.Excluded(NgcFarmDB.recordDraft)[PELT] and ns.Recorder.Excluded(NgcFarmDB.recordDraft)[MEAT])
+    -- A removed item without pieces left is no row anywhere (only its marker stays).
+    assert(#ns.Recorder.Evaluate(odd, {}).hidden == 1 and odd.excluded[LEATHER])
     assert(#list == 2)
 end)
 
@@ -503,7 +495,7 @@ test('option off during the notice hides it at once; on again replays nothing; g
     assert(not toast():IsShown(), 'still Silver: nothing')
 end)
 
-test('no notice after /reload, on opening the save window, or when items are removed or restored', function()
+test('no notice after /reload, on opening the save window, or when items are removed', function()
     countShows()
     local Rec = ns.Recorder
     local f = hud()
@@ -516,10 +508,9 @@ test('no notice after /reload, on opening the save window, or when items are rem
     local d = ns.SessionHUD.summary
     assert(d:IsShown() and #shows == 0 and not (toast() and toast():IsShown()), 'a farm that has a grade shows nothing after /reload')
     rowFor(d, MEAT).remove.scripts.OnClick(rowFor(d, MEAT).remove)
-    d.undo.scripts.OnClick()
     d.save.scripts.OnClick()
     local farm = ns.Recorder.List()[1]
-    ns.Recorder.SetExcluded(farm.id, MEAT, true); ns.Recorder.SetExcluded(farm.id, MEAT, false)
+    ns.Recorder.SetExcluded(farm.id, MEAT)
     ns.SessionHUD:ShowRecordSummary(NgcFarmDB.recordDraft)
     assert(#shows == 0)
 end)

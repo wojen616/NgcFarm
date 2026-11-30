@@ -33,8 +33,9 @@ Built for **WoW Forever** (Classic-era world).
 - **Rec** in the session window: start a new recording, save the place you just farmed (passive tracking), or continue a saved farm.
 - One kind of farm with one or many mobs. **Activate** a farm to farm it: its kills and loot are added to it.
 - Per farm: kills per mob, map points, every item with its pieces and value, coins, gold/h, kills/h and a **sample grade** (Bronze, Silver, Gold) from your own kills and time.
-- **My drop chance**: corpses with the item / corpses you observed. Skinning is counted apart, never as a corpse drop.
-- Rename, remove and restore mobs and items, export and import farms as a text code.
+- **My drop**: sources with the item / sources you observed. Skinning is counted apart, never as a corpse drop.
+- Mob portraits and item icons open their **Wowhead Forever** link.
+- Sort your farms by gold/hour or name. Rename, remove and restore mobs, remove items, export and import farms as a text code.
 
 **Live session**
 - Movable, scalable session window: Kills, Items, Coins, Loot (by quality), Gold / h, Total, XP/h and time to level.

@@ -83,7 +83,7 @@ local function fresh()
     function UnitLevel() return 60 end
     C_TradeSkillUI = {GetProfessionInfoBySkillLineID = function(id) if id == 393 or id == 2947 then return {skillLevel = 300, maxSkillLevel = 300} end; return {skillLevel = 0, maxSkillLevel = 0} end}
     for _, name in ipairs({'ImportedPrices.lua', 'Prices.lua', 'NpcNames.lua',
-        'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua'}) do
+        'History.lua', 'Recorder.lua', 'Tracker.lua', 'Migrate.lua', 'Core.lua', 'Watch.lua', 'Media.lua'}) do
         assert(loadchunk(read(name), '@' .. name))('NgcFarm', ns)
         if name == 'Core.lua' then coreFrame = frame end
     end
@@ -490,7 +490,7 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     assert(panel.groups.loot:IsShown() and panel.groups.skin == nil, 'one Loot table')
     assert(panel.members.rows[1].value:GetText() == '|cff8f8f94my kills:|r 1' and panel.customDelete:IsShown(), panel.members.rows[1].value:GetText())
     local sample = panel.groups.loot.sample
-    assert(sample:IsShown() and sample:GetText():find('Drop chances: not recorded', 1, true), 'old farm: drop chances unknown')
+    assert(sample:IsShown() and sample:GetText():find('My drop: no loot observations yet', 1, true), 'old farm: drop chances unknown')
     assert(-panel.members.point[3] - (-panel.stats.point[3]) <= panel.stats.height + 13 + (panel.warnings:IsShown() and 40 or 0), 'MOBS right under the cards')
     assert(panel.mapPoints:IsShown() and panel.mapPoints:GetText():find('on the map', 1, true))
     -- Sample card: the next grade from the grade table; only your own kills and time.
@@ -535,7 +535,7 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     assert(#NgcFarmDB.customFarms == 0 and not panel.rows[1]:IsShown() and panel.mode == 'list' and panel.listEmpty:IsShown(), 'deleted: back to the list')
 end)
 
-test('farm details: red X takes an item off the list, Removed items restores it; Loot and gold/h keep it', function()
+test('farm details: icons, My drop, short tooltips; red X removes an item for good; Loot and gold/h keep it', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
     assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
@@ -560,29 +560,44 @@ test('farm details: red X takes an item off the list, Removed items restores it;
     local function cell(id) for _, c in ipairs(group.rows) do if c:IsShown() and c.data and c.data.item.id == id then return c end end end
     local hide, leather = cell(4304), cell(8170)
     assert(hide and leather and hide.remove:IsShown() and hide.remove.farmID == 7 and hide.remove.itemID == 4304, 'red X per item')
-    assert(hide.rate:GetText() == '12' and group.title:GetText():find('2 items listed', 1, true) and not panel.removed:IsShown())
+    assert(hide.rate:GetText() == '12' and group.title:GetText():find('2 items', 1, true) and panel.removed == nil, 'no Removed items section')
+    -- Icon: the item's id and name; left-click opens the Wowhead Forever link of that item.
+    assert(hide.icon.kind == 'item' and hide.icon.id == 4304)
+    hide.icon.scripts.OnEnter(hide.icon)
+    assert(GameTooltip.text == hide.data.item.name and GameTooltip.lines[#GameTooltip.lines] == 'Click for Wowhead Forever link.')
+    hide.icon.scripts.OnClick(hide.icon, 'LeftButton')
+    assert(ns.Media.popup:IsShown() and ns.Media.popup.box:GetText() == 'https://www.wowhead.com/forever/item=4304' and ns.Media.popup.box.focused)
+    assert(NgcFarmDB.customFarms[1].excluded == nil, 'the icon never removes the item')
+    ns.Media.popup:Hide()
+    -- My drop in every row, from the farm's observed sources (both mobs: 1 of 2 had it).
+    assert(hide.drop:IsShown() and hide.drop:GetText():find('My drop: 50.0% (1/2)', 1, true), hide.drop:GetText())
+    assert(leather.drop:GetText():find('My drop: 50.0% (1/2)', 1, true))
+    GameTooltip.lines = nil; hide.dropHover.scripts.OnEnter(hide.dropHover)
+    assert(GameTooltip.text == 'My drop' and GameTooltip.lines[1] == '1 of 2 observed sources.' and GameTooltip.lines[2] == 'Starving Blisterpaw: 1/1', table.concat(GameTooltip.lines, ' | '))
+    local all = table.concat(GameTooltip.lines, '\n')
+    assert(all:find('Your sample, not the official drop rate.', 1, true) and not all:find('Item ID', 1, true) and not all:find('http', 1, true))
+    -- Remove: one short line.
+    GameTooltip.lines = nil; hide.remove.scripts.OnEnter(hide.remove)
+    assert(GameTooltip.lines[1] == 'Remove permanently from this farm.' and #GameTooltip.lines == 1)
     local farm = NgcFarmDB.customFarms[1]
     local before = {gold = panel.cards[1].value:GetText(), split = panel.split:GetText(), kills = farm.killCount, obs = farm.drop.loot.obs[5422]}
-    hide.scripts.OnEnter(hide); assert(ns.UI.tooltipCell == hide)
-    hide.remove.scripts.OnEnter(hide.remove); assert(ns.UI.tooltipCell == nil)
     panel.scroll.height = 100; panel.scroll:SetVerticalScroll(80)
     hide.remove.scripts.OnClick(hide.remove)
     assert(farm.excluded and farm.excluded[4304] and farm.items[4304] == 12, 'saved by item id in the farm, pieces kept')
     assert(farm.killCount == before.kills and farm.drop.loot.obs[5422] == before.obs, 'statistics kept')
-    assert(not cell(4304) and cell(8170) and group.title:GetText():find('1 item listed  •  1 removed', 1, true), group.title:GetText())
-    assert(panel.removed:IsShown() and panel.removed.rows[1].restore.itemID == 4304 and panel.removed.rows[1].count:GetText() == '×12 received')
-    -- 3.0: what you received does not change: gold/h and Loot stay, the listed items are shown apart.
-    assert(panel.cards[1].value:GetText() == before.gold, 'gold/h keeps every item received')
-    assert(panel.split:GetText():find('Listed items', 1, true) and panel.split:GetText():find('still in Loot', 1, true), panel.split:GetText())
-    GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
-    assert(table.concat(GameTooltip.lines, '\n'):find('1 item off the list still count here', 1, true))
+    assert(not cell(4304) and cell(8170) and group.title:GetText():find('1 item', 1, true), group.title:GetText())
+    -- The other item's My drop does not change (same denominator).
+    assert(cell(8170).drop:GetText():find('My drop: 50.0% (1/2)', 1, true))
+    -- 3.0: what you received does not change: gold/h and Loot stay.
+    assert(panel.cards[1].value:GetText() == before.gold and panel.split:GetText() == before.split, 'gold/h keeps every item received')
     assert(panel.scroll:GetVerticalScroll() == 80, 'scroll position kept')
     assert(NgcFarmDB.customFarms[2].excluded == nil, 'the other farm keeps the item')
+    -- No way back in the UI, and not twice.
+    assert(not ns.Recorder.SetExcluded(7, 4304) and not ns.Recorder.SetExcluded(7, 4304, false) and farm.excluded[4304])
     leather = cell(8170); leather.remove.scripts.OnClick(leather.remove)
-    assert(not cell(8170) and group.empty:IsShown() and group.empty:GetText():find('every item was removed', 1, true))
-    for i = 2, 1, -1 do local r = panel.removed.rows[i]; r.restore.scripts.OnClick(r.restore) end
-    assert(farm.excluded == nil and cell(4304) and cell(8170) and not panel.removed:IsShown() and not group.empty:IsShown())
-    assert(panel.split:GetText() == before.split)
+    assert(not cell(8170) and group.empty:IsShown() and group.empty:GetText() == 'No items left on this farm\'s list.')
+    -- Reused rows: nothing of an item shown before stays.
+    for _, r in ipairs(group.rows) do assert(not r:IsShown() and r.data == nil and r.icon.id == nil and r.remove.itemID == nil) end
     -- Settings: the notice switch (on by default), off hides the notice at once.
     assert(loadchunk(read('SampleToast.lua'), '@SampleToast.lua'))('NgcFarm', ns)
     panel.tabs.options.scripts.OnClick()
@@ -742,14 +757,14 @@ test('3.0.2 Farms page: list, search, details and Back to farms keep search, scr
     -- No farms: the message and Record a farm; the sidebar has only Farms, History, Settings and Modules.
     assert(panel.mode == 'list' and panel.listEmpty:IsShown() and panel.listEmpty:GetText():find('No saved farms yet.', 1, true) and panel.recordButton:IsShown())
     assert(panel.searchHint:IsShown() and panel.search:IsShown() and not panel.rows[1]:IsShown() and panel.sideFarms == nil)
-    -- One farm, then a long list (the newest first); the sidebar never changes.
+    -- One farm, then a long list (3.1: sorted by gold/h, equal values by name); the sidebar never changes.
     local first = savedFarm({name = 'Boars of Elwynn', zone = 'Elwynn Forest'})
     ns.UI:Refresh()
     assert(panel.rows[1]:IsShown() and not panel.rows[2]:IsShown() and not panel.listEmpty:IsShown())
     for i = 1, 59 do savedFarm({name = (i % 3 == 0 and 'Scorpid ' or 'Wolf ') .. i, zone = i % 3 == 0 and 'Tanaris' or 'Duskwood'}) end
     ns.UI:Refresh()
     assert(panel.rows[60]:IsShown() and panel.listContent.height == 60 * ns.UI.ROW_STEP and panel.moduleButtons[1].point[3] == moduleY)
-    assert(panel.rows[60].row.custom.id == first.id and panel.rows[60].point[3] == -59 * ns.UI.ROW_STEP, 'rows one under the other')
+    assert(panel.rows[1].row.custom.id == first.id and panel.rows[60].point[3] == -59 * ns.UI.ROW_STEP, 'rows one under the other')
     -- Search: name or zone, any case; nothing found says so.
     panel.search:SetText('tanaris'); panel.search.scripts.OnTextChanged(panel.search, true)
     assert(panel.rows[19]:IsShown() and not panel.rows[20]:IsShown() and not panel.searchHint:IsShown())
@@ -795,9 +810,9 @@ test('3.0.2 Farms page: list, search, details and Back to farms keep search, scr
     panel.customDelete.scripts.OnClick(panel.customDelete); panel.customDelete.scripts.OnClick(panel.customDelete)
     assert(panel.mode == 'list' and #ns.Recorder.List() == 59)
     for _, r in ipairs(panel.rows) do if r:IsShown() then assert(r.row.spot.id ~= id) end end
-    -- A farm saved meanwhile appears at once (newest first) once the search is cleared.
+    -- A farm saved meanwhile appears at once (the best gold/h first) once the search is cleared.
     panel.search:SetText(''); panel.search.scripts.OnTextChanged(panel.search, true)
-    local new = savedFarm({name = 'Fresh one'}); ns.Recorder.OnChange(function() end); ns.UI:Refresh()
+    local new = savedFarm({name = 'Fresh one', coins = 9000000}); ns.Recorder.OnChange(function() end); ns.UI:Refresh()
     assert(panel.rows[1].row.custom.id == new.id and panel.searchHint:IsShown() and panel.listScroll:GetVerticalScroll() == 0)
     -- Window scale changes no layout of the page.
     local w, h = panel.listScroll.width, panel.listScroll.height
@@ -1295,6 +1310,102 @@ test('no Blizzard-only actions: the combat log event is never registered', funct
             'KillPlates.lua', 'Leveling.lua', 'SessionHUD.lua', 'UI.lua', 'MapOverlay.lua', 'Prices.lua'}) do
         assert(not read(name):find('COMBAT_LOG_EVENT', 1, true), name .. ' registers the combat log')
     end
+end)
+
+test('3.1 farm list sort: gold/h both ways, names both ways, ties, missing gold/h last, search first, kept over /reload', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.customFarms, NgcFarmDB.customNextID, NgcFarmDB.farmSort = {}, 1, nil
+    local rich = savedFarm({name = 'beta', coins = 900000, items = {}})
+    local poor = savedFarm({name = 'Alpha', coins = 1000, items = {}})
+    local same1 = savedFarm({name = 'Gamma', coins = 50000, items = {}})
+    local same2 = savedFarm({name = 'gamma', coins = 50000, items = {}})        -- same value and name (any case): by farm id
+    local none = savedFarm({name = 'Aardvark', coins = 0, seconds = 0, items = {}})   -- no recorded time: no gold/h
+    local partial = savedFarm({name = 'Delta', coins = 30000, items = {[999999] = 2}})  -- an item without a price
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    local function order()
+        local out = {}
+        for _, b in ipairs(panel.rows) do if b:IsShown() then out[#out + 1] = b.row.custom.id end end
+        return table.concat(out, ',')
+    end
+    local function ids(...) return table.concat({...}, ',') end
+    -- Default: Gold / h high to low; the value each row shows; no gold/h at the end.
+    assert(ns.UI.FarmSort() == 'gold_desc' and panel.sortButton:GetText() == 'Sort: Gold / h: High to low')
+    assert(order() == ids(rich.id, same1.id, same2.id, partial.id, poor.id, none.id), order())
+    local rowOf = {}
+    for _, b in ipairs(panel.rows) do if b:IsShown() then rowOf[b.row.custom.id] = b end end
+    assert(rowOf[none.id].avg:GetText():find('—', 1, true) and rowOf[partial.id].avg:GetText():find('*', 1, true), 'no data is not 0; partial keeps its mark')
+    assert(rowOf[rich.id].row.sortGold == rowOf[rich.id].row.perHour, 'sorted by the shown value')
+    -- The menu: four choices; Low to high keeps the missing one last.
+    assert(not panel.sortMenu:IsShown()); panel.sortButton.scripts.OnClick(panel.sortButton); assert(panel.sortMenu:IsShown() and #panel.sortMenu.options == 4)
+    panel.sortMenu.options[2].scripts.OnClick(panel.sortMenu.options[2])
+    assert(NgcFarmDB.farmSort == 'gold_asc' and not panel.sortMenu:IsShown())
+    assert(order() == ids(poor.id, partial.id, same1.id, same2.id, rich.id, none.id), order())
+    ns.UI.SetFarmSort('name_asc')
+    assert(order() == ids(none.id, poor.id, rich.id, partial.id, same1.id, same2.id) and panel.sortButton:GetText() == 'Sort: Name: A–Z', order())
+    ns.UI.SetFarmSort('name_desc')
+    assert(order() == ids(same1.id, same2.id, partial.id, rich.id, poor.id, none.id), order())
+    assert(NgcFarmDB.customFarms[2].name == 'Alpha' and NgcFarmDB.customFarms[1].name == 'beta', 'names are not changed')
+    -- Search first, then the order; the farm opened stays marked by id.
+    panel.search:SetText('gamma'); panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(order() == ids(same1.id, same2.id))
+    ns.UI.SetFarmSort('gold_desc')
+    assert(order() == ids(same1.id, same2.id), 'equal values: name, then id')
+    panel.search:SetText(''); panel.search.scripts.OnTextChanged(panel.search, true)
+    panel.rows[1].scripts.OnClick(panel.rows[1], 'LeftButton')
+    assert(panel.mode == 'detail' and panel.selected == 'c' .. rich.id and not panel.sortButton:IsShown())
+    -- A price change (more coins here) moves a farm; the selection follows its id; no session started.
+    panel.backButton.scripts.OnClick(panel.backButton)
+    poor.coins = 99000000; ns.UI:Refresh()
+    assert(panel.rows[1].row.custom.id == poor.id and panel.rows[2].row.custom.id == rich.id and panel.rows[2].selected:IsShown())
+    assert(ns.Session.ActiveFarm() == nil and not ns.Recorder.IsRecording())
+    -- Kept over /reload (saved variables); a broken value falls back to the default.
+    ns.UI.SetFarmSort('name_desc'); assert(NgcFarmDB.farmSort == 'name_desc')
+    NgcFarmDB.farmSort = 'nonsense'; assert(ns.UI.FarmSort() == 'gold_desc')
+    assert(not ns.UI.SetFarmSort('nonsense'))
+    -- Empty list: no error, the message.
+    NgcFarmDB.customFarms = {}; ns.UI:Refresh(); assert(panel.listEmpty:IsShown() and order() == '')
+end)
+
+test('3.1 mob rows: a portrait per mob (its own NPC id), name beside it, no [copy link]; pieces are whole or marked ~', function()
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmDB.npcDisplays = {[5422] = 777}
+    local drawn = {}
+    function SetPortraitTextureFromCreatureDisplayID(tex, display) drawn[#drawn + 1] = display; tex.portrait = display end
+    local farm = savedFarm({name = 'Scorpids', items = {[8154] = 3.4, [4306] = 2}})
+    farm.npcs[2] = {id = 5425, name = 'Starving Blisterpaw', count = 1}
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.rows[1].scripts.OnClick(panel.rows[1], 'LeftButton')
+    local hunter, paw
+    for _, r in ipairs(panel.members.rows) do
+        if r:IsShown() then
+            assert(not r.title:GetText():find('copy link', 1, true))
+            if r.portrait.id == 5422 then hunter = r elseif r.portrait.id == 5425 then paw = r end
+        end
+    end
+    assert(hunter and paw and hunter.portrait.kind == 'npc' and hunter.portrait.image.portrait == 777 and paw.portrait.placeholder)
+    assert(hunter.title.point[2] == 50 and hunter.portrait.width == ns.UI.PORTRAIT and hunter.height == ns.UI.MOB_ROW_H)
+    paw.portrait.scripts.OnClick(paw.portrait, 'LeftButton')
+    assert(ns.Media.popup.box:GetText() == 'https://www.wowhead.com/forever/npc=5425' and ns.Media.popup.title:GetText() == 'Starving Blisterpaw')
+    ns.Media.popup:Hide()
+    -- Pieces received: whole numbers; an estimate (after a mob was removed by its share) is marked.
+    local est, whole
+    for _, c in ipairs(panel.groups.loot.rows) do
+        if c:IsShown() and c.data.item.id == 8154 then est = c elseif c:IsShown() and c.data.item.id == 4306 then whole = c end
+    end
+    assert(est.rate:GetText() == '~3' and est.piecesHover:IsShown() and whole.rate:GetText() == '2' and not whole.piecesHover:IsShown())
+    -- An old farm without loot observations: "My drop: —", never a made-up number.
+    assert(whole.drop:GetText():find('My drop: —', 1, true))
+    GameTooltip.lines = nil; whole.dropHover.scripts.OnEnter(whole.dropHover)
+    assert(GameTooltip.lines[1] == 'Not enough source data.')
+    SetPortraitTextureFromCreatureDisplayID = nil
 end)
 
 local failed = 0

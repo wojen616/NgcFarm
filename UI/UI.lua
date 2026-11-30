@@ -52,38 +52,64 @@ local function strip(parent,width,height)
     return f
 end
 
-function UI:ItemTooltip(cell)
-    local d=cell.data
-    if not d then return end
-    UI.tooltipCell=cell
-    local q=d.quote
-    local function pieces(n) return (n%1==0) and tostring(n) or string.format('%.1f',n) end
-    local lines={string.format('Item ID: %d | pieces received: %s',d.item.id,pieces(d.count or 0))}
-    lines[#lines+1]='Selected price / item: '..money(d.price)
-    lines[#lines+1]='Value of the pieces received: '..money(d.value)
-    if q then
-        lines[#lines+1]='Vendor / item: '..money(q.vendorUnit)
-        lines[#lines+1]='AH gross / item: '..money(q.marketUnit)
-        lines[#lines+1]='AH net / item: '..money(q.auctionNet)
-        for _,key in ipairs({'vendorMeta','marketMeta'}) do
-            local m=q[key]
-            if type(m)=='table' then
-                lines[#lines+1]=(key=='vendorMeta' and 'Vendor: ' or 'AH: ')..m.source
-                if m.days then lines[#lines+1]=string.format('AH price age: %d day(s)',m.days)
-                elseif m.age then lines[#lines+1]=string.format('AH scan age: %.1f hours',m.age/3600) end
-            end
-        end
+-- 3.1: short tooltips, one per place in an item row (no wall of text):
+--   icon       the item's name + "Click for Wowhead Forever link." (Media.lua)
+--   name       the game's own item tooltip
+--   My drop    the sample it comes from (Recorder.MyDropTip)
+--   prices     where the price comes from and how old it is
+--   pieces     only when the number is an estimate
+local function hoverFrame(parent)
+    local h=CreateFrame('Frame',nil,parent);try(h,'EnableMouse',true)
+    h:SetScript('OnLeave',function() UI.tooltipCell=nil;GameTooltip:Hide() end)
+    return h
+end
+local function sizeOver(h,fs,height,minWidth,maxWidth)
+    local w=try(fs,'GetStringWidth')
+    if type(w)~='number' or w<=0 then w=#(tostring(fs:GetText() or ''))*7 end
+    h:SetSize(math.max(minWidth or 20,math.min(maxWidth or 400,w+4)),height)
+end
+local function pieceText(n)
+    n=n or 0
+    if n%1==0 then return tostring(n) end
+    return '~'..tostring(math.floor(n+.5))
+end
+UI.PieceText=pieceText
+
+function UI.ItemNameTip(owner,d)
+    if not (d and d.item) then return end
+    GameTooltip:SetOwner(owner,'ANCHOR_RIGHT')
+    local ok=type(GameTooltip.SetItemByID)=='function' and pcall(GameTooltip.SetItemByID,GameTooltip,d.item.id)
+    if not ok then GameTooltip:SetText(d.item.name) end
+    GameTooltip:Show()
+end
+-- Where a price comes from (AH or vendor column); nil without one.
+function UI.PriceTip(d,which)
+    local q=d and d.quote
+    if which=='auction' then
+        local m=q and q.marketMeta
+        if not (q and q.auctionNet) then return nil end
+        local lines={type(m)=='table' and m.source or 'AH price'}
+        if type(m)=='table' and m.days then lines[#lines+1]=string.format('%d day%s old',m.days,m.days==1 and '' or 's')
+        elseif type(m)=='table' and m.age then lines[#lines+1]=string.format('Updated %.1f h ago',m.age/3600) end
+        lines[#lines+1]='Estimated value.'
+        if d.stale then lines[#lines+1]={'Outdated price.',warn=true} end
+        return 'AH price',lines
     end
-    if d.stale then lines[#lines+1]='Outdated AH price: over 48 hours old or no timestamp.' end
-    if d.price==nil then lines[#lines+1]='No price: not counted in the value (the total is marked *).' end
-    lines[#lines+1]='An AH price is an estimate, not gold you have earned.'
-    for _,line in ipairs(d.dropLines or {}) do lines[#lines+1]=line end
-    tooltip(cell,d.item.name,lines)
+    local m=q and q.vendorMeta
+    if not (q and q.vendorUnit) then return nil end
+    return 'Vendor price',{type(m)=='table' and m.source or 'Vendor'}
+end
+function UI.DropTip(owner,d)
+    local title,lines=ns.Recorder.MyDropTip(d and d.drop)
+    tooltip(owner,title,lines)
 end
 
--- The items a farm received: pieces, prices and their value (what you really looted). farmID: a red
--- X on each item takes it off that farm's list; emptyText: shown when no item is listed.
--- sample: {text=, title=, lines=} a short line under the title with its own tooltip.
+-- The items a farm received: icon, name, "AH • My drop", pieces, prices and their value (what you
+-- really looted). farmID: a red X on each item removes it from that farm's list for good;
+-- emptyText: shown when no item is listed. sample: {text=, title=, lines=} a short line under the
+-- title with its own tooltip. Rows are reused: every refill sets the picture, texts, ids and
+-- callbacks of the row again (nothing of the item shown before stays).
+UI.LOOT_ROW_H,UI.ITEM_ICON=52,30
 function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
     group:Show();place(group,0,y)
     local top=0
@@ -105,38 +131,66 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
             local bg=cell:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints()
             bg:SetColorTexture(.12,.12,.13,count%2==1 and .7 or .3)
             cell:SetHighlightTexture(WHITE);do local hl=try(cell,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end end
-            cell.name=label(cell,'',8,-8,196,14)
-            cell.route=label(cell,'',8,-28,196,12)
+            cell.icon=ns.Media.Button(cell,UI.ITEM_ICON);place(cell.icon,8,(UI.LOOT_ROW_H-UI.ITEM_ICON)/2)
+            cell.name=label(cell,'',46,-8,160,14);try(cell.name,'SetWordWrap',false);try(cell.name,'SetMaxLines',1)
+            cell.route=label(cell,'',46,-28,120,12);try(cell.route,'SetWordWrap',false)
+            cell.drop=label(cell,'',46,-28,420,12);try(cell.drop,'SetWordWrap',false)
             cell.rate=label(cell,'',212,-8,72,14)
             cell.vendor=label(cell,'',290,-8,104,14);cell.vendor:SetJustifyH('RIGHT')
             cell.ah=label(cell,'',400,-8,104,14);cell.ah:SetJustifyH('RIGHT')
             cell.value=label(cell,'',510,-8,120,14);cell.value:SetJustifyH('RIGHT')
-            cell:SetScript('OnEnter',function(self) UI:ItemTooltip(self) end)
-            cell:SetScript('OnLeave',function() UI.tooltipCell=nil;GameTooltip:Hide() end)
-            -- Red X = take the item off this farm's list (own tooltip and click).
+            -- Hover places: the name (game tooltip), My drop, the two prices, estimated pieces.
+            cell.nameHover=hoverFrame(cell);place(cell.nameHover,46,6);cell.nameHover:SetSize(160,18)
+            cell.nameHover:SetScript('OnEnter',function(self) UI.tooltipCell=nil;UI.ItemNameTip(self,cell.data) end)
+            cell.dropHover=hoverFrame(cell)
+            cell.dropHover:SetScript('OnEnter',function(self) UI.tooltipCell=nil;if cell.data then UI.DropTip(self,cell.data) end end)
+            local function priceHover(x,which)
+                local h=hoverFrame(cell);place(h,x,4);h:SetSize(108,22)
+                h:SetScript('OnEnter',function(self)
+                    UI.tooltipCell=nil
+                    local title,lines=UI.PriceTip(cell.data,which)
+                    if title then tooltip(self,title,lines) end
+                end)
+                return h
+            end
+            cell.vendorHover=priceHover(288,'vendor');cell.ahHover=priceHover(398,'auction')
+            cell.piecesHover=hoverFrame(cell);place(cell.piecesHover,210,4);cell.piecesHover:SetSize(76,22)
+            cell.piecesHover:SetScript('OnEnter',function(self)
+                UI.tooltipCell=nil
+                tooltip(self,'Pieces',{'Estimated: part of a removed mob\'s loot was taken out by its share of kills.'})
+            end)
+            -- Red X = remove the item from this farm's list for good (own tooltip and click).
             cell.remove=button(cell,'|cffff4d4dX|r',612,-6,20,function(self)
-                if self.farmID and self.itemID then UI:ExcludeItem(self.farmID,self.itemID,true) end
+                if self.farmID and self.itemID then UI:ExcludeItem(self.farmID,self.itemID) end
             end)
             cell.remove:SetHeight(20);cell.remove:Hide()
             cell.remove:SetScript('OnEnter',function(self)
                 UI.tooltipCell=nil
-                tooltip(self,'Remove the item from this farm\'s list',{'Not from your bags and not from other farms. Kills, Loot and the drop chances do not change; this item\'s statistics are kept.',
-                    'Removed items (below) brings it back.'})
+                tooltip(self,'Remove',{'Remove permanently from this farm.'})
             end)
             cell.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
             group.rows[count]=cell
         end
         cell.data=d;cell:Show();place(cell,0,offset)
-        cell.name:SetText(d.item.name);cell.name:SetHeight(0)
-        local nameHeight=cell.name:GetStringHeight()
-        cell.name:SetHeight(nameHeight+2)
-        place(cell.route,8,nameHeight+12)
-        local route=d.route=='auction' and 'AH' or 'Vendor'
+        ns.Media.SetItem(cell.icon,d.item.id,d.item.name)
+        cell.name:SetText(d.item.name)
+        local color=ITEM_QUALITY_COLORS and d.item.quality and d.item.quality>=2 and ITEM_QUALITY_COLORS[d.item.quality]
+        if color then cell.name:SetTextColor(color.r,color.g,color.b) else cell.name:SetTextColor(THEME.text[1],THEME.text[2],THEME.text[3]) end
         cell.route:SetText(d.price==nil and '|cffffa18aNo price|r' or
-            ((d.route=='auction' and '|cff8bd5ab' or '|cffd9a06b')..route..'|r'..(d.stale and ' |cffffc470outdated price|r' or ''))
-            ..(d.myDrop and ('  '..d.myDrop) or ''))
+            ((d.route=='auction' and '|cff8bd5abAH|r' or '|cffd9a06bVendor|r')..(d.stale and ' |cffffc470outdated|r' or '')))
+        -- My drop: the same place in every row (a result or "—").
+        local info=d.drop
+        if info then
+            local w=try(cell.route,'GetStringWidth')
+            if type(w)~='number' or w<=0 then w=#(cell.route:GetText() or '')*6 end
+            place(cell.drop,46+math.min(w,118),28)
+            cell.drop:SetText('  •  '..(info.obs and (info.small and '|cff9a9aa0' or '|cff8bd5ab') or '|cff8f8f94')..info.short..'|r')
+            cell.drop:Show();cell.dropHover:Show()
+            place(cell.dropHover,46+math.min(w,118),26);sizeOver(cell.dropHover,cell.drop,18,40,420)
+        else cell.drop:Hide();cell.dropHover:Hide() end
         local n=d.count or 0
-        cell.rate:SetText((n%1==0) and tostring(n) or string.format('%.1f',n))
+        cell.rate:SetText(pieceText(n))
+        if n%1~=0 then cell.piecesHover:Show() else cell.piecesHover:Hide() end
         cell.vendor:SetText(money(d.quote and d.quote.vendorUnit))
         cell.ah:SetText(d.item.quality==0 and '—' or money(d.quote and d.quote.auctionNet))
         cell.value:SetText(money(d.value))
@@ -147,14 +201,12 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
         if d.price~=nil then
             (d.route=='auction' and cell.ah or cell.vendor):SetTextColor(1,.85,.53)
         end
-        local height=math.max(52,nameHeight+34)
-        cell:SetHeight(height);offset=offset+height
-        if UI.tooltipCell==cell then UI:ItemTooltip(cell) end
+        cell:SetHeight(UI.LOOT_ROW_H);offset=offset+UI.LOOT_ROW_H
     end
     for i=count+1,#group.rows do
-        if UI.tooltipCell==group.rows[i] then UI.tooltipCell=nil;GameTooltip:Hide() end
-        group.rows[i]:Hide();group.rows[i].data=nil
-        if group.rows[i].remove then group.rows[i].remove.farmID,group.rows[i].remove.itemID=nil,nil end
+        local r=group.rows[i]
+        r:Hide();r.data=nil;ns.Media.Clear(r.icon)
+        if r.remove then r.remove.farmID,r.remove.itemID=nil,nil end
     end
     if count==0 and emptyText then
         group.empty:Show();group.empty:SetText(emptyText);place(group.empty,8,offset+8)
@@ -164,47 +216,28 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
     return y+offset+18
 end
 
--- Removed items of a farm (taken off its list): name, pieces, Restore.
-function UI:FillRemoved(row,y)
-    local box=panel.removed
-    local hidden=row.hidden or {}
-    if #hidden==0 then box:Hide();return y end
-    box:Show();place(box,0,y)
-    box.title:SetText('Removed items  |cff8f8f94'..#hidden..' not on this farm\'s list|r')
-    local offset=30
-    for i,d in ipairs(hidden) do
-        local r=box.rows[i]
-        if not r then
-            r=CreateFrame('Frame',nil,box);r:SetSize(638,28)
-            local bg=r:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints();bg:SetColorTexture(.12,.12,.13,i%2==1 and .5 or .25)
-            r.name=label(r,'',8,-7,330,13);r.name:SetTextColor(.7,.7,.72)
-            r.count=label(r,'',344,-7,180,12);r.count:SetJustifyH('RIGHT');r.count:SetTextColor(.58,.58,.6)
-            r.restore=button(r,'Restore',540,-2,92,function(self)
-                if self.farmID and self.itemID then UI:ExcludeItem(self.farmID,self.itemID,false) end
-            end)
-            r.restore:SetHeight(24)
-            r.restore:SetScript('OnEnter',function(self) tooltip(self,'Restore',{'Puts the item back on this farm\'s list with all its statistics, including drops recorded while it was removed.'}) end)
-            r.restore:SetScript('OnLeave',function() GameTooltip:Hide() end)
-            box.rows[i]=r
+-- An item's data arrived: its name in the rows that show it (the icon redraws itself).
+function UI.ItemLoaded(id)
+    local group=panel and panel.groups and panel.groups.loot
+    if not group then return end
+    local info=C_Item and C_Item.GetItemInfo or GetItemInfo
+    for _,cell in ipairs(group.rows) do
+        if cell.data and cell.data.item.id==id and cell:IsShown() then
+            local ok,name=pcall(info,id)
+            if ok and type(name)=='string' and name~='' and not (type(issecretvalue)=='function' and issecretvalue(name)) then
+                cell.data.item.name=name;cell.name:SetText(name);cell.icon.name=name
+            end
         end
-        r:Show();place(r,0,offset)
-        r.name:SetText(d.item.name)
-        local n=row.custom.items and row.custom.items[d.item.id] or 0
-        r.count:SetText(n>0 and ('×'..(n%1==0 and tostring(n) or string.format('%.1f',n))..' received') or 'no pieces')
-        r.restore.farmID,r.restore.itemID=row.custom.id,d.item.id
-        offset=offset+30
     end
-    for i=#hidden+1,#box.rows do box.rows[i]:Hide();box.rows[i].restore.farmID,box.rows[i].restore.itemID=nil,nil end
-    box:SetHeight(offset)
-    return y+offset+14
 end
+if ns.Media then ns.Media.OnItemLoaded(UI.ItemLoaded) end
 
--- X / Restore on a saved farm: saved at once, every open view redraws, the scroll
+-- X on a saved farm: removed for good and saved at once, every open view redraws, the scroll
 -- position stays (only clamped when the page got shorter).
-function UI:ExcludeItem(farmID,itemID,on)
+function UI:ExcludeItem(farmID,itemID)
     local scroll=panel and panel.scroll and panel.scroll:GetVerticalScroll() or 0
     UI.tooltipCell=nil;GameTooltip:Hide()
-    local ok=ns.Recorder and ns.Recorder.SetExcluded(farmID,itemID,on)
+    local ok=ns.Recorder and ns.Recorder.SetExcluded(farmID,itemID)
     if not ok then return false end
     if panel and panel.scroll then                      -- (SetExcluded has redrawn the window)
         local max=math.max(0,(panel.content:GetHeight() or 0)-(panel.scroll:GetHeight() or 0))
@@ -285,30 +318,6 @@ tooltip = function(self,title,lines)
     GameTooltip:Show()
 end
 UI.Tooltip=function(...) return tooltip(...) end
-
-function UI:CopyMobLink(spot)
-    if not spot then return end
-    if not self.linkPopup then
-        local f=CreateFrame('Frame','NgcFarmLinkPopup',UIParent,'BackdropTemplate')
-        f:SetSize(600,145);f:SetPoint('CENTER');f:SetFrameStrata('FULLSCREEN_DIALOG');f:SetClampedToScreen(true)
-        skin(f,THEME.bg,THEME.line)
-        f.title=label(f,'',20,-18,550,16)
-        label(f,'Press Ctrl+C to copy the link, then paste it into your browser (Ctrl+V).',20,-48,550,13)
-        f.box=CreateFrame('EditBox',nil,f,'BackdropTemplate');skin(f.box,{.08,.08,.09,1},THEME.controlEdge)
-        try(f.box,'SetFontObject','ChatFontNormal');try(f.box,'SetTextInsets',7,7,0,0)
-        f.box:SetPoint('TOPLEFT',24,-78);f.box:SetSize(552,28);f.box:SetAutoFocus(false)
-        f.box:SetScript('OnEscapePressed',function() f:Hide() end)
-        f.box:SetScript('OnEnterPressed',function() f:Hide() end)
-        f:SetScript('OnHide',function() f.box:ClearFocus() end)
-        local close=button(f,'X',566,-6,28,function() f:Hide() end)
-        UISpecialFrames=UISpecialFrames or {};table.insert(UISpecialFrames,'NgcFarmLinkPopup')
-        self.linkPopup=f
-    end
-    local f=self.linkPopup
-    f.title:SetText(spot.name..' - Bind on Forever')
-    f:Show();f.box:SetText('https://bindonforever.com/npc/'..spot.id)
-    f.box:SetFocus();f.box:HighlightText(0,-1)
-end
 
 local function ago(seconds)
     if seconds < 3600 then return math.floor(seconds / 60) .. ' min ago' end
@@ -1167,8 +1176,10 @@ function UI:RefreshOptions()
     self:LayoutOptions()                 -- the notes above may have changed height
 end
 
--- Mobs of a farm: kills (saved, and this session while it is continued), X takes a mob out with
--- everything it brought in; mobs taken out are listed below with Restore (the same numbers back).
+-- Mobs of a farm: a portrait (left-click: Wowhead Forever link), name and kills (saved, and this
+-- session while it is continued); X takes a mob out with everything it brought in; mobs taken out
+-- are listed below with Restore (the same numbers back).
+UI.MOB_ROW_H,UI.PORTRAIT=46,38
 function UI:FillMembers(row,y)
     local group=panel.members
     group:Show();place(group,0,y)
@@ -1183,12 +1194,11 @@ function UI:FillMembers(row,y)
     for i,member in ipairs(list) do
         local b=group.rows[i]
         if not b then
-            b=CreateFrame('Button',nil,group);b:SetWidth(638)
-            b:SetHighlightTexture(WHITE);do local hl=try(b,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end end
-            b.title=label(b,'',8,-6,340,14)
+            b=CreateFrame('Frame',nil,group);b:SetWidth(638)
+            b.portrait=ns.Media.Button(b,UI.PORTRAIT);place(b.portrait,4,(UI.MOB_ROW_H-UI.PORTRAIT)/2)
+            b.title=label(b,'',50,-6,296,14);try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
             b.value=label(b,'',354,-6,250,14);b.value:SetJustifyH('RIGHT')
-            b.info=label(b,'',8,-26,622,12);b.info:SetTextColor(.58,.58,.6)
-            b:SetScript('OnClick',function(self) if self.spot then UI:CopyMobLink(self.spot) end end)
+            b.info=label(b,'',50,-26,560,12);b.info:SetTextColor(.58,.58,.6);try(b.info,'SetWordWrap',false)
             -- X takes the mob out of this farm (Restore brings it back).
             b.remove=button(b,'X',614,-5,20,function(self)
                 local farm=self.farmID and ns.Recorder.Get(self.farmID)
@@ -1207,21 +1217,19 @@ function UI:FillMembers(row,y)
             group.rows[i]=b
         end
         b:Show();place(b,0,offset)
-        local height
         if member.removed then
             b.spot=nil
-            b.title:SetText('|cff8f8f94'..tostring(member.name)..'  (removed)|r');b.title:SetHeight(0)
-            height=b.title:GetStringHeight();b.title:SetHeight(height+2);place(b.info,8,height+10)
+            ns.Media.SetNPC(b.portrait,type(member.key)=='number' and member.key or nil,member.name,true)
+            b.title:SetText('|cff8f8f94'..tostring(member.name)..'  (removed)|r')
             b.value:SetText('|cff8f8f94'..(member.kills or 0)..' kills taken out|r');b.value:SetWidth(180);place(b.value,354,6)
             b.info:SetText('Not on this farm now. Restore puts it back with its numbers.')
             b.remove:Hide();b.restore:Show();b.restore.farmID=f.id;b.restore.key=member.key
         else
             b.spot=member.spot or {id=member.id,name=member.name}
+            ns.Media.SetNPC(b.portrait,member.id,b.spot.name)
             -- Two mobs with one name (different NPC ids) stay apart: the id is shown.
             local twin=(names[member.name or '?'] or 0)>1 and type(member.id)=='number' and member.id>0
-            b.title:SetText(tostring(b.spot.name)..(twin and ('  |cff8f8f94#'..member.id..'|r') or '')..((type(member.id)=='number' and member.id>0) and '  [copy link]' or ''));b.title:SetHeight(0)
-            height=b.title:GetStringHeight()
-            b.title:SetHeight(height+2);place(b.info,8,height+10)
+            b.title:SetText(tostring(b.spot.name)..(twin and ('  |cff8f8f94#'..member.id..'|r') or ''))
             b.restore:Hide()
             b.remove:Show();b.remove.farmID=f.id;b.remove.key=member.id and member.id~=0 and member.id or member.name
             b.value:SetWidth(250);place(b.value,354,6)
@@ -1232,32 +1240,31 @@ function UI:FillMembers(row,y)
             b.info:SetText(string.format('%.0f kills/h in the recording',member.kills*3600/math.max(f.seconds or 0,60))
                 ..(member.seen and string.format('  •  seen %d',member.seen) or ''))
         end
-        local rowHeight=math.max(46,height+28)
-        b:SetHeight(rowHeight);offset=offset+rowHeight
+        b:SetHeight(UI.MOB_ROW_H);offset=offset+UI.MOB_ROW_H
     end
-    for i=#list+1,#group.rows do group.rows[i]:Hide();group.rows[i].spot=nil;group.rows[i].remove.key=nil;group.rows[i].restore.key=nil end
+    for i=#list+1,#group.rows do
+        local r=group.rows[i]
+        r:Hide();r.spot=nil;r.remove.key=nil;r.restore.key=nil;ns.Media.Clear(r.portrait)
+    end
     group:SetHeight(offset)
     return y+offset+14
 end
 
--- Drop chances of a farm: a short line over the loot table, what they are based on
--- (and their limits) in its tooltip.
+-- My drop of a farm: a short line over the loot table (how many sources), its sample in the
+-- tooltip; only the notes that apply to this farm.
 function UI.DropSample(f,row)
     local R=ns.Recorder
     if not f.drop then
-        return {text='Drop chances: not recorded for this farm',title='Drop chances',
-            lines={'This farm was recorded without loot observations. Continue recording to collect them.'}}
+        return {text='My drop: no loot observations yet',title='My drop',lines={'Not enough source data.','Continue recording to collect them.'}}
     end
     local t=R.DropTotals(f.drop)
-    local small=t.obs<(R.SMALL_SAMPLE or 20)
-    local lines={'Share of the corpses you looted that had the item. Your own sample, not the official drop rate.'}
-    if small then lines[#lines+1]={'Small sample: under '..(R.SMALL_SAMPLE or 20)..' corpses, a rough hint only.',warn=true} end
-    if t.empty>0 then lines[#lines+1]=t.empty..' of them had nothing to loot.' end
-    if t.group>0 then lines[#lines+1]=t.group..' corpses opened in a group are not counted.' end
+    local lines={'Share of observed sources that had the item.','Your sample, not the official drop rate.'}
+    if t.obs<(R.SMALL_SAMPLE or 20) then lines[#lines+1]={'Small sample.',warn=true} end
+    if t.group>0 then lines[#lines+1]='Corpses looted in a group are not counted.' end
     local missing=(row.routeKills or 0)-t.kills
-    if missing>0 then lines[#lines+1]=string.format('%d earlier kills have no loot observations (observed since %s).',missing,stamp(f.drop.since or 0)) end
-    return {text=string.format('Drop chances: %d corpse%s observed',t.obs,t.obs==1 and '' or 's')..(small and '  •  |cffffc470small sample|r' or ''),
-        title='Drop chances',lines=lines}
+    if missing>0 then lines[#lines+1]=string.format('%d earlier kills have no loot observations.',missing) end
+    return {text=string.format('My drop: %d source%s observed',t.obs,t.obs==1 and '' or 's')..(t.skin>0 and string.format('  •  %d skinned',t.skin) or ''),
+        title='My drop',lines=lines}
 end
 
 -- Tooltip of the map points (farm details).
@@ -1283,9 +1290,7 @@ function UI.CustomCardTips(row,f,live)
     local R=ns.Recorder
     local est={'Coins + Loot you collected, per recorded hour, at current prices.',
         'Loot is an estimate (AH or vendor price), not gold you have sold for.'}
-    if (row.excludedCount or 0)>0 then
-        est[#est+1]=string.format('%d item%s off the list still count here (listed items: %s).',row.excludedCount,row.excludedCount==1 and '' or 's',money(row.listedValue or 0))
-    end
+    if (row.excludedCount or 0)>0 then est[#est+1]='Includes items removed from the list.' end
     if (row.missing or 0)>0 then est[#est+1]={row.missing..' item'..(row.missing==1 and '' or 's')..' without a price add nothing.',warn=true} end
     local kph={'Your kills divided by the recorded time.'}
     if (row.coinsPerHour or 0)>0 then kph[#kph+1]='Coins: '..money(row.coinsPerHour)..'/h' end
@@ -1363,24 +1368,14 @@ function UI:CustomDetails(row)
     if #row.members>0 or #(ns.Recorder.RemovedMobs(f))>0 then y=self:FillMembers(row,y) end
     panel.split:Show()
     local split='Collected: Coins '..money(row.coins)..'  •  Loot '..money(row.lootValue)..mark..'  •  Total '..money(row.total)..mark
-    if (row.excludedCount or 0)>0 then split=split..'\n|cff8f8f94Listed items '..money(row.listedValue)..' ('..row.excludedCount..' off the list, still in Loot)|r' end
     y=flow(panel.split,split,0,y)+16
-    -- My drop chance per item (raw counts of the observed corpses; see Recorder.DropTexts).
-    for _,d in ipairs(row.details) do
-        local info=ns.Recorder.DropTexts(d.item.id,f.drop,f,f.items and f.items[d.item.id])
-        d.myDrop=info.short
-        d.dropLines={}
-        for _,line in ipairs(info.lines) do
-            d.dropLines[#d.dropLines+1]=string.format('|cff%02x%02x%02x%s|r',math.floor(line[2]*255),math.floor(line[3]*255),math.floor(line[4]*255),line[1])
-        end
-    end
+    -- My drop per item: raw counts of the farm's observed sources (Recorder.MyDrop).
+    for _,d in ipairs(row.details) do d.drop=ns.Recorder.MyDrop(f,d.item.id) end
     local lootGroup=panel.groups.loot
-    lootGroup.title:SetText('Loot  |cff8f8f94'..#row.details..' item'..(#row.details==1 and '' or 's')..' listed'
-        ..((row.excludedCount or 0)>0 and ('  •  '..row.excludedCount..' removed') or '')..'|r')
+    lootGroup.title:SetText('Loot  |cff8f8f94'..#row.details..' item'..(#row.details==1 and '' or 's')..'|r')
     y=self:FillGroup(lootGroup,row.details,row.listedValue,y,f.id,
-        (row.excludedCount or 0)>0 and 'No items on this farm\'s list: every item was removed. Restore them under Removed items.' or 'No items recorded on this farm yet.',
+        (row.excludedCount or 0)>0 and 'No items left on this farm\'s list.' or 'No items recorded on this farm yet.',
         UI.DropSample(f,row))
-    y=self:FillRemoved(row,y)
     local del=panel.customDelete
     del:Show();place(del,0,y)
     if del.farmID~=f.id then del.confirmAt=nil end
@@ -1458,6 +1453,7 @@ UI.EMPTY_FARMS='No saved farms yet.'
 -- farm or another page. Looking never activates a farm, resets a session or starts a recording.
 function UI:FarmsLayout(detail)
     for _,w in ipairs(panel.listWidgets) do if detail then w:Hide() else w:Show() end end
+    if detail and panel.sortMenu then panel.sortMenu:Hide() end
     if detail then panel.backButton:Show();panel.scroll:Show() else panel.backButton:Hide();panel.scroll:Hide() end
     if detail then panel.archiveButton:Hide();panel.listEmpty:Hide() end      -- (the list shows them as needed)
 end
@@ -1469,6 +1465,61 @@ function UI.MatchesSearch(row,text)
     local name=tostring(row.spot and row.spot.name or ''):lower()
     local zone=tostring(row.spot and row.spot.zone or ''):lower()
     return name:find(text,1,true)~=nil or zone:find(text,1,true)~=nil
+end
+
+-- 3.1: order of the farm list (NgcFarmDB.farmSort, kept over /reload). Gold / h is the value each
+-- row shows (Recorder.Evaluate: the same prices, AH cut, exclusions and recorded time), compared as
+-- numbers; farms without a computable gold/h go last in both directions; ties: name, then farm id.
+-- Names: any case, the saved names are not changed. Search filters first, then the rows are sorted.
+UI.FARM_SORTS={
+    {key='gold_desc',text='Gold / h: High to low'},
+    {key='gold_asc',text='Gold / h: Low to high'},
+    {key='name_asc',text='Name: A–Z'},
+    {key='name_desc',text='Name: Z–A'},
+}
+UI.DEFAULT_SORT='gold_desc'
+function UI.FarmSort()
+    local key=type(NgcFarmDB)=='table' and NgcFarmDB.farmSort
+    for _,o in ipairs(UI.FARM_SORTS) do if o.key==key then return key,o.text end end
+    return UI.DEFAULT_SORT,UI.FARM_SORTS[1].text
+end
+function UI.SetFarmSort(key)
+    for _,o in ipairs(UI.FARM_SORTS) do
+        if o.key==key then
+            NgcFarmDB.farmSort=key
+            if panel and panel.sortMenu then panel.sortMenu:Hide() end
+            UI:Refresh()
+            return true
+        end
+    end
+    return false
+end
+function UI.SortFarmRows(rows,mode)
+    mode=mode or UI.FarmSort()
+    local byGold,desc=mode:find('^gold')~=nil,mode:find('_desc$')~=nil
+    -- Values are prepared once, before sorting (no prices are read in the comparator).
+    for _,r in ipairs(rows) do
+        r.sortName=tostring(r.spot and r.spot.name or ''):lower()
+        r.sortID=tonumber(r.custom and r.custom.id or r.archived and r.archived.id) or 0
+        r.sortGold=r.custom and r.goldPerHour or nil
+    end
+    table.sort(rows,function(a,b)
+        if byGold then
+            local va,vb=a.sortGold,b.sortGold
+            if va~=vb then
+                if va==nil then return false end
+                if vb==nil then return true end
+                if desc then return va>vb end
+                return va<vb
+            end
+            if a.sortName~=b.sortName then return a.sortName<b.sortName end
+        elseif a.sortName~=b.sortName then
+            if desc then return a.sortName>b.sortName end
+            return a.sortName<b.sortName
+        end
+        return a.sortID<b.sortID
+    end)
+    return rows
 end
 
 function UI:Refresh()
@@ -1508,6 +1559,9 @@ function UI:Refresh()
     local text=panel.search and panel.search:GetText() or ''
     local rows={}
     for _,r in ipairs(all) do if UI.MatchesSearch(r,text) then rows[#rows+1]=r end end
+    local sortKey,sortText=UI.FarmSort()
+    UI.SortFarmRows(rows,sortKey)
+    if panel.sortButton then panel.sortButton:SetText('Sort: '..sortText) end
     panel.listTitle:SetText(archive and 'ARCHIVED FARMS' or 'YOUR FARMS')
     panel.listHint:SetText(recording and not archive and '|cffff8a8aRecording a farm: farms open again after Stop.|r'
         or archive and 'Generated farms of 2.x: preview, convert or delete' or 'Click a farm for its details  •  right-click: map')
@@ -1561,9 +1615,10 @@ function UI:ShowRecorded(farm)
     if ns.MapOverlay then ns.MapOverlay.row=nil end      -- rebuilt from mapSpot until the window sets it
 end
 
--- Gold per hour shown for each farm (coins + loot of the recording).
+-- Gold per hour shown for each farm (coins + loot of the recording); "—" when it cannot be computed.
 function UI.AverageText(row)
-    local v=row.perHour
+    local v=row.goldPerHour
+    if row.custom and v==nil then return '|cff8f8f94— /h|r' end
     return v and (money(v)..'/h') or ''
 end
 
@@ -1753,7 +1808,7 @@ function UI:CreatePanel()
     panel.archiveButton:Hide()
     panel.status=label(body,'',24,-157,980,13)
     panel.listTitle=label(body,'YOUR FARMS',24,-186,220,14);panel.listTitle:SetTextColor(unpack(gold))
-    panel.listHint=label(body,'',24,-208,700,12);panel.listHint:SetTextColor(.58,.58,.6)
+    panel.listHint=label(body,'',24,-208,680,12);panel.listHint:SetTextColor(.58,.58,.6)
     -- Search: by name or zone; the text stays while you look at a farm or another page.
     local search=edit(body,UI.LIST_W-300,-85,300)
     try(search,'SetNumeric',false);try(search,'SetMaxLetters',40);try(search,'SetJustifyH','LEFT')
@@ -1761,6 +1816,24 @@ function UI:CreatePanel()
     search:SetScript('OnTextChanged',function(_,user) if user then panel.listScroll:SetVerticalScroll(0);UI:Refresh() end end)
     panel.search=search
     panel.searchHint=label(body,'Search farms (name or zone)',UI.LIST_W-292,-89,284,12);panel.searchHint:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    -- Sort (beside the list heading): a compact button with its four choices below it.
+    panel.sortButton=button(body,'Sort: '..UI.FARM_SORTS[1].text,UI.LIST_W-238,-182,238,function()
+        if panel.sortMenu:IsShown() then panel.sortMenu:Hide() else panel.sortMenu:Show() end
+    end)
+    panel.sortButton:SetHeight(24)
+    panel.sortButton:SetScript('OnEnter',function(self) tooltip(self,'Sort farms',{'Only this list. The order is kept.'}) end)
+    panel.sortButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    local menu=CreateFrame('Frame',nil,body,'BackdropTemplate');menu:SetSize(238,4+#UI.FARM_SORTS*24)
+    menu:SetPoint('TOPLEFT',UI.LIST_W-238,-207);skin(menu,THEME.side,THEME.controlEdge)
+    try(menu,'SetFrameLevel',(body:GetFrameLevel() or 1)+40);try(menu,'EnableMouse',true)
+    menu.options={}
+    for i,o in ipairs(UI.FARM_SORTS) do
+        local b=button(menu,o.text,2,-2-(i-1)*24,234,function() UI.SetFarmSort(o.key) end)
+        b:SetHeight(24);skin(b,THEME.side,THEME.side);b.key=o.key
+        menu.options[i]=b
+    end
+    menu:Hide()
+    panel.sortMenu=menu
 
     panel.rows={}
     local listScroll=CreateFrame('ScrollFrame',nil,body,'UIPanelScrollFrameTemplate')
@@ -1771,7 +1844,7 @@ function UI:CreatePanel()
     for i=1,10 do UI:ListRow(i) end
     panel.listEmpty=label(body,'',24,-240,960,14);panel.listEmpty:Hide()
     -- Everything of the list view (hidden while one farm's details are shown).
-    panel.listWidgets={panel.recordButton,panel.importButton,panel.status,panel.listTitle,panel.listHint,panel.search,panel.searchHint,listScroll}
+    panel.listWidgets={panel.recordButton,panel.importButton,panel.status,panel.listTitle,panel.listHint,panel.search,panel.searchHint,panel.sortButton,listScroll}
     -- Farms page, details: Back to farms, then the farm (or the archived farm) in the same area.
     panel.backButton=button(body,'< Back to farms',22,-85,160,function() UI:BackToFarms() end)
     panel.backButton:SetScript('OnEnter',function(self) tooltip(self,'Back to farms',{'The list as you left it: search, position and the farm you opened.'}) end)
@@ -1828,9 +1901,6 @@ function UI:CreatePanel()
         group.empty=label(group,'',8,-67,622,13);group.empty:SetTextColor(.58,.58,.6);group.empty:Hide()
         panel.groups.loot=group
     end
-    -- Items taken off a farm's list, each with Restore.
-    panel.removed=CreateFrame('Frame',nil,panel.content);panel.removed:SetWidth(638);panel.removed.rows={}
-    panel.removed.title=label(panel.removed,'Removed items',0,-2,638,15);panel.removed.title:SetTextColor(unpack(gold))
     panel.customDelete=button(panel.content,'Delete this farm',0,0,220,function(self)
         if not self.farmID then return end
         if not UI.ConfirmDelete(self) then UI.PaintDelete(self,'Delete this farm');return end
@@ -1912,8 +1982,8 @@ function UI:CreatePanel()
     panel.waypoint:SetScript('OnEnter',function(self) tooltip(self,'TomTom waypoint',{'An arrow to the middle of this farm\'s spawns.'}) end)
     panel.waypoint:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.detailWidgets={panel.farmThis,panel.waypoint,panel.customExport,panel.customContinue,panel.customName,panel.customDelete,panel.archiveConvert,panel.archiveDelete,
-        panel.routeTitle,panel.members,panel.stats,panel.mapPoints,panel.mapPointsHover,panel.warnings,panel.split,panel.groups.loot,panel.removed}
-    label(body,'Values: what you recorded, at current prices (an estimate, not gold sold). * an item has no price. Drop chances: your own corpses only.',24,-706,990,13):SetTextColor(.58,.58,.6)
+        panel.routeTitle,panel.members,panel.stats,panel.mapPoints,panel.mapPointsHover,panel.warnings,panel.split,panel.groups.loot}
+    label(body,'Values: what you recorded, at current prices (an estimate, not gold sold). * an item has no price. My drop: your own observed sources only.',24,-706,990,13):SetTextColor(.58,.58,.6)
     -- An opaque layer over everything below the header; it takes the clicks too.
     local h=CreateFrame('Frame',nil,body);h:SetPoint('TOPLEFT',8,-76);h:SetSize(1024,656);h.rows={}
     h:SetFrameLevel(panel:GetFrameLevel()+50);h:EnableMouse(true)
@@ -1980,7 +2050,8 @@ function UI:CreatePanel()
     panel:SetScript('OnShow',function() UI:Refresh() end)
     panel:SetScript('OnHide',function()
         UI.tooltipCell=nil;GameTooltip:Hide()
-        if UI.linkPopup then UI.linkPopup:Hide() end
+        if panel.sortMenu then panel.sortMenu:Hide() end
+        if ns.Media and ns.Media.popup then ns.Media.popup:Hide() end
     end)
     panel:Hide()
     UI.panel=panel

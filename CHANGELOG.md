@@ -1,5 +1,39 @@
 # NgcFarm changelog
 
+## 3.1.0 — farm lists: portraits, icons, My drop, sorting (2026-11-30)
+- **Mob portraits:** each mob row starts with a square portrait (fixed size, thin edge, hover). It is
+  the NPC's creature display id, learned from a unit whose GUID gives that NPC id (target, mouseover,
+  nameplate) and drawn as a static picture; a mob not seen yet shows a neutral placeholder. A target
+  change never redraws other rows. Only numbers are saved (`NgcFarmDB.npcDisplays`).
+- **Item icons:** each loot row starts with the item's icon (quality edge). Not loaded yet: a
+  placeholder, then only that row is redrawn. Reused rows never show an earlier item.
+- **Wowhead Forever links:** left-click on a portrait or an icon opens one small window: the name,
+  the full link selected in a text box (`https://www.wowhead.com/forever/npc=<id>` or
+  `.../forever/item=<id>`), "Ctrl+C to copy", X. Escape closes it. Built from the record's id only;
+  no valid id: a short message instead. "[copy link]" is gone from the mob names (the old link went
+  to another site).
+- **My drop** in every loot row, under the name: `AH • My drop: 12.5% (5/40)`, `Skinning: ...` for
+  Skinning items, `—` without source data. Sources with the item / observed sources of the farm's
+  mobs (not only the mobs that dropped it); several pieces of one corpse count once. Group corpses,
+  chests, quest rewards and kills you did not loot are not sources. Raw counts are merged, the
+  percentage is computed last; one decimal, `<0.1%` for a tiny rate, never over 100%. Old data
+  without observations stays `—` (nothing is rebuilt from piece counts).
+- **Short tooltips:** icon (name + "Click for Wowhead Forever link."), name (the game's item
+  tooltip), My drop ("5 of 40 observed sources.", per mob when there are several, "Your sample, not
+  the official drop rate."), AH / vendor price (source, age, "Estimated value."). The long item
+  tooltip (item id, every price, formulas) is gone.
+- **Pieces** is the number of pieces received. Whole numbers; an estimate left by removing a mob
+  from an old farm (by its share of kills) is shown as `~n` with a one-line tooltip.
+- **Removing an item is permanent:** the X ("Remove permanently from this farm.") writes the
+  item id into the farm's exclusions; "Removed items", Restore and Undo are gone. In the save window
+  it is a draft (Discard / Later keep the saved farm as it was); on a saved farm it is stored at
+  once. Existing removed items stay removed (schema 6; a waiting draft cannot bring one back). Pieces,
+  Loot, kills and other items' drop chances do not change; Mailer's Ignored list is not touched.
+- **Sort the farm list:** "Gold / h: High to low" (default), "Low to high", "Name: A–Z", "Name: Z–A",
+  beside the list heading, kept in `NgcFarmDB.farmSort`. Gold / h is the value each row shows; farms
+  without a computable gold/h (`— /h`) go last both ways; ties by name, then farm id. Search filters
+  first; selection, scroll position and Back to farms are kept. Sorting never activates a farm.
+
 ## 3.0.3 — only mobs you killed are saved in a farm (2026-11-30)
 - **Bug:** a saved farm listed mobs that were only seen (a nameplate, a target, walking past) with
   0 kills, and their sightings became map points. Cause: every hostile nameplate shown while

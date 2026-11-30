@@ -2,7 +2,7 @@
 ## Title: NgcFarm
 ## IconTexture: Interface\AddOns\NgcFarm\Media\icon
 ## Notes: Farming companion: record your own farms, real gold/h and XP/h from what you loot, history, farm areas on the map. Prices from Blackthornes TS, Auctionator or TradeSkillMaster.
-## Version: 3.0.3
+## Version: 3.1.0
 ## Category: Professions
 ## OptionalDeps: Blackthornes_TS, Auctionator, TradeSkillMaster, OpenMap
 ## SavedVariables: NgcFarmDB, SkinningGoldDB
@@ -22,6 +22,7 @@ Core\Core.lua
 Core\Watch.lua
 UI\MobMarkers.lua
 UI\KillPlates.lua
+UI\Media.lua
 UI\SessionHUD.lua
 UI\SampleToast.lua
 UI\MapOverlay.lua
