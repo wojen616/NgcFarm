@@ -8,13 +8,19 @@ local addon, ns = ...
 --     target. No valid id: the window says so instead of showing a wrong link.
 --   * Item icons: the client's icon of the item id (C_Item.GetItemIconByID). Not loaded yet: a
 --     placeholder, then the buttons showing that id are redrawn when the data arrives.
---   * Mob portraits: the NPC's creature display id, learned from a unit whose GUID gives the
---     right NPC id (target, mouseover, nameplates) through a hidden PlayerModel (SetUnit,
---     GetDisplayInfo), stored as numbers in NgcFarmDB.npcDisplays = {[npcID] = displayID} and
---     drawn with SetPortraitTextureFromCreatureDisplayID (a static picture, no 3D model per row).
---     Until a display id is known: SetPortraitTexture from a unit of that NPC that is around now,
---     otherwise a neutral placeholder (still clickable when the NPC id is valid). An NPC id is
---     never used as a texture or model id; frames, textures and unit tokens are never saved.
+--   * Mob portraits (3.1.1), always for the NPC id of the row, in this order:
+--       1. a creature display id learned before (NgcFarmDB.npcDisplays = {[npcID] = displayID},
+--          numbers only): SetPortraitTextureFromCreatureDisplayID, a static picture;
+--       2. a unit of that NPC around now (target, mouseover, focus, nameplates; its GUID checked
+--          right before drawing): SetPortraitTexture, a static picture;
+--       3. otherwise a native model of the NPC id (PlayerModel:SetCreature, the way Blizzard's
+--          tutorial and quest frames show an NPC) with the portrait camera, one per visible row,
+--          drawn only once the client has loaded it; the placeholder stays under it until then.
+--     Display ids are learned from units with a checked GUID (a hidden PlayerModel: SetUnit,
+--     GetDisplayInfo) and from the row models once loaded. When a mob of a row turns up (target,
+--     mouseover, nameplate), the visible rows of that NPC are redrawn at once. A unit portrait is
+--     never replaced by a weaker picture of the same NPC. An NPC id is never used as a display or
+--     texture id; frames, textures and unit tokens are never saved.
 -- Mocked WoW APIs in the tests: none of this was run in the game client.
 local Media = {URL_BASE = 'https://www.wowhead.com/forever/', MAX_DISPLAYS = 3000, PENDING_SECONDS = 2,
     PLACEHOLDER = 'Interface\\Icons\\INV_Misc_QuestionMark', TIP = 'Click for Wowhead Forever link.',
@@ -131,13 +137,18 @@ end
 -- A square picture of a fixed size: a 1 px edge, the picture inside, a soft highlight on hover.
 -- Left-click: the link window for the record shown. The click stays on the picture (the row
 -- under it does nothing). The record is set with Media.SetNPC / Media.SetItem on every refill.
+-- Layers: the button takes the mouse; a row model (portraits only) sits above the picture and
+-- never takes the mouse; the hover highlight is on a top layer above the model.
 function Media.Button(parent, size)
     local b = CreateFrame('Button', nil, parent)
     b:SetSize(size, size)
     b.edge = try(b, 'CreateTexture', nil, 'BACKGROUND'); try(b.edge, 'SetAllPoints'); edgeColor(b)
     b.image = try(b, 'CreateTexture', nil, 'ARTWORK'); try(b.image, 'SetPoint', 'TOPLEFT', 1, -1); try(b.image, 'SetPoint', 'BOTTOMRIGHT', -1, 1)
-    try(b, 'SetHighlightTexture', WHITE)
-    local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .12) end
+    local level = try(b, 'GetFrameLevel') or 1
+    b.top = CreateFrame('Frame', nil, b); try(b.top, 'SetAllPoints'); try(b.top, 'EnableMouse', false)
+    try(b.top, 'SetFrameLevel', level + 3)
+    b.hover = try(b.top, 'CreateTexture', nil, 'OVERLAY'); try(b.hover, 'SetAllPoints')
+    try(b.hover, 'SetColorTexture', 1, 1, 1, .12); try(b.hover, 'Hide')
     try(b, 'RegisterForClicks', 'LeftButtonUp')
     b:SetScript('OnClick', function(self, mouse)
         if mouse ~= nil and mouse ~= 'LeftButton' then return end
@@ -145,13 +156,22 @@ function Media.Button(parent, size)
         Media.ShowLink(self.kind, self.id, self.name)
     end)
     b:SetScript('OnEnter', function(self)
+        try(self.hover, 'Show')
         if not (GameTooltip and GameTooltip.SetOwner) then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetText(self.name or (self.kind == 'npc' and 'NPC' or 'Item'))
         GameTooltip:AddLine(Media.TIP, 1, 1, 1, true)
         GameTooltip:Show()
     end)
-    b:SetScript('OnLeave', function() if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end end)
+    b:SetScript('OnLeave', function(self)
+        try(self.hover, 'Hide')
+        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+    end)
+    -- Out of view: the row model lets its model go; back in view: drawn again.
+    b:SetScript('OnHide', function(self) Media.ReleaseModel(self) end)
+    b:SetScript('OnShow', function(self)
+        if self.kind == 'npc' and self.drawn == 'model' then Media.SetNPC(self, self.id, self.name, self.dim) end
+    end)
     buttons[b] = true
     placeholder(b)
     return b
@@ -160,7 +180,8 @@ end
 -- Empty a button (a row without a record): no picture of an earlier record, no id.
 function Media.Clear(b)
     if not b then return end
-    b.kind, b.id, b.name = nil, nil, nil
+    b.kind, b.id, b.name, b.dim = nil, nil, nil, nil
+    Media.ReleaseModel(b); b.drawn, b.drawnNPC = nil, nil
     edgeColor(b); placeholder(b)
 end
 
@@ -190,6 +211,7 @@ function Media.SetItem(b, itemID, name)
     if not b then return end
     local id = Media.ValidID(itemID)
     b.kind, b.id, b.name = 'item', id, name
+    if b.drawn then Media.ReleaseModel(b); b.drawn, b.drawnNPC = nil, nil end
     edgeColor(b)
     local icon = id and Media.ItemIcon(id)
     if icon then
@@ -218,8 +240,25 @@ function Media.ItemLoaded(id)
 end
 
 -- ------------------------------------------------------------------ mob portraits
+-- The portrait cache holds numbers only: {[npcID] = displayID}. Anything else in it (a broken or
+-- older format) is dropped once per session. Only this cache is touched: never farms, kills,
+-- samples or other saved data.
+local cacheChecked = false
+function Media.CleanDisplays()
+    if type(NgcFarmDB) ~= 'table' then return 0 end
+    local t = NgcFarmDB.npcDisplays
+    if t == nil then return 0 end
+    if type(t) ~= 'table' then NgcFarmDB.npcDisplays = nil; return 1 end
+    local bad = {}
+    for k, v in pairs(t) do
+        if not (public(k) and public(v) and Media.ValidID(k) == k and Media.ValidID(v) == v) then bad[#bad + 1] = k end
+    end
+    for _, k in ipairs(bad) do t[k] = nil end
+    return #bad
+end
 local function displays(create)
     if type(NgcFarmDB) ~= 'table' then return nil end
+    if not cacheChecked then cacheChecked = true; Media.CleanDisplays() end
     local t = NgcFarmDB.npcDisplays
     if type(t) ~= 'table' then
         if not create then return nil end
@@ -276,14 +315,19 @@ function Media.Model()
         Media.model = false
         return nil
     end
-    m:SetSize(1, 1); m:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0); try(m, 'SetAlpha', 0)
+    m:SetSize(64, 64); m:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0); try(m, 'SetAlpha', 0)
     try(m, 'EnableMouse', false)
     m:SetScript('OnModelLoaded', function(self)
-        local npc = self.pendingNPC
-        self.pendingNPC = nil
+        local npc, unit, guid = self.pendingNPC, self.pendingUnit, self.pendingGUID
+        self.pendingNPC, self.pendingUnit, self.pendingGUID = nil, nil, nil
         if not npc then return end
-        local id = call(self.GetDisplayInfo, self)
-        if public(id) then Media.StoreDisplay(npc, id) end
+        -- The token may name another unit by now (a nameplate used again, a new target): only
+        -- the unit read at the start counts, otherwise nothing is learned.
+        local g = call(UnitGUID, unit)
+        if public(g) and g == guid then
+            local id = call(self.GetDisplayInfo, self)
+            if public(id) then Media.StoreDisplay(npc, id) end
+        end
         try(self, 'ClearModel')
     end)
     Media.model = m
@@ -292,6 +336,7 @@ end
 
 -- Learn the display id of a unit's NPC (once per NPC; attackable NPCs only).
 function Media.Capture(unit)
+    local guid = call(UnitGUID, unit)
     local npc = Media.UnitNPC(unit)
     if not npc or Media.DisplayOf(npc) then return false end
     if call(UnitIsPlayer, unit) == true then return false end
@@ -302,55 +347,127 @@ function Media.Capture(unit)
     local m = Media.Model()
     if not m then return false end
     if m.pendingNPC and now() - (m.pendingAt or 0) < Media.PENDING_SECONDS then return false end
-    m.pendingNPC = nil
+    m.pendingNPC, m.pendingUnit, m.pendingGUID = nil, nil, nil
     if call(m.SetUnit, m, unit) == false then return false end
     local id = call(m.GetDisplayInfo, m)
     if public(id) and Media.ValidID(id) then
         try(m, 'ClearModel')
         return Media.StoreDisplay(npc, id)
     end
-    m.pendingNPC, m.pendingAt = npc, now()        -- read when the model has loaded
+    m.pendingNPC, m.pendingUnit, m.pendingGUID, m.pendingAt = npc, unit, guid, now()   -- read once loaded
     return false
 end
 
--- Show a mob: its portrait (display id, else a unit of it around now, else a placeholder).
--- dim: a greyed picture (a mob taken out of the farm).
+-- ---- row models: a native model of the NPC id with the portrait camera (no unit needed).
+Media.MODEL_RETRY = 5           -- seconds before a model that never loaded is asked for again
+local function background(b)
+    try(b.image, 'SetColorTexture', .07, .07, .08, 1); try(b.image, 'SetTexCoord', 0, 1, 0, 1)
+    try(b.image, 'SetDesaturated', false); try(b.image, 'SetVertexColor', 1, 1, 1, 1)
+    b.placeholder = nil
+end
+local function rowModel(b)
+    if b.model ~= nil then return b.model or nil end
+    local ok, m = pcall(CreateFrame, 'PlayerModel', nil, b)
+    if not ok or type(m) ~= 'table' or type(m.SetCreature) ~= 'function' then b.model = false; return nil end
+    try(m, 'SetPoint', 'TOPLEFT', 1, -1); try(m, 'SetPoint', 'BOTTOMRIGHT', -1, 1)
+    try(m, 'EnableMouse', false); try(m, 'EnableMouseWheel', false)
+    try(m, 'SetFrameLevel', (try(b, 'GetFrameLevel') or 1) + 1)
+    m:SetScript('OnModelLoaded', function(self) Media.ModelLoaded(b, self) end)
+    m:Hide()
+    b.model = m
+    return m
+end
+-- Let a row's model go (out of view, another record, a static picture now).
+function Media.ReleaseModel(b)
+    local m = b and b.model
+    if not m then return end
+    m.npc, m.ready, m.at = nil, nil, nil
+    try(m, 'ClearModel'); m:Hide()
+end
+local function showModel(b, npc, dim)
+    local m = rowModel(b)
+    if not m then return false end
+    if m.npc ~= npc or (not m.ready and now() - (m.at or 0) >= Media.MODEL_RETRY) then
+        try(m, 'ClearModel')
+        m.npc, m.ready, m.at = npc, nil, now()
+        try(m, 'SetPortraitZoom', 1)
+        if not pcall(m.SetCreature, m, npc) then m.npc = nil; m:Hide(); return false end
+    end
+    m:Show()
+    try(m, 'SetDesaturation', dim and 1 or 0); try(m, 'SetModelAlpha', dim and .6 or 1)
+    if m.ready then background(b) else placeholder(b) end   -- the placeholder until it has loaded
+    return true
+end
+-- A row model has loaded: frame it, hide the placeholder, learn its display id.
+function Media.ModelLoaded(b, m)
+    if not (m and m.npc and b.kind == 'npc' and b.id == m.npc and b.drawn == 'model') then return end
+    m.ready = true
+    try(m, 'SetPortraitZoom', 1); try(m, 'SetCamDistanceScale', 1); try(m, 'SetPosition', 0, 0, 0); try(m, 'SetRotation', 0)
+    background(b)
+    local id = call(m.GetDisplayInfo, m)
+    if public(id) and Media.ValidID(id) then Media.StoreDisplay(m.npc, id) end
+end
+
+-- Show a mob: a stored display id, else a unit of it around now, else a model of its NPC id,
+-- else the placeholder. dim: a greyed picture (a mob taken out of the farm).
 function Media.SetNPC(b, npcID, name, dim)
     if not b then return end
     local id = Media.ValidID(npcID)
     b.kind, b.id, b.name, b.dim = 'npc', id, name, dim
     edgeColor(b)
-    local shown = false
-    local display = id and Media.DisplayOf(id)
-    if display and type(SetPortraitTextureFromCreatureDisplayID) == 'function' then
-        shown = pcall(SetPortraitTextureFromCreatureDisplayID, b.image, display)
+    if not id then
+        Media.ReleaseModel(b); b.drawn, b.drawnNPC = nil, nil; placeholder(b)
+        return
     end
-    if not shown and id and type(SetPortraitTexture) == 'function' then
-        local unit = Media.FindUnit(id)
-        if unit then
-            shown = pcall(SetPortraitTexture, b.image, unit, true)
-            Media.Capture(unit)
-        end
+    local how, unit
+    local display = Media.DisplayOf(id)
+    if display and type(SetPortraitTextureFromCreatureDisplayID) == 'function'
+        and pcall(SetPortraitTextureFromCreatureDisplayID, b.image, display) then how = 'display' end
+    if not how and type(SetPortraitTexture) == 'function' then
+        unit = Media.FindUnit(id)                 -- GUID checked right before drawing
+        if unit and pcall(SetPortraitTexture, b.image, unit, true) then how = 'unit' else unit = nil end
     end
-    if shown then
+    -- The live picture of this same NPC stays: nothing weaker replaces it.
+    if not how and b.drawn == 'unit' and b.drawnNPC == id then how = 'unit' end
+    if how then
+        Media.ReleaseModel(b)
+        b.drawn, b.drawnNPC = how, id
         -- The client draws a round portrait: its middle square fills the frame.
         try(b.image, 'SetTexCoord', .15, .85, .15, .85)
         try(b.image, 'SetDesaturated', dim and true or false); try(b.image, 'SetVertexColor', 1, 1, 1, dim and .6 or 1)
         b.placeholder = nil
-    else
-        placeholder(b)
+        if unit then Media.Capture(unit) end
+        return
     end
+    b.drawn, b.drawnNPC = 'model', id
+    if not showModel(b, id, dim) then b.drawn, b.drawnNPC = nil, nil; placeholder(b) end
+end
+
+-- A unit turned up (target, mouseover, focus, nameplate): the rows of its NPC that show no
+-- static picture yet are drawn again at once, and its display id is learned.
+function Media.UnitSeen(unit)
+    local npc = Media.UnitNPC(unit)
+    if not npc then return false end
+    Media.Capture(unit)
+    local drawn = false
+    for b in pairs(buttons) do
+        if b.kind == 'npc' and b.id == npc and b.drawn ~= 'display' and b.drawn ~= 'unit' then
+            Media.SetNPC(b, npc, b.name, b.dim); drawn = true
+        end
+    end
+    return drawn
 end
 
 -- ------------------------------------------------------------------ events
 local events = CreateFrame('Frame')
 for _, event in ipairs({'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT', 'PLAYER_TARGET_CHANGED',
-    'UPDATE_MOUSEOVER_UNIT', 'NAME_PLATE_UNIT_ADDED'}) do pcall(events.RegisterEvent, events, event) end
+    'UPDATE_MOUSEOVER_UNIT', 'PLAYER_FOCUS_CHANGED', 'NAME_PLATE_UNIT_ADDED'}) do pcall(events.RegisterEvent, events, event) end
 events:SetScript('OnEvent', function(_, event, a, b)
     if event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
         if b ~= false then Media.ItemLoaded(a) end
-    elseif event == 'PLAYER_TARGET_CHANGED' then Media.Capture('target')
-    elseif event == 'UPDATE_MOUSEOVER_UNIT' then Media.Capture('mouseover')
-    elseif event == 'NAME_PLATE_UNIT_ADDED' then Media.Capture(a) end
+    elseif event == 'PLAYER_TARGET_CHANGED' then Media.UnitSeen('target')
+    elseif event == 'UPDATE_MOUSEOVER_UNIT' then Media.UnitSeen('mouseover')
+    elseif event == 'PLAYER_FOCUS_CHANGED' then Media.UnitSeen('focus')
+    elseif event == 'NAME_PLATE_UNIT_ADDED' then Media.UnitSeen(a) end
 end)
 Media.events = events
