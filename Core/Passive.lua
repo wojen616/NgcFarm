@@ -347,12 +347,16 @@ function PS.BuildFarm(s, g)
     local farms = R and R.Store and R.Store() or {}
     local name = R and R.FarmName and R.FarmName({kills = {{name = npcs[1] and npcs[1].name}}, zone = g.subzone or g.zone}, farms, stamp0)
         or (npcs[1] and npcs[1].name) or PS.Label(g)
-    return {name = name, created = stamp(), started = g.startedAt, ended = g.endedAt or stamp(), zone = g.zone, subzone = g.subzone,
+    -- 3.0.3: only mobs killed by you in this location; loot of a corpse you did not kill (Skinning
+    -- someone else's) stays received without a source (Recorder.KeepQualifying).
+    local farm = {name = name, created = stamp(), started = g.startedAt, ended = g.endedAt or stamp(), zone = g.zone, subzone = g.subzone,
         map = g.instance, uiMap = g.uiMap, seconds = math.max(1, math.floor(PS.Seconds(g) + .5)), xp = g.xp or 0, coins = coins,
         kills = kills, walked = 0, npcs = npcs, items = items, sightingCount = 0, seen = {},
         spawns = R and R.SpawnPoints and R.SpawnPoints(kills) or {}, mobLoot = next(g.mobLoot or {}) and deep(g.mobLoot) or nil,
         schema = R and R.SCHEMA or 3, killCount = PS.Kills(g), sessionID = 'P' .. g.id, drop = drop,
         fromPassive = {session = s.id, segment = g.id}}
+    if R and R.KeepQualifying then R.KeepQualifying(farm) end
+    return farm
 end
 
 -- Freeze the segment and return its farm (a stable copy). The current segment closes and the stay

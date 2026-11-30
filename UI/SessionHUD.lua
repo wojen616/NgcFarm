@@ -1460,6 +1460,9 @@ function HUD.SummaryTexts(farm)
     end
     t.question = base and ('Add this session to "' .. base.name .. '"?') or passive and 'Save this location as a farm?' or 'Save this recording as a farm?'
     t.save = base and 'Save changes' or passive and 'Save' or 'Save farm'
+    -- 3.0.3: nothing to save without a qualifying kill (e.g. every mob removed): Save is refused.
+    t.saveable = R.Saveable(farm)
+    if not t.saveable then t.question = '|cffff7f7f' .. R.NO_KILLS .. '|r' end
     return t, row
 end
 
@@ -1880,10 +1883,17 @@ function HUD:SummaryChoice(save)
             return
         end
     end
+    local out = DEFAULT_CHAT_FRAME
+    -- 3.0.3: no qualifying kill in the sample: nothing is stored and the window stays open
+    -- (remove fewer mobs, or Discard / Cancel).
+    if save and not ns.Recorder.Saveable(farm) then
+        if out then out:AddMessage('|cffd9a06bNgcFarm|r: ' .. ns.Recorder.NO_KILLS) end
+        d.question:SetText('|cffff7f7f' .. ns.Recorder.NO_KILLS .. '|r')
+        return
+    end
     d.farm, d.confirmDiscard = nil, nil
     d.discard:SetText('Discard')
     d:Hide()
-    local out = DEFAULT_CHAT_FRAME
     if save then
         local before = HUD.DraftBase(farm)
         local beforeKills = before and (before.killCount or #(before.kills or {})) or 0

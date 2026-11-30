@@ -373,7 +373,7 @@ test('old saved variables: no exclusions, broken fields are cleaned once', funct
         {id = 5, name = 'Odd', seconds = 600, kills = {}, npcs = {}, items = {[MEAT] = 1}, excluded = {[MEAT] = true, x = 3, [-1] = 4, [2.5] = 1}, schema = 2}}
     NgcFarmDB.customSchema = 2
     local list = ns.Recorder.List()
-    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 4)
+    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 5)
 
     local old, odd = ns.Recorder.Get(4), ns.Recorder.Get(5)
     assert(old.excluded == nil and old.items[MEAT] == 2 and ns.Recorder.Evaluate(old, {}).listedCount == 1, 'no field: nothing excluded')

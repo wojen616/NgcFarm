@@ -24,7 +24,7 @@ local _, ns = ...
 -- A draft (an unsaved recording) keeps its changes apart in excludeAdd / excludeDel and they
 -- reach the farm only on Save / Save changes; Discard leaves the saved farm as it was.
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15, SCHEMA = 4, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    SPAWN_MERGE = 15, SCHEMA = 5, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades, best first: the one source of the thresholds (grade, HUD, SAMPLE card, next grade,
@@ -47,6 +47,22 @@ local function call(fn, ...)
 end
 local function public(v) return not (type(issecretvalue) == 'function' and issecretvalue(v)) end
 local function round(v) return math.floor(v * 10 + .5) / 10 end
+-- The key of a mob in a farm: its NPC id, or its name when the id is unknown (0).
+local function npcKeyOf(id, name) return id and id ~= 0 and id or name end
+-- A mob entry ({id, name, count}) with kills: a count above 0. A missing count (older data) is
+-- unknown, never read as 0.
+local function hasKills(n) return type(n) == 'table' and (type(n.count) ~= 'number' or n.count > 0) end
+-- Keys of a list of mob entries; positive: only those with kills.
+local function keySet(list, positive)
+    local out = {}
+    for _, n in ipairs(type(list) == 'table' and list or {}) do
+        if type(n) == 'table' and (not positive or hasKills(n)) then
+            local key = npcKeyOf(n.id, n.name)
+            if key ~= nil then out[key] = true end
+        end
+    end
+    return out
+end
 
 -- 3.0: recording is how farms are made, always available (the Experimental switch is gone).
 function R.Enabled() return type(NgcFarmDB) == 'table' end
@@ -62,6 +78,7 @@ end
 -- no drop statistics (unknown) until a continued session collects them.
 -- Schema 3: excluded is checked (item ids and times only); farms without it have no exclusions.
 -- Schema 4 (3.0): nothing removed; an imported farm keeps its numbers in farm.legacy (Migrate.lua).
+-- Schema 5 (3.0.3): mobs only seen, never killed, leave the farm's active lists (R.SetAsideSighted).
 local function cleanExcluded(t)
     local out
     for id, v in pairs(type(t) == 'table' and t or {}) do
@@ -81,8 +98,52 @@ function R.Upgrade(f)
     if f.killCount == nil then f.killCount = #(type(f.kills) == 'table' and f.kills or {}) end
     f.excluded = cleanExcluded(f.excluded)
     if ns.Migrate and ns.Migrate.SetAsideImported then ns.Migrate.SetAsideImported(f) end
+    if (tonumber(f.schema) or 0) < 5 then R.SetAsideSighted(f) end
     f.schema = R.SCHEMA
     return f
+end
+
+-- 3.0.3 (schema 5): records that exist only because a mob was seen, for a mob the farm's data show
+-- with certainty was never killed in it, leave the active lists:
+--   * entries of farm.seen (they are sightings by definition, never kills),
+--   * entries of farm.npcs with a count of exactly 0,
+--   * spawn points with kills of exactly 0,
+-- of a mob that has no kill anywhere in the farm: not in npcs with a count above 0, not in the kill
+-- list, no drop kills and no loot per corpse. A missing count (older data) is never read as 0: such a
+-- mob counts as killed and stays. They are moved to farm.sighted (kept, not shown, not used).
+-- A farm without an npcs list, an imported farm and a farm converted from the 2.x archive (their mobs
+-- define them, their counts start at 0 on purpose) are left as they are. Kills, loot, coins, time,
+-- the K counts and other farms do not change.
+function R.SetAsideSighted(f)
+    if type(f) ~= 'table' or type(f.npcs) ~= 'table' or f.imported or f.converted then return false end
+    local killed = {}
+    local function mark(key) if key ~= nil then killed[key] = true end end
+    for _, n in ipairs(f.npcs) do
+        if type(n) == 'table' and not (type(n.count) == 'number' and n.count <= 0) then mark(npcKeyOf(n.id, n.name)) end
+    end
+    for _, k in ipairs(type(f.kills) == 'table' and f.kills or {}) do if type(k) == 'table' then mark(npcKeyOf(k.id, k.name)) end end
+    local d = type(f.drop) == 'table' and f.drop or {}
+    for key, n in pairs(type(d.kills) == 'table' and d.kills or {}) do if not (type(n) == 'number' and n <= 0) then mark(key) end end
+    for key in pairs(type(f.mobLoot) == 'table' and f.mobLoot or {}) do mark(key) end
+    local moved = {seen = {}, npcs = {}, spawns = {}, sightings = 0}
+    local function split(list, out, gone)
+        if type(list) ~= 'table' then return list end
+        local rest = {}
+        for _, n in ipairs(list) do
+            if type(n) == 'table' and not killed[npcKeyOf(n.id, n.name)] and gone(n) then out[#out + 1] = n else rest[#rest + 1] = n end
+        end
+        return rest
+    end
+    f.seen = split(f.seen, moved.seen, function() return true end)
+    f.npcs = split(f.npcs, moved.npcs, function(n) return type(n.count) == 'number' and n.count <= 0 end)
+    f.spawns = split(f.spawns, moved.spawns, function(p) return type(p.kills) == 'number' and p.kills <= 0 end)
+    if #moved.seen + #moved.npcs + #moved.spawns == 0 then return false end
+    for _, n in ipairs(moved.seen) do moved.sightings = moved.sightings + (tonumber(n.count) or 0) end
+    if type(f.sightingCount) == 'number' then f.sightingCount = math.max(0, f.sightingCount - moved.sightings) end
+    moved.at = call(time) or 0
+    f.sighted = type(f.sighted) == 'table' and f.sighted or {}
+    f.sighted[#f.sighted + 1] = moved
+    return true
 end
 
 local function store()
@@ -401,8 +462,8 @@ function R:Stop(keepSession, ask, quiet)
         return farm
     end
     if summary and DEFAULT_CHAT_FRAME and not quiet then
-        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: nothing was recorded (no kills, mobs nearby or loot) - '
-            .. (continued and 'the farm is unchanged.' or 'no farm saved.'))
+        DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: ' .. R.NO_KILLS .. ' '
+            .. (continued and 'The farm is unchanged.' or 'No farm saved.'))
     end
     if R.events and type(R.events.UnregisterEvent) == 'function' then pcall(R.events.UnregisterEvent, R.events, 'UNIT_HEALTH') end
     -- The saved farm becomes the chosen one (nothing saved: the previous choice returns).
@@ -450,7 +511,7 @@ function R.BuildTracked(rec, s)
     for _, list in ipairs({rec.corpses or {}, rec.skins or {}}) do
         for _, c in pairs(list) do for id, n in pairs(c.items or {}) do items[id] = (items[id] or 0) + n end end
     end
-    if #rec.kills == 0 and not next(items) and not next(rec.corpses or {}) then return nil end
+    if #rec.kills == 0 then return nil end                 -- 3.0.3: no kill of the farm's mobs, nothing to add
     local npcs, npcList = {}, {}
     for _, k in ipairs(rec.kills) do
         local key = k.id ~= 0 and k.id or k.name
@@ -463,11 +524,12 @@ function R.BuildTracked(rec, s)
     local mobLoot = R.MobLoot(rec)
     local coins = 0
     for _, e in pairs(mobLoot or {}) do coins = coins + (e.coins or 0) end
-    return {killCount = #rec.kills, kills = {}, npcs = npcList, seen = {}, spawns = {}, walked = 0, sightingCount = 0,
+    local base = rec.continues and R.Get(rec.continues)
+    return R.KeepQualifying({killCount = #rec.kills, kills = {}, npcs = npcList, seen = {}, spawns = {}, walked = 0, sightingCount = 0,
         items = items, coins = coins, xp = math.max(0, (s and s.xp or 0) - (rec.xpStart or 0)),
         seconds = math.max(0, math.floor(rec.seconds + .5)), mobLoot = mobLoot, drop = R.DropStats(rec, items),
         sessionID = rec.sessionID, continues = rec.continues, recentGUIDs = R.RecentGUIDs(rec.seenAt),
-        zone = rec.zone, uiMap = rec.uiMap, schema = R.SCHEMA, auto = true}
+        zone = rec.zone, uiMap = rec.uiMap, schema = R.SCHEMA, auto = true}, base and keySet(base.npcs))
 end
 
 -- Map row of the recording in progress: rebuilt only when kills, sightings or the
@@ -483,7 +545,12 @@ function R.LiveRow()
     end
     local first = current.kills[1] and current.kills[1].name
     local base = current.continues and R.Get(current.continues)
-    local spawns = R.SpawnPoints(current.kills, current.sightings)
+    -- Sightings only of mobs with kills (in this recording or the farm it continues), like a saved farm.
+    local keys = base and keySet(base.npcs) or {}
+    for _, k in ipairs(current.kills) do keys[npcKeyOf(k.id, k.name)] = true end
+    local sights = {}
+    for _, sg in ipairs(current.sightings) do if keys[npcKeyOf(sg.id, sg.name)] then sights[#sights + 1] = sg end end
+    local spawns = R.SpawnPoints(current.kills, sights)
     if base then spawns = R.MergeSpawns(base.spawns, spawns) end          -- the farm so far and what is new
     live = {rec = current, mode = 'custom', spot = {id = 'rec', name = (base and base.name) or (type(first) == 'string' and first ~= '?' and first) or 'Recording', zone = current.zone or '?'},
         custom = {map = current.map, spawns = spawns},
@@ -647,8 +714,8 @@ function R:OnLoot()
     if not (current and running()) then return end
     local M = ns.MobMarkers
     local T = ns.Tracker
-    -- A window right after a Skinning cast is Skinning, not corpse loot: no kill by itself
-    -- (anyone may skin a looted corpse) unless nameplate deaths cannot be seen at all.
+    -- A window right after a Skinning cast is Skinning, not corpse loot: never a kill by itself
+    -- (anyone may skin a looted corpse; 3.0.3: also when no nameplate death was seen).
     local skin = T and T.SkinCastRecent and T.SkinCastRecent() or false
     local grouped = R.InGroup()
     local found = false
@@ -680,7 +747,7 @@ function R:OnLoot()
                         local targetName = call(UnitName, 'target')
                         if public(targetGUID) and targetGUID == guid and public(targetName) then name = targetName end
                     end
-                    if not skin or not current.deathTracking then self:RecordKill(guid, id, name, true) end
+                    if not skin then self:RecordKill(guid, id, name, true) end
                 end
             end
         end
@@ -747,13 +814,10 @@ local deadPlates = {}
 function R:CheckDeath(unit)
     local rec = current
     if not rec or not running() or deadPlates[unit] then return false end
-    local dead = call(UnitIsDead, unit)
-    if not public(dead) or dead ~= true then return false end
+    local verdict = ns.Tracker and ns.Tracker.Verdict and ns.Tracker.Verdict(unit)   -- the same rule as the K counts and the sessions
+    if verdict == nil then return false end
     deadPlates[unit] = true
-    local denied = call(UnitIsTapDenied, unit)
-    if public(denied) and denied == true then return false end
-    if call(UnitIsPlayer, unit) == true then return false end
-    if ns.Tracker and ns.Tracker.WasEngaged and not ns.Tracker.WasEngaged(unit) then return false end   -- only mobs you fought
+    if verdict ~= 'yours' then return false end
     local M = ns.MobMarkers
     local id = M and M.UnitNPCID and M:UnitNPCID(unit)
     if not id then return false end
@@ -860,7 +924,8 @@ function R.Build(rec, s)
         local gained = n - (rec.itemsStart[id] or 0)
         if gained > 0 then items[id] = gained; hasItems = true end
     end
-    if #rec.kills == 0 and #rec.sightings == 0 and not hasItems then return nil end
+    -- 3.0.3: no qualifying kill, nothing to save (sightings and items alone never make a farm).
+    if #rec.kills == 0 then return nil end
     local farms = store()
     if not farms then return nil end
     local npcs = {}
@@ -884,14 +949,15 @@ function R.Build(rec, s)
         spawns = R.SpawnPoints(rec.kills, rec.sightings), seen = R.SeenNPCs(rec.sightings), mobLoot = R.MobLoot(rec),
         schema = R.SCHEMA, killCount = #rec.kills, sessionID = rec.sessionID, continues = rec.continues,
         uiMap = rec.uiMap, drop = rec.corpses and R.DropStats(rec, items) or nil, recentGUIDs = R.RecentGUIDs(rec.seenAt)}
-    if rec.continues then
-        local base = R.Get(rec.continues)
-        farm.name = base and base.name or farm.name
-    end
+    local base = rec.continues and R.Get(rec.continues)
+    if base then farm.name = base.name or farm.name end
+    -- Only mobs with kills in this recording (or in the farm it continues) stay; mobs the player took
+    -- out of that farm stay out.
+    R.KeepQualifying(farm, base and keySet(base.npcs))
+    if base then R.KeepRemovedOut(farm, base, true) end
+    if not R.Saveable(farm) then return nil end
     return farm
 end
-
-local function npcKeyOf(id, name) return id and id ~= 0 and id or name end
 
 -- Raw drop counts of one recording (see R:Observe). gained: items received while recording.
 --   kills[npc]            qualifying kills (nameplate death of a mob you fought, or its corpse opened)
@@ -1156,9 +1222,112 @@ local function mergeMobLoot(a, b)
     return out
 end
 
+-- ------------------------------------------------------------------ which mobs a farm keeps (3.0.3)
+-- A mob belongs to a farm only with at least one qualifying kill of yours in the farm's own sample:
+-- this recording, this location of the passive session, this active-farm session, or (continuing)
+-- the saved farm itself. Seeing a nameplate, targeting a mob, walking past it or its position never
+-- add a mob: its sightings stay only for mobs that qualify (extra spawn points of a mob you farm)
+-- and are never kills or the sample. The K counts per NPC (Kills.lua) are never read here: a kill
+-- of the same NPC somewhere else does not qualify it.
+-- Kills of a farm or draft that can be saved: killCount and the per-mob counts both above 0.
+-- A draft from before killCount existed is counted by its kill list (a missing field is not 0).
+function R.Saveable(farm)
+    if type(farm) ~= 'table' then return false end
+    local kills = tonumber(farm.killCount) or #(type(farm.kills) == 'table' and farm.kills or {})
+    if kills <= 0 then return false end
+    for _, n in ipairs(type(farm.npcs) == 'table' and farm.npcs or {}) do
+        if hasKills(n) then return true end
+    end
+    return false
+end
+R.NO_KILLS = 'No recorded kills to save.'
+R.NpcKeys = keySet
+
+-- Only qualifying mobs stay in a built farm or a session's increment: npcs with kills; sightings
+-- (seen) and spawn points of mobs with no kill go (spawn points with kills of their own always
+-- stay); loot observations of a mob with no kill (Skinning someone else's corpse) are not that mob's:
+-- their pieces stay received, listed as with no verified corpse (drop.loose). extra: keys that
+-- qualify as well (the mobs of the saved farm a session continues). Changed fields get new tables,
+-- so a draft passed in by reference is never changed underneath (R.Merged previews with it).
+function R.KeepQualifying(farm, extra)
+    if type(farm) ~= 'table' then return farm end
+    local keep = keySet(farm.npcs, true)
+    for key in pairs(extra or {}) do keep[key] = true end
+    local npcs = {}
+    for _, n in ipairs(type(farm.npcs) == 'table' and farm.npcs or {}) do
+        if hasKills(n) then npcs[#npcs + 1] = n end
+    end
+    farm.npcs = npcs
+    local seen, dropped = {}, 0
+    for _, n in ipairs(type(farm.seen) == 'table' and farm.seen or {}) do
+        if type(n) == 'table' and keep[npcKeyOf(n.id, n.name)] then seen[#seen + 1] = n
+        elseif type(n) == 'table' then dropped = dropped + (tonumber(n.count) or 0) end
+    end
+    farm.seen = seen
+    if dropped > 0 then farm.sightingCount = math.max(0, (tonumber(farm.sightingCount) or 0) - dropped) end
+    local spawns = {}
+    for _, p in ipairs(type(farm.spawns) == 'table' and farm.spawns or {}) do
+        if type(p) == 'table' and (keep[npcKeyOf(p.id, p.name)] or (tonumber(p.kills) or 0) > 0) then spawns[#spawns + 1] = p end
+    end
+    farm.spawns = spawns
+    if type(farm.mobLoot) == 'table' then
+        local loot
+        for npc, e in pairs(farm.mobLoot) do if keep[npc] then loot = loot or {}; loot[npc] = e end end
+        farm.mobLoot = loot
+    end
+    local d = farm.drop
+    if type(d) == 'table' then
+        local out = {}
+        for k, v in pairs(d) do out[k] = v end
+        local loose = {}
+        for id, n in pairs(type(d.loose) == 'table' and d.loose or {}) do loose[id] = n end
+        local function section(sec)
+            if type(sec) ~= 'table' then return sec end
+            local s2 = {}
+            for field, t in pairs(sec) do
+                if type(t) == 'table' then
+                    local f = {}
+                    for npc, v in pairs(t) do
+                        if keep[npc] then f[npc] = v
+                        elseif field == 'hits' and type(v) == 'table' then
+                            for id, h in pairs(v) do
+                                local n = type(h) == 'table' and tonumber(h[2]) or 0
+                                if n > 0 then loose[id] = (loose[id] or 0) + n end
+                            end
+                        end
+                    end
+                    s2[field] = f
+                else s2[field] = t end
+            end
+            return s2
+        end
+        out.loot, out.skin = section(d.loot), section(d.skin)
+        if type(d.kills) == 'table' then
+            local kills = {}
+            for key, n in pairs(d.kills) do if keep[key] then kills[key] = n end end
+            out.kills = kills
+        end
+        out.loose = loose
+        farm.drop = out
+    end
+    return farm
+end
+
+-- Mobs the player took out of the saved farm (Remove on the Farms page or in a summary) are not
+-- brought back by a continued session: killed again, they are taken out of the session the same
+-- way (kept with the farm's removed mobs, so Restore still brings back everything). quiet: no redraw.
+function R.KeepRemovedOut(farm, base, quiet)
+    if type(farm) ~= 'table' or type(base) ~= 'table' then return farm end
+    for _, m in ipairs(R.RemovedMobs(base)) do R.RemoveNPC(farm, m.key, quiet) end
+    return farm
+end
+
 -- The farm after merging a continued session (delta, from R.Build) into it: a new table,
 -- the stored farm is not touched (the save window previews it; Save copies it over).
 function R.Merged(base, delta)
+    local d = {}
+    for k, v in pairs(delta) do d[k] = v end
+    delta = R.KeepQualifying(d, keySet(base.npcs))          -- (new tables: the draft itself is not changed)
     local out = {}
     for k, v in pairs(base) do out[k] = v end
     local baseKills = base.killCount or #(base.kills or {})
@@ -1199,6 +1368,8 @@ function R.Merged(base, delta)
     end
     out.excludeAdd, out.excludeDel = nil, nil
     out.schema = R.SCHEMA
+    -- A mob the player took out of this farm stays out (a draft from before 3.0.3 may still have it).
+    R.KeepRemovedOut(out, base, true)
     return out
 end
 
@@ -1218,9 +1389,11 @@ function R.CommitChanges(delta, name)
         local farm = {}
         for k, v in pairs(delta) do farm[k] = v end
         farm.continues, farm.excludeDel = nil, nil              -- no saved list to bring items back to
-        return R.Commit(farm, name), 'new'
+        local saved, why = R.Commit(farm, name)
+        return saved, saved and 'new' or why
     end
     if R.WasMerged(base, delta.sessionID) then return base, 'already' end
+    if not R.Saveable(delta) then return nil, 'nokills' end   -- 3.0.3: a session with no qualifying kill adds nothing
     local merged = R.Merged(base, delta)
     if type(name) == 'string' then
         name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
@@ -1238,6 +1411,11 @@ function R.Commit(farm, name)
     -- The same recording is never stored twice (a second click, the window opened again).
     if farm.sessionID then
         for _, f in ipairs(farms) do if R.WasMerged(f, farm.sessionID) then return f end end
+        -- 3.0.3: a recording, a location or a session is stored only with qualifying kills, and only
+        -- its mobs with kills (checked here as well as in the summary). Imports and converted farms
+        -- (no session) keep the mobs that define them.
+        R.KeepQualifying(farm)
+        if not R.Saveable(farm) then return nil, 'nokills' end
     end
     if type(name) == 'string' then
         name = name:gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 48)
@@ -1296,7 +1474,12 @@ function R.SaveDraft(farm, name)
     local saved, how
     local passive = type(farm) == 'table' and farm.fromPassive or nil
     if type(farm) == 'table' and farm.continues then saved, how = R.CommitChanges(farm, name)
-    else saved, how = R.Commit(farm, name), 'new' end
+    else
+        local why
+        saved, why = R.Commit(farm, name)
+        how = saved and 'new' or why
+    end
+    if not saved then return nil, how end                      -- nothing stored (no qualifying kills)
     -- A recent location (2.19): its segment is marked with the farm, never offered or saved again.
     if passive and saved and ns.Session and ns.Session.ReleaseSnapshot then ns.Session.ReleaseSnapshot(passive, saved.id) end
     -- The recorded session is already in the history: give it the farm's name.
@@ -1317,7 +1500,7 @@ end
 -- The K counts per NPC (Kills.lua) and other farms are never touched.
 -- key: NPC id, or the name for unknown mobs.
 local function npcKey(n) return n.id and n.id ~= 0 and n.id or n.name end
-function R.RemoveNPC(farm, key)
+function R.RemoveNPC(farm, key, quiet)
     if type(farm) ~= 'table' or key == nil then return false end
     local kills = farm.kills or {}
     local total, removed = #kills, 0
@@ -1408,7 +1591,7 @@ function R.RemoveNPC(farm, key)
     taken.name = name or tostring(key)
     farm.removedMobs = type(farm.removedMobs) == 'table' and farm.removedMobs or {}
     farm.removedMobs[#farm.removedMobs + 1] = taken
-    if farm.id then changed() end                              -- a stored farm: lists and map redraw
+    if farm.id and not quiet then changed() end                -- a stored farm: lists and map redraw
     return true
 end
 
@@ -1772,19 +1955,12 @@ function R.Evaluate(farm, options)
     row.listedCount, row.excludedCount = #row.details, #row.hidden
     local seenBy = {}
     for _, n in ipairs(farm.seen or {}) do seenBy[n.id ~= 0 and n.id or n.name] = n.count end
-    local listed = {}
     for _, n in ipairs(farm.npcs or {}) do
         local key = n.id ~= 0 and n.id or n.name
-        listed[key] = true
         row.members[#row.members + 1] = {id = n.id, name = n.name, kills = n.count or 0, seen = seenBy[key], spot = {id = n.id, name = n.name}}
     end
-    -- Mobs that were around but not killed.
-    for _, n in ipairs(farm.seen or {}) do
-        local key = n.id ~= 0 and n.id or n.name
-        if not listed[key] then
-            row.members[#row.members + 1] = {id = n.id, name = n.name, kills = 0, seen = n.count, spot = {id = n.id, name = n.name}}
-        end
-    end
+    -- 3.0.3: mobs only seen (never killed) are not the farm's: no row for them (their sightings,
+    -- if any are left, only count in the "mobs seen" total).
     row.seenCount = farm.sightingCount or #(farm.sightings or {})
     row.coins = farm.coins or 0
     row.total = row.coins + row.lootValue

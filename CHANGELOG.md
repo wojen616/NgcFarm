@@ -1,5 +1,34 @@
 # NgcFarm changelog
 
+## 3.0.3 — only mobs you killed are saved in a farm (2026-11-30)
+- **Bug:** a saved farm listed mobs that were only seen (a nameplate, a target, walking past) with
+  0 kills, and their sightings became map points. Cause: every hostile nameplate shown while
+  recording was stored as a sighting (`seen`, spawn points with 0 kills), and the farm's mob list
+  added those entries as "seen" mobs.
+- **Rule:** a mob is on a farm only with at least one qualifying kill of yours in that farm's own
+  sample: the recording, the passive location being saved, the active-farm session, and for
+  Continue / Save changes the saved farm itself (its mobs stay even if not killed again). The `K: n`
+  counts are never read for this: a kill of the same NPC elsewhere does not qualify it. Mobs you
+  removed from a farm are not brought back by a continued session (killed again, they go to the
+  removed mobs too, so Restore brings back everything).
+- Applied when the summary is built (mobs, sightings, spawn points, loot observations of mobs with
+  no kill) and again when storing (`Commit`, `Save changes`). Sightings stay only for mobs with kills
+  (extra spawn points); they never count as kills or as the sample.
+- **No kills, nothing saved:** a recording, location or session with no qualifying kill is not
+  stored: "No recorded kills to save." (also when every mob was removed in the summary; the window
+  stays open). An active-farm session with no kill of its mobs adds nothing.
+- **One kill rule** for `K: n`, sessions, passive locations and recordings (`Tracker.Verdict`): a
+  nameplate death of a mob tagged by you or your group (not tap-denied), not a player, that you or
+  your pet fought (threat, it targeted you or your pet, or it was your target); or a corpse you
+  opened. Each corpse once by GUID. A Skinning window is never a kill by itself any more (sessions,
+  passive locations and recordings counted a corpse first opened by Skinning; the `K: n` counts
+  already did not). Its pieces stay received, without a verified corpse.
+- **Existing farms** (once, schema 5): records that exist only because a mob was seen, for a mob the
+  farm's data show was never killed in it (seen entries, mobs with a count of exactly 0, spawn
+  points with exactly 0 kills), move to `farm.sighted` (kept, not shown). Missing counts are not
+  read as 0; imported and converted farms and farms without a mob list are left as they are. Kills,
+  loot, coins, time, `K: n` and other farms do not change.
+
 ## 3.0.2 — Farms as one button with its own list page (2026-11-30)
 - **Sidebar:** **Farms**, **History**, **Settings**, **Modules**. Farms is a single navigation button;
   individual farms (and the archive) are no longer listed in the sidebar, so the number of saved
