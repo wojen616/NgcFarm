@@ -1,5 +1,5 @@
 -- 3.1: pictures and links of the farm lists (UI/Media.lua): Wowhead Forever links, the one link
--- window, item icons (loaded later), mob portraits by creature display id.
+-- window, item icons (loaded later), mob portraits (display id, a unit around, a model of the NPC id).
 -- Run with any Lua 5.1-compatible interpreter or via test_media.py.
 -- Mocked WoW APIs only: nothing here was run in the game client.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
@@ -13,11 +13,11 @@ local function read(name)
     error('addon file not found: ' .. name)
 end
 
-local guids, exists, icons, displays, portraits, requested, modelUnit, modelDisplay, made
+local guids, exists, icons, displays, portraits, requested, modelUnit, modelDisplay, made, rowDisplay
 local function fresh()
     ns = {}; NgcFarmDB = {}; UISpecialFrames = nil; issecretvalue = nil
     guids, exists, icons, displays, portraits, requested, made = {}, {}, {}, {}, {}, {}, {}
-    modelUnit, modelDisplay = nil, nil
+    modelUnit, modelDisplay, rowDisplay = nil, nil, {}
     local M = {}; M.__index = M
     local noop = function() end
     function M:SetScript(k, v) self.scripts[k] = v end
@@ -27,7 +27,7 @@ local function fresh()
     function M:SetSize(w, h) self.width, self.height = w, h end
     function M:SetWidth(w) self.width = w end
     function M:SetPoint(...) self.point = {...} end
-    function M:Show() self.shown = true end
+    function M:Show() local was = self.shown; self.shown = true; if not was and self.scripts.OnShow then self.scripts.OnShow(self) end end
     function M:Hide() self.shown = false; if self.scripts.OnHide then self.scripts.OnHide(self) end end
     function M:IsShown() return self.shown end
     function M:SetFocus() self.focused = true end
@@ -37,20 +37,27 @@ local function fresh()
     function M:SetTexCoord(...) self.coords = {...} end
     function M:SetDesaturated(v) self.desaturated = v end
     function M:SetVertexColor(...) self.vertex = {...} end
-    function M:SetColorTexture(...) self.color = {...} end
+    function M:SetColorTexture(...) self.color = {...}; self.texture = 'color'; self.portrait = nil end
     function M:CreateTexture() local t = CreateFrame('Texture'); return t end
     function M:CreateFontString() return CreateFrame('FontString') end
     function M:SetOwner(owner) self.owner = owner; self.lines = {} end
     function M:AddLine(t) self.lines = self.lines or {}; self.lines[#self.lines + 1] = t end
     function M:SetUnit(unit) modelUnit = unit; return true end
-    function M:GetDisplayInfo() return modelDisplay end
-    function M:ClearModel() modelUnit = nil end
-    for _, k in ipairs({'SetFont', 'SetTextColor', 'SetJustifyH', 'SetFrameStrata', 'SetClampedToScreen', 'EnableMouse',
-        'SetBackdrop', 'SetBackdropColor', 'SetBackdropBorderColor', 'SetFontObject', 'SetTextInsets', 'SetAutoFocus',
+    function M:GetDisplayInfo() if self.row then return self.creature and rowDisplay[self.creature] or 0 end return modelDisplay end
+    function M:ClearModel() if self.row then self.creature = nil else modelUnit = nil end end
+    function M:SetCreature(id) self.row = true; self.creature = id; self.asked = (self.asked or 0) + 1 end
+    function M:SetPortraitZoom(z) self.zoom = z end
+    function M:SetFrameLevel(v) self.level = v end
+    function M:GetFrameLevel() return self.level or 1 end
+    function M:EnableMouse(v) self.mouse = v end
+    function M:SetDesaturation(v) self.desat = v end
+    function M:SetModelAlpha(v) self.alpha = v end
+    for _, k in ipairs({'SetFont', 'SetTextColor', 'SetJustifyH', 'SetFrameStrata', 'SetClampedToScreen',
+        'SetBackdrop', 'SetBackdropColor', 'SetBackdropBorderColor', 'SetFontObject', 'SetTextInsets', 'SetAutoFocus', 'EnableMouseWheel', 'SetCamDistanceScale', 'SetPosition', 'SetRotation',
         'SetAllPoints', 'SetHighlightTexture', 'RegisterForClicks', 'SetWordWrap', 'SetFontString', 'Raise', 'SetAlpha'}) do M[k] = noop end
     function CreateFrame(kind, name)
         local f = setmetatable({scripts = {}, events = {}, shown = true, kind = kind}, M)
-        if kind ~= 'PlayerModel' then f.SetUnit, f.GetDisplayInfo = nil, nil end
+        if kind ~= 'PlayerModel' then f.SetUnit, f.GetDisplayInfo, f.SetCreature = nil, nil, nil end
         if name then _G[name] = f end
         made[#made + 1] = f
         return f
@@ -201,6 +208,91 @@ test('portraits: display ids learned from target, mouseover and nameplates (chec
     SetPortraitTextureFromCreatureDisplayID = nil; SetPortraitTexture = nil
     Media.SetNPC(row, 525, 'Mangy Wolf')
     assert(row.placeholder and row.id == 525)
+end)
+
+test('3.1.1 portraits without a display id or a unit: a model of the NPC id, placeholder until it loads', function()
+    local Media = ns.Media
+    local croc = Media.Button(UIParent, 38)
+    Media.SetNPC(croc, 1417, 'Freshwater Crocolisk')
+    local m = croc.model
+    assert(m and m.creature == 1417 and m.shown and m.zoom == 1 and croc.drawn == 'model', 'SetCreature with the NPC id, portrait camera')
+    assert(croc.placeholder and croc.image.texture == Media.PLACEHOLDER, 'the placeholder stays under it until loaded')
+    -- The model takes no mouse; the hover layer is above it; click and tooltip still work.
+    assert(m.mouse == false and croc.top.level > m.level and croc.top.mouse == false)
+    croc.scripts.OnEnter(croc)
+    assert(croc.hover.shown and GameTooltip.text == 'Freshwater Crocolisk' and GameTooltip.lines[1] == Media.TIP)
+    croc.scripts.OnLeave(croc); assert(not croc.hover.shown)
+    croc.scripts.OnClick(croc, 'LeftButton')
+    assert(Media.popup.box:GetText() == 'https://www.wowhead.com/forever/npc=1417')
+    -- Loaded without a readable display id: the model shows, nothing is stored.
+    m.scripts.OnModelLoaded(m)
+    assert(m.ready and not croc.placeholder and croc.image.texture ~= Media.PLACEHOLDER and NgcFarmDB.npcDisplays == nil)
+    -- A refill does not ask for the model again; out of view lets it go, back in view draws it again.
+    Media.SetNPC(croc, 1417, 'Freshwater Crocolisk'); assert(m.asked == 1 and not croc.placeholder)
+    croc:Hide(); assert(not m.shown and m.creature == nil)
+    croc:Show(); assert(m.shown and m.creature == 1417 and m.asked == 2, tostring(m.shown)..tostring(m.creature)..tostring(m.asked)..tostring(croc.drawn))
+    -- Loaded with a display id: stored as a number, the row becomes the static portrait.
+    rowDisplay[1417] = 4914
+    m.scripts.OnModelLoaded(m)
+    assert(NgcFarmDB.npcDisplays[1417] == 4914 and croc.image.portrait == 'display:4914' and croc.drawn == 'display' and not m.shown)
+    -- After /reload: the stored display id is drawn at once, no model.
+    local other = Media.Button(UIParent, 38)
+    Media.SetNPC(other, 1417, 'Freshwater Crocolisk')
+    assert(other.image.portrait == 'display:4914' and (other.model == nil or not other.model.shown))
+    -- A reused row: the model of another NPC, never the old one; a late load of the old one is ignored.
+    local crab = Media.Button(UIParent, 38)
+    Media.SetNPC(crab, 1418, 'Jumbo Crawfish'); local cm = crab.model
+    Media.SetNPC(crab, 2011, 'Other Mob')
+    assert(cm.creature == 2011 and crab.id == 2011)
+    rowDisplay[2011] = nil; cm.creature = 1418; cm.npc = 1418          -- an old load arriving late
+    cm.scripts.OnModelLoaded(cm)
+    assert(NgcFarmDB.npcDisplays[1418] == nil, 'a late load for another NPC changes nothing')
+    Media.Clear(crab); assert(not cm.shown and crab.drawn == nil and crab.placeholder)
+    -- An item in a row that showed a mob: no model left over.
+    Media.SetNPC(crab, 1418, 'Jumbo Crawfish'); Media.SetItem(crab, 4304, 'Thick Leather')
+    assert(not cm.shown and crab.kind == 'item')
+end)
+
+test('3.1.1 a mob turns up: its visible rows switch to its portrait at once, others stay; never downgraded', function()
+    local Media = ns.Media
+    local croc, crab = Media.Button(UIParent, 38), Media.Button(UIParent, 38)
+    Media.SetNPC(croc, 1417, 'Freshwater Crocolisk'); Media.SetNPC(crab, 1418, 'Jumbo Crawfish')
+    assert(croc.drawn == 'model' and crab.drawn == 'model')
+    -- Target the crocolisk (the hidden model cannot read its display id yet).
+    guids.target = creature(1417, 3); modelDisplay = 0
+    Media.events.scripts.OnEvent(Media.events, 'PLAYER_TARGET_CHANGED')
+    assert(croc.drawn == 'unit' and croc.image.portrait == 'unit:target' and not croc.model.shown, 'no reopening needed')
+    assert(crab.drawn == 'model' and crab.image.portrait == nil, 'the target is never drawn into another NPC row')
+    -- A crawfish nameplate: that row only.
+    guids.nameplate2 = creature(1418, 5); exists.nameplate2 = true
+    Media.events.scripts.OnEvent(Media.events, 'NAME_PLATE_UNIT_ADDED', 'nameplate2')
+    assert(crab.drawn == 'unit' and crab.image.portrait == 'unit:nameplate2')
+    -- Both gone: a refill keeps the live pictures (no fallback over them).
+    guids.target, guids.nameplate2, exists.nameplate2 = nil, nil, nil
+    Media.SetNPC(croc, 1417, 'Freshwater Crocolisk')
+    assert(croc.drawn == 'unit' and croc.image.portrait == 'unit:target' and not croc.model.shown)
+    -- The row reused for another mob drops the live picture of the crocolisk.
+    Media.SetNPC(croc, 1418, 'Jumbo Crawfish')
+    assert(croc.drawn == 'model' and croc.placeholder and croc.model.creature == 1418)
+end)
+
+test('3.1.1 a unit token used again before the model loaded: nothing learned; cache cleaned once, farms untouched', function()
+    local Media = ns.Media
+    guids.nameplate3 = creature(525, 4); exists.nameplate3 = true; modelDisplay = 0
+    Media.events.scripts.OnEvent(Media.events, 'NAME_PLATE_UNIT_ADDED', 'nameplate3')
+    assert(Media.model.pendingNPC == 525)
+    guids.nameplate3 = creature(1417, 9); modelDisplay = 1234         -- the plate now shows another mob
+    Media.model.scripts.OnModelLoaded(Media.model)
+    assert(NgcFarmDB.npcDisplays[525] == nil and NgcFarmDB.npcDisplays[1417] == nil, 'no display for either NPC')
+    -- Broken cache entries: only those go, once; other saved data stays as it is.
+    fresh()
+    NgcFarmDB = {customFarms = {{id = 'f1', npcs = {{id = 1417, count = 3}}}}, npcDisplays = {[1417] = 4914, ['1418'] = 3, [2] = 'x', [3] = 2.5, [4] = {}, [5] = -1, [6] = 0}}
+    local farms = NgcFarmDB.customFarms
+    assert(ns.Media.DisplayOf(1417) == 4914)
+    local n = 0 for _ in pairs(NgcFarmDB.npcDisplays) do n = n + 1 end
+    assert(n == 1 and NgcFarmDB.customFarms == farms and farms[1].npcs[1].count == 3)
+    fresh(); NgcFarmDB = {npcDisplays = 'junk', farmSort = 'name_asc'}
+    assert(ns.Media.DisplayOf(1417) == nil and NgcFarmDB.npcDisplays == nil and NgcFarmDB.farmSort == 'name_asc')
 end)
 
 local failed = 0

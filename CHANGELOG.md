@@ -1,5 +1,24 @@
 # NgcFarm changelog
 
+## 3.1.1 — mob portraits fixed (2026-11-30)
+- **Mob portraits no longer stay a "?":** in 3.1.0 a portrait came only from a creature display id
+  read from a hidden model of a unit, which was never stored in the game, and the live portrait of a
+  unit was drawn only while the list was being filled. Now a mob row shows, for its own NPC id: a
+  stored display id (static picture), else a unit of that NPC around now (target, mouseover, focus,
+  nameplate; GUID checked right before drawing), else a native model of the NPC id with the portrait
+  camera (`SetCreature`, as Blizzard's tutorial and quest frames show an NPC), one per visible row,
+  released when the row leaves the view. The placeholder stays under the model until the client has
+  loaded it, and is left only when the client cannot load that NPC.
+- **Rows update at once:** when a mob of a visible row becomes your target, mouseover, focus or a
+  nameplate, its rows switch to its portrait without reopening the window; other rows never change.
+  A live portrait is not replaced by a weaker picture of the same NPC.
+- **Old farms fill in by themselves:** display ids are learned from units with a checked GUID (a
+  token used again before the model loaded teaches nothing) and from loaded row models, saved as
+  numbers in `NgcFarmDB.npcDisplays` and used after closing the window, a zone change and /reload.
+  Broken entries in that cache are dropped once; farms, kills and samples are not touched.
+- Click, tooltip ("Click for Wowhead Forever link."), size and edge unchanged; the model sits under
+  a separate hover layer and never takes the mouse. Item icons unchanged.
+
 ## 3.1.0 — farm lists: portraits, icons, My drop, sorting (2026-11-30)
 - **Mob portraits:** each mob row starts with a square portrait (fixed size, thin edge, hover). It is
   the NPC's creature display id, learned from a unit whose GUID gives that NPC id (target, mouseover,

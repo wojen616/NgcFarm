@@ -52,8 +52,9 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   time: Bronze 20 kills and 5 min, Silver 75 and 15, Gold 200 and 30 (both needed).
 - **Pictures and links**: a portrait for each mob and an icon for each item; left-click opens one
   small window with the full **Wowhead Forever** link selected (Ctrl+C to copy, Escape closes).
-  Portraits come from the mob's display id, learned when you target, mouse over or see its nameplate;
-  a mob not seen yet shows a neutral placeholder (its link still works).
+  Portraits: the mob's display id once learned (target, mouseover, nameplate), the live portrait while
+  the mob is around, otherwise the game's own model of that NPC id with the portrait camera; a
+  placeholder only while it loads or when the client cannot show that NPC (its link still works).
 - **My drop** per item (`AH • My drop: 12.5% (5/40)`): sources that had the item / sources you
   observed, for the farm's mobs. A source is a corpse you opened alone (area loot is split per corpse
   by the game) or a kill of yours with nothing to loot; several pieces from one corpse count once.
