@@ -121,8 +121,9 @@ to `NgcFarm.lua` in the same folder before starting the game; NgcFarm takes the 
 | `/ngc plates`, `/ngc debug` | kill labels on nameplates: what is shown now; debug lines on/off |
 | `/ngc backup [restore]` | the 3.0 migration snapshot; put the 2.x data back |
 
-The main window has a sidebar: **Farms**, **History**, **Settings**, your farms, **Archived farms**
-(only when there are some) and **Modules**. Settings has sub-pages: Prices, Map, Session, Your data.
+The main window has a sidebar: **History**, **Settings**, then **Farms** (the heading opens the Farms
+page, your farms are listed under it, **Archived farms** only when there are some) and **Modules**.
+Settings has sub-pages: Prices, Map, Session, Your data.
 
 ## Data and accuracy
 
