@@ -1,6 +1,6 @@
 # NgcFarm changelog
 
-## 2.24.0 — statistics rows and loot by quality in the full session window (2026-11-30, test build)
+## 2.24.0 — milestone: statistics rows and loot by quality in the full session window (2026-11-30)
 - **Full session window:** the big gold/h figure, the `Total:` line and the `Loot • Skins • Cloth`
   line are replaced by rows with the name on the left and right-aligned columns for pieces and
   value: `Kills`, `Items`, `Coins`, `Loot`, then indented `Poor` … `Legendary` (pieces and value,
