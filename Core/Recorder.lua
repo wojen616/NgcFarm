@@ -21,10 +21,14 @@ local _, ns = ...
 -- of that one farm only; the raw data stays (items = pieces received, drop = loot observations,
 -- mobLoot = loot per mob), so drop chances, kills and the totals you earned do not change and
 -- a restored item comes back with every statistic, including what was collected while hidden.
--- A draft (an unsaved recording) keeps its changes apart in excludeAdd / excludeDel and they
--- reach the farm only on Save / Save changes; Discard leaves the saved farm as it was.
+-- A draft (an unsaved recording) keeps its changes apart in excludeAdd and they reach the farm
+-- only on Save / Save changes; Discard leaves the saved farm as it was.
+-- 3.1: removal is permanent (schema 6). There is no Restore: the X writes the item id into
+-- excluded and nothing in the UI takes it out again. An excluded item never comes back on that
+-- farm's list (after /reload, a new drop, Continue or a merged session). Its raw counts stay, so
+-- kills, the other items' drop chances and the loot you received do not change.
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15, SCHEMA = 5, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    SPAWN_MERGE = 15, SCHEMA = 6, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades, best first: the one source of the thresholds (grade, HUD, SAMPLE card, next grade,
@@ -79,6 +83,8 @@ end
 -- Schema 3: excluded is checked (item ids and times only); farms without it have no exclusions.
 -- Schema 4 (3.0): nothing removed; an imported farm keeps its numbers in farm.legacy (Migrate.lua).
 -- Schema 5 (3.0.3): mobs only seen, never killed, leave the farm's active lists (R.SetAsideSighted).
+-- Schema 6 (3.1): exclusions are permanent; a waiting draft loses excludeDel (items it had brought
+-- back stay off the list: R.Excluded no longer reads it).
 local function cleanExcluded(t)
     local out
     for id, v in pairs(type(t) == 'table' and t or {}) do
@@ -151,6 +157,7 @@ local function store()
     if type(NgcFarmDB.customFarms) ~= 'table' then NgcFarmDB.customFarms = {} end
     if NgcFarmDB.customSchema ~= R.SCHEMA then
         for _, f in ipairs(NgcFarmDB.customFarms) do R.Upgrade(f) end
+        if type(NgcFarmDB.recordDraft) == 'table' then NgcFarmDB.recordDraft.excludeDel = nil end
         NgcFarmDB.customSchema = R.SCHEMA
     end
     return NgcFarmDB.customFarms
@@ -202,76 +209,51 @@ function R.Remove(id)
     return false
 end
 
--- ------------------------------------------------------------------ items taken off a farm's list
+-- ------------------------------------------------------------------ items removed from a farm's list
 -- Excluded items of a farm: {[itemID] = time}. A stored farm (or the preview of a merge) has
--- them in excluded; a draft (no id yet) has the saved farm's set (continued farm) with its own
--- changes applied: excludeAdd (taken off in the save window) and excludeDel (brought back).
+-- them in excluded; a draft (no id yet) has the saved farm's set (continued farm) plus the items
+-- removed in the save window (excludeAdd). 3.1: nothing is ever taken out of the set.
 function R.Excluded(farm)
     if type(farm) ~= 'table' then return {} end
     if farm.id ~= nil then return type(farm.excluded) == 'table' and farm.excluded or {} end
     local out = {}
     local base = farm.continues and R.Get(farm.continues)
     for id, t in pairs(base and base.excluded or {}) do out[id] = t end
-    for id in pairs(farm.excludeDel or {}) do out[id] = nil end
     for id, t in pairs(farm.excludeAdd or {}) do out[id] = t end
     return out
 end
 function R.IsExcluded(farm, itemID) return R.Excluded(farm)[itemID] ~= nil end
--- Excluded item ids in a fixed order (oldest exclusion first, then by id).
-function R.ExcludedList(farm)
-    local set, out = R.Excluded(farm), {}
-    for id in pairs(set) do out[#out + 1] = id end
-    table.sort(out, function(a, b) if set[a] ~= set[b] then return set[a] < set[b] end return a < b end)
-    return out
-end
 
--- Save window: take an item off the list of a draft (on) or bring it back. Nothing stored
--- changes until Save / Save changes. Returns true when the list changed.
-function R.DraftExclude(draft, itemID, on)
+-- Save window: remove an item from a draft's list. Nothing stored changes until Save / Save
+-- changes (Discard or Cancel leave the saved farm as it was). Returns true when the list changed.
+function R.DraftExclude(draft, itemID)
     itemID = tonumber(itemID)
-    if type(draft) ~= 'table' or draft.id ~= nil or not itemID then return false end
-    on = on and true or false
-    if (R.Excluded(draft)[itemID] ~= nil) == on then return false end
-    local base = draft.continues and R.Get(draft.continues)
-    local inBase = base and type(base.excluded) == 'table' and base.excluded[itemID] ~= nil
-    local add, del = draft.excludeAdd or {}, draft.excludeDel or {}
-    if on then
-        if inBase then del[itemID] = nil else add[itemID] = call(time) or 0 end
-    else
-        add[itemID] = nil
-        if inBase then del[itemID] = true end
-    end
-    draft.excludeAdd, draft.excludeDel = next(add) and add or nil, next(del) and del or nil
+    if type(draft) ~= 'table' or draft.id ~= nil or not itemID or R.Excluded(draft)[itemID] ~= nil then return false end
+    local add = draft.excludeAdd or {}
+    add[itemID] = call(time) or 0
+    draft.excludeAdd = add
     return true
 end
 
--- Main window: take an item off a stored farm's list (on) or bring it back, saved at once.
--- Kills, drop statistics and pieces received are not touched. Returns true when it changed.
-function R.SetExcluded(farmID, itemID, on)
+-- Main window: remove an item from a stored farm's list permanently, saved at once. Kills, drop
+-- statistics and pieces received are not touched. Returns true when it changed.
+function R.SetExcluded(farmID, itemID)
     local farm = R.Get(farmID)
     itemID = tonumber(itemID)
-    if not farm or not itemID then return false end
-    local ex = type(farm.excluded) == 'table' and farm.excluded or nil
-    if on then
-        if ex and ex[itemID] then return false end
-        ex = ex or {}
-        ex[itemID] = call(time) or 0
-        farm.excluded = ex
-    else
-        if not (ex and ex[itemID]) then return false end
-        ex[itemID] = nil
-        farm.excluded = next(ex) and ex or nil
-    end
+    if not farm or not itemID or itemID <= 0 then return false end
+    local ex = type(farm.excluded) == 'table' and farm.excluded or {}
+    if ex[itemID] then return false end
+    ex[itemID] = call(time) or 0
+    farm.excluded = ex
     changed()
     if ns.UI and ns.UI.Refresh then pcall(ns.UI.Refresh, ns.UI) end
     return true
 end
 
--- The exclusions of a saved farm after a draft's changes (Save changes).
+-- The exclusions of a saved farm after a draft's removals (Save changes).
 local function applyExclusions(base, draft)
     local out = {}
     for id, t in pairs(type(base) == 'table' and base or {}) do out[id] = t end
-    for id in pairs(type(draft) == 'table' and draft.excludeDel or {}) do out[id] = nil end
     for id, t in pairs(type(draft) == 'table' and draft.excludeAdd or {}) do out[id] = t end
     return cleanExcluded(out)
 end
@@ -1065,68 +1047,112 @@ function R.DropTotals(drop)
     return t
 end
 
-local function pct(rate) return string.format('%.1f%%', rate * 100) end
-local function amount(n) return (n % 1 == 0) and tostring(n) or string.format('%.1f', n) end
-R.Percent = pct
+-- 3.1: "My drop" of one item on a farm's list, from your own raw observations only:
+--   sources with at least one piece of the item / observed sources (x 100%).
+-- A source is a corpse whose loot window you opened alone (area loot names the corpse of each
+-- slot, so nothing is given to the last kill), or a kill of yours confirmed empty. Re-opening a
+-- corpse adds nothing; several pieces from one corpse are one source. Kills you did not loot,
+-- corpses opened in a group, chests and quest rewards are not sources (their pieces are only
+-- received). Skinning windows are a population of their own ('skin'), never mixed with corpse loot.
+-- The population is every observed source of the farm's mobs (its mob list), not only the mobs
+-- that dropped the item. Raw counts are added first (sessions, mobs), the percentage last.
+-- Returns {section, label, hits, obs, rate, text, short, reason, small, perNpc}:
+--   text  "12.5% (5/40)", "0.0% (0/40)" (sources observed, the item never in them) or "—"
+--         (no reliable denominator or no source data for the item).
+R.TINY_RATE = .0005
+function R.DropPercent(rate)
+    rate = math.max(0, math.min(1, tonumber(rate) or 0))
+    if rate == 0 then return '0.0%' end
+    if rate < R.TINY_RATE then return '<0.1%' end
+    return string.format('%.1f%%', rate * 100)
+end
 local function npcNameOf(farm, key)
     for _, list in ipairs({farm and farm.npcs or {}, farm and farm.seen or {}}) do
         for _, n in ipairs(list) do if (n.id ~= 0 and n.id or n.name) == key then return n.name end end
     end
     return type(key) == 'number' and npcName(key) or tostring(key)
 end
-
--- "My drop chance" of one item (save window and details page): the text for the row, the second line and tooltip lines.
--- drop: the raw counts the rate is computed from (after saving, for a continued farm).
-function R.DropTexts(itemID, drop, farm, received, parts)
-    local sources = R.DropSources(drop, itemID, 'loot')
-    local section, npc = 'loot', nil
-    if #sources == 0 then
-        local skin = R.DropSources(drop, itemID, 'skin')
-        if #skin > 0 then section, sources = 'skin', skin end
+R.NPCNameOf = npcNameOf
+function R.MyDrop(farm, itemID, drop)
+    farm = type(farm) == 'table' and farm or {}
+    if drop == nil then drop = farm.drop end
+    local out = {section = 'loot', label = 'My drop', text = '—'}
+    if type(drop) ~= 'table' then
+        out.reason = 'This farm has no loot observations yet.'
+        out.short = out.label .. ': ' .. out.text
+        return out
     end
-    if #sources == 1 then npc = sources[1] end
-    local r = #sources > 0 and R.DropRate(drop, itemID, npc, section) or nil
-    local loose = type(drop) == 'table' and drop.loose and drop.loose[itemID] or 0
-    local out = {lines = {}}
-    local what = section == 'skin' and 'Skinning' or 'corpses'
-    if r then
-        out.rate = string.format('%s — %d/%d obs. • %s pcs', pct(r.rate), r.hits, r.obs, amount(r.pieces))
-        out.sub = (npc and npcNameOf(farm, npc) or ('mix of ' .. #sources .. ' observed mobs'))
-            .. (section == 'skin' and '  •  Skinning' or '') .. (r.small and '  •  small sample' or '')
-        out.small = r.small
-        out.short = (r.small and '|cff9a9aa0' or '|cff8bd5ab') .. string.format('my drop %s (%d/%d)', pct(r.rate), r.hits, r.obs) .. '|r'
-    elseif loose > 0 then
-        out.rate = '|cff8f8f94— source not verified|r'
-        out.sub = 'no observed corpse had it'
-    else
-        out.rate = '|cff8f8f94—|r'
-        out.sub = 'no loot observations'
-    end
-    local L = out.lines
-    L[#L + 1] = {'My drop chance = corpses with at least one / corpses observed. Your own observation, not the game\'s official drop rate.', .8, .8, .8}
-    if r then
-        L[#L + 1] = {string.format('%s: %d of %d observed %s had it (%s), %s pieces in all.', npc and npcNameOf(farm, npc) or 'Mix of the observed mobs',
-            r.hits, r.obs, what, pct(r.rate), amount(r.pieces)), 1, 1, 1}
-        if not npc then
-            L[#L + 1] = {'Several mobs dropped it: the rate is for the mix of every observed mob of this farm (all of their corpses).', .8, .8, .8}
-            for _, id in ipairs(sources) do
-                local one = R.DropRate(drop, itemID, id, section)
-                if one then L[#L + 1] = {string.format('  %s: %s (%d/%d)', npcNameOf(farm, id), pct(one.rate), one.hits, one.obs), .75, .9, .75} end
+    -- The farm's mobs (a farm without a mob list: every observed mob).
+    local keys
+    if type(farm.npcs) == 'table' and #farm.npcs > 0 then keys = keySet(farm.npcs) end
+    local function sum(name)
+        local s = type(drop[name]) == 'table' and drop[name] or {}
+        local obs, hits, per = 0, 0, {}
+        for key, n in pairs(type(s.obs) == 'table' and s.obs or {}) do
+            n = tonumber(n) or 0
+            if n > 0 and (keys == nil or keys[key]) then
+                local h = type(s.hits) == 'table' and type(s.hits[key]) == 'table' and s.hits[key][itemID]
+                local k = math.min(math.max(0, tonumber(h and h[1]) or 0), n)
+                obs, hits = obs + n, hits + k
+                per[#per + 1] = {key = key, obs = n, hits = k}
             end
         end
-        L[#L + 1] = {string.format('Pieces per observed corpse: %.2f (an amount, not a chance).', r.pieces / r.obs), .8, .8, .8}
-        if r.small then L[#L + 1] = {'Small sample (under ' .. R.SMALL_SAMPLE .. ' observations): a rough hint only.', 1, .8, .5} end
+        return obs, hits, per
     end
-    if parts then
-        for _, p in ipairs(parts) do
-            local one = p.drop and (npc and R.DropRate(p.drop, itemID, npc, section) or R.DropRate(p.drop, itemID, nil, section))
-            L[#L + 1] = {p.label .. ': ' .. (one and string.format('%d/%d (%s)', one.hits, one.obs, pct(one.rate)) or (p.drop and '0 observations' or 'unknown (no loot observations)')), .62, .82, 1}
+    local lootObs, lootHits, lootPer = sum('loot')
+    local skinObs, skinHits, skinPer = sum('skin')
+    local obs, hits, per = lootObs, lootHits, lootPer
+    if skinHits > 0 and lootHits == 0 then
+        out.section, out.label, obs, hits, per = 'skin', 'Skinning', skinObs, skinHits, skinPer
+    end
+    local loose = tonumber(type(drop.loose) == 'table' and drop.loose[itemID]) or 0
+    -- Pieces of this item from corpses of the farm's mobs that were not sources (looted in a
+    -- group): the item is corpse loot, so the observed sources without it count as "not in it".
+    local known = hits > 0
+    for key, e in pairs(type(farm.mobLoot) == 'table' and farm.mobLoot or {}) do
+        if (keys == nil or keys[key]) and type(e) == 'table' and type(e.items) == 'table' and (tonumber(e.items[itemID]) or 0) > 0 then known = true end
+    end
+    if obs <= 0 then
+        out.reason = (drop.group or 0) > 0 and 'Corpses looted in a group are not counted.' or nil
+    elseif not known then
+        out.reason = loose > 0 and 'Some loot could not be linked to a source.' or nil
+    else
+        hits = math.min(hits, obs)
+        out.hits, out.obs, out.rate = hits, obs, hits / obs
+        out.small = obs < R.SMALL_SAMPLE
+        out.text = string.format('%s (%d/%d)', R.DropPercent(out.rate), hits, obs)
+        if #per > 1 then
+            table.sort(per, function(a, b)
+                if a.obs ~= b.obs then return a.obs > b.obs end
+                if a.hits ~= b.hits then return a.hits > b.hits end
+                return tostring(a.key) < tostring(b.key)
+            end)
+            for _, p in ipairs(per) do p.name = npcNameOf(farm, p.key) end
+            out.perNpc = per
         end
-        L[#L + 1] = {'Raw counts are added, then the percentage is computed again.', .6, .6, .62}
     end
-    if received then L[#L + 1] = {'Received while recording: ' .. amount(received) .. (loose > 0 and (' (' .. amount(loose) .. ' from no observed corpse: chests, quests, group loot, hidden sources)') or ''), .8, .8, .8} end
-    L[#L + 1] = {'Observed corpses: loot windows you opened alone while recording (area loot is split per corpse by the game), and kills of yours with nothing to loot. Not counted: kills you did not loot, corpses opened in a group, chests, quest rewards.', .6, .6, .62}
+    out.short = out.label .. ': ' .. out.text
     return out
+end
+
+-- The short tooltip of a "My drop" value: {title, lines} (lines as UI.Tooltip takes them).
+R.MAX_TIP_NPCS = 4
+function R.MyDropTip(info)
+    info = info or {}
+    local lines = {}
+    if info.obs then
+        lines[1] = string.format('%d of %d %s.', info.hits, info.obs, info.section == 'skin' and 'skinned corpses' or 'observed sources')
+        for i, p in ipairs(info.perNpc or {}) do
+            if i > R.MAX_TIP_NPCS then lines[#lines + 1] = string.format('+%d more mobs', #info.perNpc - R.MAX_TIP_NPCS); break end
+            lines[#lines + 1] = string.format('%s: %d/%d', tostring(p.name or p.key), p.hits, p.obs)
+        end
+        lines[#lines + 1] = 'Your sample, not the official drop rate.'
+        if info.small then lines[#lines + 1] = {'Small sample.', warn = true} end
+    else
+        lines[1] = 'Not enough source data.'
+        if info.reason then lines[2] = info.reason end
+    end
+    return info.label or 'My drop', lines
 end
 
 -- ------------------------------------------------------------------ merging a continued session
@@ -1388,7 +1414,7 @@ function R.CommitChanges(delta, name)
     if not base then
         local farm = {}
         for k, v in pairs(delta) do farm[k] = v end
-        farm.continues, farm.excludeDel = nil, nil              -- no saved list to bring items back to
+        farm.continues, farm.excludeDel = nil, nil              -- no saved list any more
         local saved, why = R.Commit(farm, name)
         return saved, saved and 'new' or why
     end
@@ -1422,7 +1448,7 @@ function R.Commit(farm, name)
         if name ~= '' then farm.name = name end
     end
     -- A draft's own list changes become the farm's exclusions (an import brings its own, checked).
-    local excluded = farm.id == nil and (farm.excludeAdd or farm.excludeDel) and R.Excluded(farm) or farm.excluded
+    local excluded = farm.id == nil and farm.excludeAdd and R.Excluded(farm) or farm.excluded
     farm.excluded, farm.excludeAdd, farm.excludeDel = cleanExcluded(excluded), nil, nil
     farm.id = nextID()
     farm.continues, farm.recovered, farm.fromPassive = nil, nil, nil
@@ -1937,14 +1963,6 @@ function R.Evaluate(farm, options)
             row.details[#row.details + 1] = d
         end
     end
-    -- Excluded items with no pieces left (their mob was removed): still listed, to bring back.
-    for itemID in pairs(excluded) do
-        if not (farm.items and farm.items[itemID]) then
-            local name, _, quality = call(info, itemID)
-            row.hidden[#row.hidden + 1] = {item = {id = itemID, name = public(name) and name or ('Item ' .. itemID), quality = public(quality) and quality or nil},
-                section = 'loot', count = 0, excluded = true}
-        end
-    end
     local function byValue(a, b)
         local ea, eb = a.value or -1, b.value or -1
         if ea ~= eb then return ea > eb end
@@ -1965,6 +1983,9 @@ function R.Evaluate(farm, options)
     row.coins = farm.coins or 0
     row.total = row.coins + row.lootValue
     row.perHour = row.total / hours
+    -- 3.1: the gold/h the farm list shows and sorts by; nil when it cannot be computed (no recorded
+    -- time, or nothing valued at all while items have no price): never read as a sure 0.
+    row.goldPerHour = (seconds > 0 and not (row.total <= 0 and row.missing > 0)) and row.perHour or nil
     row.lootPerHour, row.listedPerHour, row.coinsPerHour = row.lootValue / hours, row.listedValue / hours, row.coins / hours
     row.routeKills = farm.killCount or #(farm.kills or {})
     row.killsPerHour = row.routeKills / hours

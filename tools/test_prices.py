@@ -155,7 +155,7 @@ class PricesTest(unittest.TestCase):
             local info=GetItemInfo
             function GetItemInfo(id) if id==999999 then return 'Odd Thing', nil, 1 end return info(id) end
         ''')
-        for name in ('NpcNames.lua', 'History.lua', 'Recorder.lua'):
+        for name in ('NpcNames.lua', 'History.lua', 'Recorder.lua', 'Media.lua'):
             self.lua.execute("assert(loadstring(...))('NgcFarm', ns)", source(name))
         self.lua.execute('''
             NgcFarmDB.customFarms={{id=1,name='Boars',zone='Elwynn Forest',started=1795280000,seconds=1800,killCount=24,coins=500,xp=0,map=0,
@@ -202,10 +202,17 @@ class PricesTest(unittest.TestCase):
             assert(odd and odd.value:GetText()=='—' and odd.route:GetText():find('No price',1,true) and odd.rate:GetText()=='1')
             local cell=group.rows[1]
             assert(cell.data and cell.name:GetText()==cell.data.item.name and cell.vendor:GetText()~='' and cell.value:GetText()~='')
-            cell.scripts.OnEnter(cell)
+            -- 3.1 short tooltips: the name is the game's item tooltip; the AH price says where it comes from.
+            cell.nameHover.scripts.OnEnter(cell.nameHover)
             assert(GameTooltip:IsShown() and GameTooltip:GetText()==cell.data.item.name)
-            cell.scripts.OnLeave(cell)
+            cell.nameHover.scripts.OnLeave(cell.nameHover)
             assert(not GameTooltip:IsShown())
+            local priced
+            for _,c in ipairs(group.rows) do if c.data and c.data.quote and c.data.quote.auctionNet then priced=c end end
+            GameTooltip.lines=nil;priced.ahHover.scripts.OnEnter(priced.ahHover)
+            assert(GameTooltip:GetText()=='AH price' and GameTooltip.lines[#GameTooltip.lines]=='Estimated value.' and #GameTooltip.lines<=3, table.concat(GameTooltip.lines,' | '))
+            -- No row has an old "copy link" text; My drop has the same place in every row.
+            for _,c in ipairs(group.rows) do if c:IsShown() then assert(c.drop:IsShown() and c.drop:GetText():find('My drop: ',1,true)) end end
             -- Mobs: X takes one out with its loot, Restore puts it back.
             local wolf
             for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.remove.key==525 then wolf=b end end
@@ -218,10 +225,16 @@ class PricesTest(unittest.TestCase):
             assert(back and back.title:GetText():find('removed',1,true) and back.restore.key==525)
             back.restore.scripts.OnClick(back.restore)
             assert(farm.killCount==24 and farm.items[2318]==4 and farm.coins==500 and #farm.npcs==2 and farm.removedMobs==nil)
-            -- Member names copy a link (the click target stays).
-            for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.spot then b.scripts.OnClick(b); break end end
-            assert(ns.UI.linkPopup:IsShown() and ns.UI.linkPopup.box:GetText():find('bindonforever.com/npc/',1,true))
-            ns.UI.linkPopup.box.scripts.OnEscapePressed()
+            -- 3.1: the portrait opens the mob's Wowhead Forever link (no "[copy link]" in the names).
+            local first
+            for _,b in ipairs(panel.members.rows) do
+                if b:IsShown() then assert(not b.title:GetText():find('copy link',1,true)) end
+                if b:IsShown() and b.spot and not first then first=b end
+            end
+            first.portrait.scripts.OnClick(first.portrait,'LeftButton')
+            assert(ns.Media.popup:IsShown() and ns.Media.popup.box:GetText()=='https://www.wowhead.com/forever/npc='..first.spot.id)
+            ns.Media.popup.box.scripts.OnEscapePressed()
+            assert(not ns.Media.popup:IsShown())
             -- Delete asks with a second click.
             panel.customDelete.scripts.OnClick(panel.customDelete)
             assert(ns.Recorder.Get(1) and panel.customDelete:GetText():find('Click again',1,true))
