@@ -370,7 +370,7 @@ test('mouseover off: back to normal at once, pending fade cancelled; tracking ne
     kill(113); kill(113); clock = clock + 120
     tick(f, 1.1)
     assert(S.GetReport().kills == kills + 2 and S.IsRunning(), 'tracking runs while unseen')
-    assert(find(f.state:GetText(), (kills + 2) .. ' kills'), f.state:GetText())
+    assert(f.statRows.kills.value:GetText() == tostring(kills + 2), f.statRows.kills.value:GetText())
     -- Recording and an active farm go on as well.
     NgcFarmDB.recording = true
     assert(ns.Recorder:Start())

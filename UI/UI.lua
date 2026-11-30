@@ -1104,6 +1104,10 @@ function UI:CreateOptions()
     check('hudTTL','Show time to level when collapsed','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowTTL(self:GetChecked() and true or false) end end,
         {'Show TTL on the collapsed session bar.'})
+    -- 2.24: Poor ... Legendary rows under Loot in the full session window (on by default).
+    check('hudQuality','Show loot quality breakdown','',
+        function(self) if ns.SessionHUD then ns.SessionHUD:SetShowQuality(self:GetChecked() and true or false) end end,
+        {'Item count and value per quality under Loot. Total only hides it.'})
     -- 2.23: the collapsed window as one wide bar (default) or a narrow column; the full window stays.
     local layoutRow=controls(32)
     label(layoutRow,'Collapsed layout',0,-6,200,14)
@@ -1235,6 +1239,7 @@ function UI:RefreshOptions()
         panel.hudXP:SetChecked(H.ShowXP())
         panel.hudTotal:SetChecked(H.TotalOnly())
         if panel.hudTTL then panel.hudTTL:SetChecked(H.ShowTTL()) end
+        if panel.hudQuality and H.ShowQuality then panel.hudQuality:SetChecked(H.ShowQuality()) end
         if panel.hudMouseover and H.Mouseover then panel.hudMouseover:SetChecked(H.Mouseover()) end
         if panel.hudCombat and H.HideInCombat then panel.hudCombat:SetChecked(H.HideInCombat()) end
         if panel.layoutButtons and H.CollapsedLayout then

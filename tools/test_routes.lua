@@ -1659,33 +1659,34 @@ test('farm type: Skinning, Cloth or both - lists, valuation, markers and session
     H:SetCollapsed(false)
     panel.layoutButtons.horizontal.scripts.OnClick(panel.layoutButtons.horizontal)
     assert(NgcFarmDB.hud.collapsedLayout == 'horizontal')
-    -- Total only: no Loot / Skins / Cloth line, no coins note on the total line.
+    -- Total only: Kills, Gold / h and Total; no Items / Coins / Loot, no quality rows, no Skins / Cloth.
     assert(not panel.hudTotal:GetChecked())
+    local rows = ns.SessionHUD.frame.statRows
     local h2 = ns.SessionHUD.frame.height
     panel.hudTotal:SetChecked(true); panel.hudTotal.scripts.OnClick(panel.hudTotal)
-    assert(NgcFarmDB.hud.totalOnly == true and not ns.SessionHUD.frame.split:IsShown() and ns.SessionHUD.frame.height < h2)
-    assert(not ns.SessionHUD.frame.total:GetText():find('coins', 1, true))
+    assert(NgcFarmDB.hud.totalOnly == true and not rows.loot.name:IsShown() and not rows.q2.name:IsShown() and ns.SessionHUD.frame.height < h2)
+    assert(rows.kills.name:IsShown() and rows.perHour.name:IsShown() and rows.total.name:IsShown() and not rows.coins.name:IsShown())
     panel.hudTotal:SetChecked(false); panel.hudTotal.scripts.OnClick(panel.hudTotal)
-    assert(ns.SessionHUD.frame.split:IsShown())
-    -- The Loot / Skins / Cloth line shrinks its font to fit on one line.
-    local sp = ns.SessionHUD.frame.split
-    local fontSize
-    sp.SetFont = function(_, _, size) fontSize = size end
-    sp.GetStringWidth = function() return fontSize * 25 end      -- 25 px per point of font size
-    ns.SessionHUD:FitSplit()
-    assert(fontSize <= 230 / 25 and fontSize >= 7 and ns.SessionHUD.frame.sizes.split == fontSize, tostring(fontSize))
-    sp.GetStringWidth = function() return 100 end
-    ns.SessionHUD:FitSplit()
-    assert(fontSize == ns.SessionHUD.frame.sizes.splitBase, 'short text keeps the normal size')
-    sp.SetFont, sp.GetStringWidth = nil, nil
+    assert(rows.loot.name:IsShown() and rows.q2.name:IsShown())
+    -- 2.24: Show loot quality breakdown, on by default; off hides only the quality rows.
+    assert(panel.hudQuality:GetChecked() and ns.SessionHUD.ShowQuality())
+    GameTooltip.lines = nil; panel.hudQuality.scripts.OnEnter(panel.hudQuality)
+    assert(GameTooltip.text == 'Show loot quality breakdown' and #GameTooltip.lines == 1, tostring(GameTooltip.text))
+    panel.hudQuality:SetChecked(false); panel.hudQuality.scripts.OnClick(panel.hudQuality)
+    assert(NgcFarmDB.hud.showQuality == false and not rows.q0.name:IsShown() and not rows.q5.name:IsShown())
+    assert(rows.kills.name:IsShown() and rows.items.name:IsShown() and rows.coins.name:IsShown() and rows.loot.name:IsShown()
+        and rows.perHour.name:IsShown() and rows.total.name:IsShown())
+    ns.UI:RefreshOptions(); assert(not panel.hudQuality:GetChecked())
+    panel.hudQuality:SetChecked(true); panel.hudQuality.scripts.OnClick(panel.hudQuality)
+    assert(NgcFarmDB.hud.showQuality == true and rows.q0.name:IsShown())
     -- A wrapped line (two rows) pushes the next line down instead of overlapping it.
     local hf = ns.SessionHUD.frame
     ns.SessionHUD:Layout()
-    local xpY, height = hf.xp.point[3], hf.height
-    hf.split.GetStringHeight = function() return 30 end
+    local xpY, killsY, height = hf.xp.point[3], rows.kills.name.point[3], hf.height
+    hf.state.GetStringHeight = function() return 30 end
     ns.SessionHUD:Layout()
-    assert(hf.xp.point[3] < xpY and hf.height > height, 'no overlap after wrapping')
-    hf.split.GetStringHeight = nil
+    assert(hf.xp.point[3] < xpY and rows.kills.name.point[3] < killsY and hf.height > height, 'no overlap after wrapping')
+    hf.state.GetStringHeight = nil
     NgcFarmDB.farmType = nil
 end)
 

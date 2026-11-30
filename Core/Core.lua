@@ -3,7 +3,7 @@ local P = ns.Prices
 local session
 local S = {}
 ns.Session = S
-local cached, cachedSkin, cachedCloth, cachedAt, cachedFee, cachedRealm, cachedSource
+local cached, cachedSkin, cachedCloth, cachedQuality, cachedAt, cachedFee, cachedRealm, cachedSource
 
 function S.Invalidate()
     cached = nil
@@ -382,6 +382,7 @@ function S.GetReport()
         return {active = false, running = false, elapsed = 0, minutes = 0,
             total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, perHour = 0, xp = 0, xpPerHour = 0, paused = false, finished = false,
             coins = 0, items = 0, skinValue = 0, clothValue = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0,
+            itemCount = 0, itemValue = 0, pending = 0, qualities = {},
             passive = false, context = S.Context()}
     end
     local now = GetTime()
@@ -394,6 +395,8 @@ function S.GetReport()
         cached = P.Basket(session.items, 1, fee)
         cachedSkin = next(session.skinItems or {}) ~= nil and P.Basket(session.skinItems, 1, fee) or nil
         cachedCloth = next(session.clothItems or {}) ~= nil and P.Basket(session.clothItems, 1, fee) or nil
+        -- 2.24: the same loot by item quality (the session window's breakdown), from the same quotes.
+        cachedQuality = P.Breakdown and P.Breakdown(session.items, fee) or nil
         cachedAt, cachedFee, cachedRealm, cachedSource = now, fee, realm, source
     end
     local result = {}
@@ -418,6 +421,17 @@ function S.GetReport()
     result.lootValue = cached.total - result.skinValue - result.clothValue
     result.coins = session.copper or 0
     result.total = cached.total + result.coins
+    -- 2.24 (session window): every looted item, Skins and Cloth included (they are parts of it,
+    -- never added again), its pieces and its split by item quality.
+    --   itemValue  = the estimated value of all looted items (Total = coins + itemValue)
+    --   itemCount  = pieces looted (stack quantities, not item ids)
+    --   pending    = pieces whose item data has not loaded yet (no quality, no price so far)
+    --   qualities  = {[quality] = {count, value, unknown}} (see Prices.Breakdown)
+    local b = cachedQuality
+    result.itemValue = cached.total
+    result.itemCount = b and b.count or 0
+    result.pending = b and b.pending or 0
+    result.qualities = b and b.qualities or {}
     result.kills = ns.Tracker and ns.Tracker.SessionKills and ns.Tracker.SessionKills(session) or session.kills or 0
     result.skins = session.skins or 0
     result.killsPerHour = result.kills * 3600 / math.max(elapsed, 1)

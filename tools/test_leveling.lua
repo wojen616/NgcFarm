@@ -231,9 +231,10 @@ test('session window collapses to a bar with the total and a hover card', functi
     f.collapse.scripts.OnClick()
     assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
     assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
-    for _, key in ipairs({'value', 'state', 'total', 'split', 'xp', 'startStop', 'stop', 'reset', 'grip'}) do
+    for _, key in ipairs({'state', 'xp', 'startStop', 'stop', 'reset', 'grip'}) do
         assert(not f[key]:IsShown(), key .. ' hidden in the bar')
     end
+    for key, row in pairs(f.statRows) do assert(not row.name:IsShown() and not row.value:IsShown(), key .. ' row hidden in the bar') end
     for _, h in ipairs(f.hovers) do assert(not h:IsShown(), h.key .. ' hover area hidden in the bar') end
     assert(f.head:IsShown(), 'the header keeps its tooltip in the bar')
     assert(f.brand:IsShown() and f.brand.point[1] == 'TOPLEFT' and f.bar.point[1] == 'TOPLEFT' and f.bar.point[3] < f.brand.point[3],
@@ -274,9 +275,9 @@ test('session window collapses to a bar with the total and a hover card', functi
     f.barHit.scripts.OnLeave(f.barHit)
     -- Collapsed state survives a reload; expanding brings everything back.
     ns.SessionHUD.frame = nil; SlashCmdList.NGCFARM('hud'); f = ns.SessionHUD.frame
-    assert(f.bar:IsShown() and not f.value:IsShown())
+    assert(f.bar:IsShown() and not f.statRows.total.value:IsShown())
     f.collapse.scripts.OnClick()
-    assert(NgcFarmDB.hud.collapsed == false and not f.bar:IsShown() and f.value:IsShown() and f.startStop:IsShown())
+    assert(NgcFarmDB.hud.collapsed == false and not f.bar:IsShown() and f.statRows.total.value:IsShown() and f.startStop:IsShown())
     assert(f.height > 32)
     SlashCmdList.NGCFARM('stop')
 end)
