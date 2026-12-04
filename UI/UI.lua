@@ -1040,6 +1040,14 @@ function UI:CreateOptions()
     check('hudCombat','Hide in combat','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetHideInCombat(self:GetChecked() and true or false) end end,
         {'Hide the session window during combat.'})
+    -- 3.4: one switch per installed module for its icon in the session window (above Total). The
+    -- rows come from the module registry when the page is laid out (UI:LayoutShortcutOptions).
+    heading('MODULE SHORTCUTS')
+    local shortcuts
+    shortcuts=block(function(width) return UI:LayoutShortcutOptions(shortcuts,width) end)
+    shortcuts.rows={}
+    shortcuts.empty=dim(label(shortcuts,'No modules installed.',0,-4,600,12))
+    panel.shortcutBlock=shortcuts
     -- Session automation and warnings (each off unless noted).
     heading('WHILE YOU FARM')
     local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity. Resume when combat starts.',
@@ -1094,6 +1102,55 @@ function UI:CreateOptions()
     root:Hide()
 end
 
+-- Options -> Session -> Module shortcuts (3.4): a switch per installed module (on: its icon is in the
+-- session window). Disabled modules: a dimmed switch marked Disabled, keeping the saved choice.
+-- Hiding an icon never turns the module off. Returns the block's height.
+UI.SHORTCUT_ROW=28
+function UI:LayoutShortcutOptions(b,width)
+    local M,H=ns.Modules,ns.SessionHUD
+    local list=M and M.Shortcuts and M.Shortcuts() or {}
+    for i,e in ipairs(list) do
+        local row=b.rows[i]
+        if not row then
+            row=CreateFrame('Frame',nil,b);row:SetSize(900,UI.SHORTCUT_ROW-4)
+            row.switch=toggle(row,0,-2)
+            row.icon=row:CreateTexture(nil,'ARTWORK');row.icon:SetSize(18,18);row.icon:SetPoint('TOPLEFT',50,-3)
+            row.name=label(row,'',76,-4,200,14)
+            row.desc=label(row,'',UI.OPTION_DESC_X,-5,560,12);row.desc:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+            row.switch:SetScript('OnClick',function(self)
+                self:Paint()
+                if row.entry and H and H.SetShortcutShown then H:SetShortcutShown(row.entry.id,self:GetChecked() and true or false) end
+            end)
+            local function enter(self)
+                local e=row.entry
+                if not e then return end
+                if e.state=='disabled' then tooltip(self,e.label,{'Disabled in the AddOns list. Your choice here is kept.'})
+                else tooltip(self,e.label..' — '..e.action,{'Show this icon above Total in the session window. Hiding it does not turn the module off.'}) end
+            end
+            local function leave() GameTooltip:Hide() end
+            row.switch:SetScript('OnEnter',enter);row.switch:SetScript('OnLeave',leave)
+            row.hover=CreateFrame('Frame',nil,row);row.hover:SetPoint('TOPLEFT',50,-2);row.hover:SetSize(240,20)
+            row.hover:EnableMouse(true);row.hover:SetScript('OnEnter',enter);row.hover:SetScript('OnLeave',leave)
+            if row.hover.SetMouseClickEnabled then pcall(row.hover.SetMouseClickEnabled,row.hover,false) end
+            b.rows[i]=row
+        end
+        row.entry=e
+        local off=e.state=='disabled'
+        row.switch:SetChecked(H and H.ShortcutShown and H.ShortcutShown(e.id) or false)
+        row.switch:SetEnabled(not off);try(row.switch,'SetAlpha',off and .45 or 1)
+        try(row.icon,'SetTexture',e.icon or 'Interface\\Icons\\INV_Misc_QuestionMark');try(row.icon,'SetDesaturated',off);try(row.icon,'SetAlpha',off and .5 or 1)
+        row.name:SetText(e.label..(off and '  |cff8a8a8e(Disabled)|r' or ''))
+        if off then row.name:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3]) else row.name:SetTextColor(THEME.text[1],THEME.text[2],THEME.text[3]) end
+        row.desc:SetText(off and 'Disabled' or (e.action..(e.state=='loadable' and ' (loads on the first click)' or '')))
+        if width>=UI.OPTION_WIDE then place(row.desc,UI.OPTION_DESC_X,5) else place(row.desc,290,5) end
+        place(row,0,(i-1)*UI.SHORTCUT_ROW);row:Show()
+    end
+    for i=#list+1,#b.rows do b.rows[i]:Hide();b.rows[i].entry=nil end
+    if #list==0 then b.empty:Show();return 22+UI.OPTION_ROW_GAP end
+    b.empty:Hide()
+    return #list*UI.SHORTCUT_ROW+UI.OPTION_ROW_GAP
+end
+
 -- Options sub-page (remembered).
 function UI:ShowOptionsPage(key)
     if not panel.optionPages or not panel.optionPages[key] then key='prices' end
@@ -1145,6 +1202,8 @@ function UI:RefreshOptions()
     if not panel.fee:HasFocus() then panel.fee:SetText(tostring(math.floor((NgcFarmDB.fee or .05)*100+.5))) end
     if panel.areaYards and not panel.areaYards:HasFocus() and ns.MapOverlay then panel.areaYards:SetText(tostring(ns.MapOverlay.Radius())) end
     local H=ns.SessionHUD
+    -- Installed modules are read again each time this page is refreshed (Module shortcuts).
+    if ns.Modules and ns.Modules.Invalidate then ns.Modules.Invalidate() end
     if H and panel.hudFont then
         local font,opacity=H.FontSize(),math.floor(H.Opacity()*100+.5)
         panel.hudFont:SetValueQuiet(font);panel.hudFontValue:SetText(font..' pt')
