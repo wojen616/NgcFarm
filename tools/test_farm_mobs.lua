@@ -352,26 +352,23 @@ test('a kill with your pet counts; a mob killed only by another player (or a gua
     assert(guard ~= nil)
 end)
 
-test('continuing: earlier mobs stay without new kills, new sightings add nothing, removed mobs are not brought back', function()
+test('continuing: earlier mobs stay without new kills, new sightings add nothing, a removed mob killed again comes back with new kills only', function()
     local Rec = ns.Recorder
     local farm = savedTwo()
     assert(Rec.RemoveNPC(farm, WOLF), 'the wolf taken out on the Farms page')
-    assert(farm.killCount == 100 and #farm.npcs == 1)
+    assert(farm.killCount == 100 and #farm.npcs == 1 and farm.coins == 900)
     startRecording(1)
     killOf(FRAY); killOf(FRAY)
     killOf(WOLF); killOf(WOLF); killOf(WOLF)                -- the removed mob killed again
     see(APE); see(BEAR, {target = true})
     local draft = stop()
-    assert(draft and draft.continues == 1 and draft.killCount == 2, 'the session adds its Frayfeather kills only: ' .. tostring(draft and draft.killCount))
-    assert(not keys(draft.npcs)[WOLF] and not keys(draft.seen)[APE] and not keys(draft.seen)[BEAR])
-    local t = ns.SessionHUD.SummaryTexts(draft)
-    for _, r in ipairs(t.mobRows) do assert(not find(r.text, NAMES[WOLF]) and not find(r.text, NAMES[APE]), r.text) end
+    assert(draft and draft.continues == 1 and draft.killCount == 5, 'the session has its own kills: ' .. tostring(draft and draft.killCount))
+    assert(keys(draft.npcs)[WOLF] == 3 and not keys(draft.seen)[APE] and not keys(draft.seen)[BEAR])
     ns.SessionHUD:SummaryChoice(true)
     farm = Rec.Get(1)
-    assert(farm.killCount == 102 and #farm.npcs == 1 and farm.npcs[1].count == 102, 'merged: ' .. farm.killCount)
-    for _, p in ipairs(farm.spawns) do assert(p.id == FRAY, 'no point of ' .. tostring(p.name)) end
-    -- Restore brings the wolf back with everything: its 5 saved kills and the 3 of this session.
-    assert(Rec.RestoreNPC(farm, WOLF) and keys(farm.npcs)[WOLF] == 8 and farm.killCount == 110, 'restored: ' .. farm.killCount)
+    assert(farm.killCount == 105 and keys(farm.npcs)[FRAY] == 102 and keys(farm.npcs)[WOLF] == 3, 'merged: ' .. farm.killCount)
+    assert(farm.coins == 900 + 5 * 12 and farm.removedMobs == nil, 'the old wolf coins do not come back: ' .. farm.coins)
+    for _, p in ipairs(farm.spawns) do assert(p.id == FRAY or p.id == WOLF, 'no point of ' .. tostring(p.name)) end
 end)
 
 test('continuing without killing every saved mob keeps them; a session with no qualifying kill changes nothing', function()
@@ -499,6 +496,238 @@ test('group: a mob you fought with your group counts once; one a group member fo
     death(APE, 'unfought')                                   -- a group member's fight you were not in
     grouped = false
     assert(#Rec.Current().kills == 1 and K.Count(FRAY) == 1 and K.Count(APE) == 0, 'once, and only the fought one')
+end)
+
+-- ---------------------------------------------------------------- 3.2: removing a mob deletes its contribution
+local function dump(v, depth)
+    depth = depth or 0
+    if type(v) ~= 'table' then return type(v) == 'string' and string.format('%q', v) or tostring(v) end
+    local ks = {}
+    for k in pairs(v) do ks[#ks + 1] = k end
+    table.sort(ks, function(a, b) if type(a) ~= type(b) then return type(a) < type(b) end return a < b end)
+    local out = {}
+    for _, k in ipairs(ks) do out[#out + 1] = tostring(k) .. '=' .. dump(v[k], depth + 1) end
+    return '{' .. table.concat(out, ',') .. '}'
+end
+local ITEM, ONLY_WOLF, WOLF_SKIN, BOAR_ONLY, CHEST, ODD = 2589, 3300, 8169, 769, 4234, 2770
+-- Hippogryphs (190 kills) and wolves (20), by source: the shared cloth (Frayfeather 5, wolf 8), an item
+-- only the wolf dropped, the wolf's Skinning, a chest of a session with only Frayfeathers, and a
+-- session with both mobs whose XP and one item have no source. 769 was removed from the list by hand.
+local function savedMixed()
+    local farm = {id = 1, name = 'Mixed', zone = 'Feralas', map = 0, uiMap = 1444, started = 1795280000, created = 1795280000,
+        killCount = 210, kills = {{id = FRAY, name = NAMES[FRAY], x = -9000, y = 100}, {id = WOLF, name = NAMES[WOLF], x = -9100, y = 100}},
+        npcs = {{id = FRAY, name = NAMES[FRAY], count = 190}, {id = WOLF, name = NAMES[WOLF], count = 20}},
+        seen = {{id = FRAY, name = NAMES[FRAY], count = 30}, {id = WOLF, name = NAMES[WOLF], count = 7}}, sightingCount = 37,
+        spawns = {{id = FRAY, name = NAMES[FRAY], x = -9000, y = 100, kills = 190}, {id = WOLF, name = NAMES[WOLF], x = -9100, y = 100, kills = 15},
+            {id = WOLF, name = NAMES[WOLF], x = -9200, y = 100, kills = 5}},
+        seconds = 3600, walked = 100, excluded = {[BOAR_ONLY] = 1795280001},
+        mobLoot = {[FRAY] = {items = {[ITEM] = 5, [BOAR_ONLY] = 20}, coins = 900}, [WOLF] = {items = {[ITEM] = 8, [ONLY_WOLF] = 2, [WOLF_SKIN] = 4}, coins = 300}},
+        pool = {{npcs = {[FRAY] = true}, items = {[CHEST] = 3}, coins = 50, xp = 0}, {npcs = {[FRAY] = true, [WOLF] = true}, items = {[ODD] = 1}, coins = 0, xp = 500}},
+        drop = {v = 1, since = 1795280000, kills = {[FRAY] = 190, [WOLF] = 20},
+            loot = {obs = {[FRAY] = 90, [WOLF] = 20}, empty = {[FRAY] = 10, [WOLF] = 4}, hits = {[FRAY] = {[ITEM] = {5, 5}, [BOAR_ONLY] = {18, 20}}, [WOLF] = {[ITEM] = {6, 8}, [ONLY_WOLF] = {2, 2}}}},
+            skin = {obs = {[WOLF] = 10}, hits = {[WOLF] = {[WOLF_SKIN] = {4, 4}}}}, loose = {[CHEST] = 3, [ODD] = 1}, group = 0, hidden = 0},
+        mergedSessions = {'S1795280000-1'}, schema = 7}
+    ns.Recorder.Recompute(farm)
+    local other = {id = 2, name = 'Wolves elsewhere', zone = 'Elwynn Forest', map = 0, seconds = 600, killCount = 9, kills = {},
+        npcs = {{id = WOLF, name = NAMES[WOLF], count = 9}}, seen = {}, spawns = {}, sightingCount = 0, walked = 0,
+        mobLoot = {[WOLF] = {items = {[ITEM] = 2}, coins = 40}}, pool = {}, items = {[ITEM] = 2}, coins = 40, xp = 0,
+        drop = {v = 1, kills = {[WOLF] = 9}, loot = {obs = {[WOLF] = 9}, empty = {}, hits = {[WOLF] = {[ITEM] = {2, 2}}}}, skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0},
+        schema = 7}
+    NgcFarmDB.customFarms = {farm, other}; NgcFarmDB.customSchema = ns.Recorder.SCHEMA; NgcFarmDB.customNextID = 3
+    NgcFarmCharDB.kills = {v = 1, since = 1, npc = {[WOLF] = 500, [FRAY] = 900}, recent = {}}
+    return farm, other
+end
+
+test('removing a mob of a mixed farm: only its kills, loot, coins, points and observations go; the others, K and other farms stay', function()
+    local Rec, K = ns.Recorder, ns.Kills
+    login()
+    local farm, other = savedMixed()
+    local otherBefore, kBefore = dump(other), dump(NgcFarmCharDB.kills)
+    assert(farm.items[ITEM] == 13 and farm.coins == 1250 and farm.xp == 500, 'sums before: ' .. tostring(farm.items[ITEM]))
+    local shared = Rec.MyDrop(farm, ITEM)
+    assert(shared.hits == 11 and shared.obs == 110 and shared.text == '10.0% (11/110)', shared.text)
+    assert(Rec.MyDrop(farm, WOLF_SKIN).section == 'skin' and Rec.MyDrop(farm, WOLF_SKIN).text == '40.0% (4/10)')
+    local before = Rec.Evaluate(farm, {fee = .05})
+    assert(before.grade.key == 'gold' and before.routeKills == 210)
+    local toasts0 = #toasts
+    assert(Rec.RemoveMob(1, WOLF))
+    -- Kills, points, sightings, observations.
+    assert(farm.killCount == 190 and #farm.npcs == 1 and farm.npcs[1].id == FRAY and #farm.kills == 1)
+    for _, p in ipairs(farm.spawns) do assert(p.id == FRAY, 'a wolf point is left') end
+    assert(#farm.seen == 1 and farm.sightingCount == 30 and farm.seconds == 3600, 'time is never taken off')
+    assert(farm.drop.kills[WOLF] == nil and farm.drop.loot.obs[WOLF] == nil and farm.drop.loot.hits[WOLF] == nil and farm.drop.skin.obs[WOLF] == nil)
+    -- Loot by source: the shared item keeps the Frayfeathers' 5 (not 13, not 0); the wolf's own items go.
+    assert(farm.items[ITEM] == 5 and farm.items[ONLY_WOLF] == nil and farm.items[WOLF_SKIN] == nil and farm.items[BOAR_ONLY] == 20)
+    assert(farm.items[CHEST] == 3 and farm.items[ODD] == nil, 'a session with only Frayfeathers keeps its chest; a mixed one is set aside')
+    assert(farm.coins == 950 and farm.xp == 0 and farm.uncertain.items[ODD] == 1 and farm.uncertain.xp == 500)
+    assert(farm.drop.loose[CHEST] == 3 and farm.drop.loose[ODD] == nil)
+    assert(farm.excluded[BOAR_ONLY], 'the item removed by hand stays removed')
+    -- My drop: numerator and denominator of the mobs left only.
+    local mine = Rec.MyDrop(farm, ITEM)
+    assert(mine.hits == 5 and mine.obs == 90 and mine.text == '5.6% (5/90)' and mine.perNpc == nil, mine.text)
+    assert(Rec.MyDrop(farm, WOLF_SKIN).text == '—' and Rec.MyDrop(farm, ONLY_WOLF).text == '—')
+    -- Every view from the same sums.
+    local row = Rec.Evaluate(farm, {fee = .05})
+    assert(row.coins == 950 and row.total == row.coins + row.lootValue and math.abs(row.perHour - row.total) < 1e-6, 'coins, loot, total, gold/h')
+    assert(row.killsPerHour == 190 and row.grade.key == 'silver' and #row.members == 1 and row.spawnCount == 1, 'kills/h, sample, mobs, map points')
+    assert(row.lootValue < before.lootValue and row.total < before.total)
+    assert(#toasts == toasts0, 'no sample notice from a removal')
+    -- Nothing to bring it back; the mob is not blocked; others untouched.
+    assert(farm.removedMobs == nil and farm.formerMobs[WOLF] == NAMES[WOLF])
+    assert(dump(other) == otherBefore, 'the other farm with the same mob is not changed')
+    assert(dump(NgcFarmCharDB.kills) == kBefore and K.Count(WOLF) == 500 and K.Count(FRAY) == 900, 'K counts identical')
+    assert(not Rec.RemoveMob(1, WOLF), 'already gone')
+end)
+
+test('a removed mob killed again in the next session comes back with only the new kills and loot; reload and merging again add nothing', function()
+    local Rec, K = ns.Recorder, ns.Kills
+    login()
+    local farm = savedMixed()
+    assert(Rec.RemoveMob(1, WOLF))
+    startRecording(1)
+    killOf(FRAY)
+    for _ = 1, 3 do killOf(WOLF, {{ITEM, 1}}) end
+    see(WOLF)
+    Rec:Tick(600)
+    local draft = stop()
+    assert(draft and keys(draft.npcs)[WOLF] == 3 and draft.killCount == 4, 'the session has its own wolf kills: ' .. tostring(draft and draft.killCount))
+    local copy = {}
+    for k, v in pairs(draft) do copy[k] = v end
+    ns.SessionHUD:SummaryChoice(true)
+    farm = Rec.Get(1)
+    assert(keys(farm.npcs)[WOLF] == 3 and farm.killCount == 194, 'back with 3 kills, not 23: ' .. farm.killCount)
+    assert(farm.items[ITEM] == 8 and farm.items[ONLY_WOLF] == nil and farm.items[WOLF_SKIN] == nil, 'only the new loot: ' .. tostring(farm.items[ITEM]))
+    assert(farm.drop.loot.obs[WOLF] == 3 and farm.drop.loot.hits[WOLF][ITEM][1] == 3 and farm.drop.kills[WOLF] == 3 and farm.drop.skin.obs[WOLF] == nil)
+    local mine = Rec.MyDrop(farm, ITEM)
+    assert(mine.obs == 94 and mine.hits == 8, 'drop chance from the new observations only: ' .. mine.text)
+    assert(farm.formerMobs == nil, 'on the farm again')
+    assert(K.Count(WOLF) == 503, 'K counts every kill')
+    local snapshot = dump(farm)
+    -- Merging the same session again, or a /reload, adds nothing (session ids).
+    local again, how = Rec.CommitChanges(copy)
+    assert(how == 'already' and dump(Rec.Get(1)) == snapshot, 'merged once')
+    reload()
+    assert(dump(Rec.Get(1)) == snapshot, 'a reload rebuilds nothing')
+    -- Seen only (nameplates), never killed: it does not come back.
+    assert(Rec.RemoveMob(1, WOLF))
+    startRecording(1)
+    see(WOLF); see(WOLF, {target = true}); killOf(FRAY)
+    local seenOnly = stop()
+    assert(not keys(seenOnly.npcs)[WOLF] and not keys(seenOnly.seen)[WOLF])
+    ns.SessionHUD:SummaryChoice(true)
+    assert(not keys(Rec.Get(1).npcs)[WOLF] and Rec.Get(1).killCount == 192)
+    assert(again ~= nil)
+end)
+
+test('active farm: a removed mob is followed again and comes back with its new kills; removal waits while the farm is recorded', function()
+    local Rec, S, UI = ns.Recorder, ns.Session, nil
+    local farm = savedTwo()
+    login()
+    assert(Rec.RemoveMob(1, WOLF) and farm.coins == 900)
+    assert(S.ActivateFarm({key = 'c1', name = farm.name, npcs = {FRAY}}))
+    -- While its session runs (or a session of it waits in the save window) nothing is removed.
+    local ok, why = Rec.RemoveMob(1, FRAY)
+    assert(ok == false and why == Rec.REMOVE_BUSY and keys(Rec.Get(1).npcs)[FRAY] == 100, 'blocked while active')
+    assert(not Rec.RemoveNPC(Rec.Get(1), FRAY), 'the lower layer refuses as well')
+    killOf(WOLF); killOf(APE)
+    S.Finish()
+    farm = Rec.Get(1)
+    assert(keys(farm.npcs)[WOLF] == 1 and farm.killCount == 101 and farm.coins == 912, 'the wolf is back with one kill: ' .. farm.killCount)
+    assert(not keys(farm.npcs)[APE])
+    startRecording(1)
+    assert(not Rec.RemoveMob(1, WOLF), 'blocked while the farm is continued')
+    killOf(FRAY)
+    stop()
+    assert(NgcFarmDB.recordDraft and not Rec.RemoveMob(1, WOLF), 'blocked while its session waits to be saved')
+    ns.SessionHUD:SummaryChoice(true)
+    assert(Rec.RemoveMob(1, WOLF) and not keys(Rec.Get(1).npcs)[WOLF], 'allowed again')
+    assert(UI == nil)
+end)
+
+test('removing the last mob leaves an empty farm that can be continued later', function()
+    local Rec = ns.Recorder
+    local farm = savedTwo()
+    login()
+    assert(Rec.RemoveMob(1, WOLF) and Rec.RemoveMob(1, FRAY))
+    farm = Rec.Get(1)
+    assert(farm and #farm.npcs == 0 and farm.killCount == 0 and next(farm.items) == nil and farm.coins == 0 and farm.seconds == 3600)
+    assert(#farm.spawns == 0 and farm.drop.loot.obs[FRAY] == nil and #Rec.List() == 1, 'the farm is kept')
+    local row = Rec.Evaluate(farm, {fee = .05})
+    assert(row.total == 0 and row.killsPerHour == 0 and row.grade.key == 'poor' and #row.members == 0 and row.goldPerHour == 0)
+    assert(Rec.MyDrop(farm, 769).text == '—')
+    startRecording(1)
+    killOf(FRAY, {{769, 1}})
+    stop()
+    ns.SessionHUD:SummaryChoice(true)
+    farm = Rec.Get(1)
+    assert(farm.killCount == 1 and keys(farm.npcs)[FRAY] == 1 and farm.items[769] == 1 and farm.seconds >= 3600, 'continued: ' .. farm.killCount)
+end)
+
+test('loot read at LOOT_READY (auto loot empties the window before LOOT_OPENED): its source is known, counted once', function()
+    local Rec, S = ns.Recorder, ns.Session
+    startRecording()
+    local g = death(FRAY, 'yours')
+    local slots = {{item = ITEM, n = 2, from = {g}}, {coins = 75, from = {g}}}
+    function GetNumLootItems() return #slots end
+    function GetLootSlotLink(i) return slots[i].item and ('|cffffffff|Hitem:' .. slots[i].item .. '::::::::60:::::|h[x]|h|r') or nil end
+    function GetLootSlotType(i) return slots[i].coins and 2 or 1 end
+    function GetLootSlotInfo(i) return nil, slots[i].coins and (slots[i].coins .. ' Copper') or 'x', slots[i].n end
+    function GetLootSourceInfo(i) return g, slots[i].coins or slots[i].n end
+    events('LOOT_READY')
+    function GetNumLootItems() return 0 end                  -- auto loot took everything
+    function GetLootSourceInfo() return nil end
+    events('LOOT_OPENED')
+    coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |cffffffff|Hitem:' .. ITEM .. '::::::::60:::::|h[x]|h|rx2.')
+    coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot 75 Copper')
+    events('LOOT_CLOSED')
+    assert(#Rec.Current().kills == 1 and (S.Current().skins or 0) == 0, 'one kill, no Skinning window')
+    local draft = stop()
+    assert(draft.mobLoot[FRAY].items[ITEM] == 2 and draft.mobLoot[FRAY].coins == 75, 'attributed to the corpse')
+    assert(draft.drop.loot.obs[FRAY] == 1 and draft.drop.loot.hits[FRAY][ITEM][1] == 1 and next(draft.pool) == nil, 'no loot without a source')
+    assert(draft.items[ITEM] == 2 and draft.coins == 75)
+end)
+
+test('3.1 data: removed mobs and their Restore data migrate once; unclear loot is set aside, never subtracted again', function()
+    local Rec = ns.Recorder
+    -- Shaped like a real 3.1 farm: one mob left, four taken out (Restore entries; one estimated by kills).
+    local SHORE, HUNTER, SCREAMER = 2368, 2369, 2370
+    local farm = {id = 10, name = 'Daggerspine', zone = 'Hillsbrad Foothills', map = 0, seconds = 6016, killCount = 293, sessions = 7,
+        kills = {{id = SHORE, name = 'Shorestalker', x = 1, y = 1}}, npcs = {{id = SHORE, name = 'Shorestalker', count = 293}},
+        seen = {{id = SHORE, name = 'Shorestalker', count = 293}}, sightingCount = 293, spawns = {{id = SHORE, name = 'Shorestalker', x = 1, y = 1, kills = 293}},
+        items = {[17057] = 102.3, [6308] = 21.07, [3770] = 12.74}, coins = 44060, xp = 0,
+        mobLoot = {[SHORE] = {items = {[17057] = 17, [6308] = 11, [3770] = 1}, coins = 49}},
+        drop = {v = 1, kills = {[SHORE] = 293}, loot = {obs = {[SHORE] = 230}, empty = {[SHORE] = 157}, hits = {[SHORE] = {[17057] = {17, 17}, [6308] = {8, 11}, [3770] = {1, 1}}}},
+            skin = {obs = {}, hits = {}}, loose = {[17057] = 98, [3770] = 12}, group = 0, hidden = 0},
+        removedMobs = {{key = HUNTER, name = 'Shorehunter', killCount = 17, kills = {}, items = {[17057] = 5}, mobLoot = {items = {[17057] = 5}, coins = 0}},
+            {key = SCREAMER, name = 'Screamer', killCount = 6, kills = {}, items = {[17057] = 1.66}, coins = 730}},
+        excluded = {[3770] = 1795000000}, mergedSessions = {'S1-1'}, schema = 6}
+    local single = {id = 6, name = 'Frayfeather', seconds = 2271, killCount = 52, kills = {}, npcs = {{id = 5300, name = 'Frayfeather', count = 52}},
+        items = {[4589] = 3, [5500] = 1}, coins = 120, xp = 0, mobLoot = {[5300] = {items = {[4589] = 3}, coins = 20}}, schema = 6}
+    NgcFarmDB.customFarms = {single, farm}; NgcFarmDB.customSchema = 6
+    NgcFarmCharDB.kills = {v = 1, since = 1, npc = {[HUNTER] = 71, [SCREAMER] = 28, [SHORE] = 300}, recent = {}}
+    local kBefore = dump(NgcFarmCharDB.kills)
+    Rec.List()                                                  -- loads and migrates
+    assert(NgcFarmDB.customSchema == 7 and farm.schema == 7 and single.schema == 7)
+    -- Only what was recorded per corpse of the mob left is counted; the rest may be the removed mobs'.
+    assert(farm.items[17057] == 17 and farm.items[6308] == 11 and farm.items[3770] == 1 and farm.coins == 49, 'exact pieces: ' .. tostring(farm.items[17057]))
+    for _, n in pairs(farm.items) do assert(n % 1 == 0, 'no estimated pieces left') end
+    assert(math.abs(farm.uncertain.items[17057] - 85.3) < 1e-6 and math.abs(farm.uncertain.items[6308] - 10.07) < 1e-6 and farm.uncertain.coins == 44011)
+    assert(farm.uncertain.reason == 'migration' and next(farm.pool) == nil and farm.drop.loose[17057] == nil)
+    assert(farm.removedMobs == nil and farm.formerMobs[HUNTER] == 'Shorehunter' and farm.formerMobs[SCREAMER] == 'Screamer', 'no Restore data, not blocked')
+    assert(farm.killCount == 293 and farm.seconds == 6016 and farm.drop.loot.obs[SHORE] == 230 and farm.excluded[3770], 'kills, time, observations, exclusions kept')
+    -- A farm that never lost a mob keeps all of its loot.
+    assert(single.items[4589] == 3 and single.items[5500] == 1 and single.coins == 120 and single.uncertain == nil and #single.pool == 1)
+    assert(dump(NgcFarmCharDB.kills) == kBefore, 'K counts untouched')
+    -- Twice: nothing is subtracted again (even if the schema numbers were lost).
+    local once = dump(NgcFarmDB.customFarms)
+    assert(Rec.MigrateLedger(farm) == nil and Rec.MigrateLedger(single) == nil)
+    NgcFarmDB.customSchema = 6; farm.schema = 6; single.schema = 6
+    Rec.List()
+    farm.schema, single.schema = 7, 7
+    assert(dump(NgcFarmDB.customFarms) == once, 'idempotent')
+    -- The UI says what is not counted.
+    local u = Rec.UncertainOf(farm)
+    assert(u and u.coins == 44011 and u.pieces > 95)
 end)
 
 local failed = 0

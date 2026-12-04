@@ -680,16 +680,15 @@ test('removing mobs and items before saving: kills and loot recalculated, time k
     local source = draft.fromPassive
     d.save.scripts.OnClick()
     local farm = Rec.List()[1]
-    assert(farm.killCount == 5 and farm.excluded[769] and farm.seconds == 600 and farm.removedMobs[1].key == 525)
-    assert(Rec.RemovedMobs(farm)[1].name and Rec.RemovedMobs(farm)[1].kills == 3, 'the removed mob is listed with its kills')
+    assert(farm.killCount == 5 and farm.excluded[769] and farm.seconds == 600 and farm.removedMobs == nil)
+    assert(farm.items[2318] == nil and farm.items[769] == 5 and farm.mobLoot[525] == nil, 'the removed mob\'s loot is not on the farm')
     local g = P.Find(S.PassiveSession(), source.segment)
     assert(P.Kills(g) == 8 and g.mobLoot[525].items[2318] == 6, 'the passive data are not changed')
     assert(S.GetReport().kills == 8 and ns.Kills.Count(525) == 3, 'session totals and K counts kept')
-    -- Later in the farm's details: removing a mob there changes only that farm.
+    -- Later in the farm's details: removing a mob there changes only that farm (3.2: no Restore).
     assert(Rec.RemoveNPC(farm, 113) and farm.killCount == 0 and P.Kills(g) == 8)
-    -- Restore (3.0): the same numbers come back, for each mob.
-    assert(Rec.RestoreNPC(farm, 525) and farm.killCount == 3 and farm.items[2318] == 6 and farm.drop.loot.obs[525] == 3)
-    assert(Rec.RestoreNPC(farm, 113) and farm.killCount == 8 and farm.items[769] == 5 and farm.removedMobs == nil)
+    assert(#farm.npcs == 0 and next(farm.items) == nil and (farm.coins or 0) == 0 and farm.seconds == 600, 'an empty farm, its time kept')
+    assert(Rec.Get(farm.id) == farm, 'the farm itself is not deleted')
     assert(ns.Kills.Count(525) == 3 and ns.Kills.Count(113) == 5, 'K counts never touched')
 
 end)

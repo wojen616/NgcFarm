@@ -35,7 +35,7 @@ Built for **WoW Forever** (Classic-era world).
 - Per farm: kills per mob, map points, every item with its pieces and value, coins, gold/h, kills/h and a **sample grade** (Bronze, Silver, Gold) from your own kills and time.
 - **My drop**: sources with the item / sources you observed. Skinning is counted apart, never as a corpse drop.
 - Mob portraits and item icons open their **Wowhead Forever** link.
-- Sort your farms by gold/hour or name. Rename, remove and restore mobs, remove items, export and import farms as a text code.
+- Sort your farms by gold/hour or name. Rename, remove mobs, remove items, export and import farms as a text code.
 
 **Live session**
 - Movable, scalable session window: Kills, Items, Coins, Loot (by quality), Gold / h, Total, XP/h and time to level.

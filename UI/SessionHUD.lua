@@ -1415,11 +1415,12 @@ function HUD.SummaryTexts(farm)
     t.note = (row.missing > 0 and '* Some items have no price; they count as 0.' or 'Values use your current AH price source.')
         .. '  My drop: your own observed sources, not the official rate.'
         .. (t.scope and ('\n' .. t.scope) or '')
-        .. (farm.removedNPCs and #farm.removedNPCs > 0 and ('\nRemoved: ' .. table.concat(farm.removedNPCs, ', ') .. ' (their share of loot, coins and XP too).') or '')
         .. ((function()
-            local list = {}
-            for _, m in ipairs(R.RemovedMobs and R.RemovedMobs(farm) or {}) do list[#list + 1] = m.name end
-            return #list > 0 and ('\nRemoved mobs: ' .. table.concat(list, ', ') .. ' (with their kills, loot, coins and XP; Restore on the Farms page).') or ''
+            local u = R.UncertainOf and R.UncertainOf(farm)
+            if not u then return '' end
+            return string.format('\nNot counted: %s of unknown source (they may be a removed mob\'s).',
+                (u.pieces > 0 and (count(u.pieces) .. ' items') or '') .. (u.pieces > 0 and u.coins > 0 and ', ' or '') .. (u.coins > 0 and (money(u.coins) .. ' coins') or '')
+                .. ((u.pieces > 0 or u.coins > 0) and '' or (u.xp .. ' XP')))
         end)())
         .. ((row.excludedCount or 0) > 0 and base and '\nRemoved items are stored with Save changes; Discard keeps the saved list.' or '')
     if passive then
@@ -1621,7 +1622,7 @@ local function mobRow(d, i)
     r.remove:SetScript('OnClick', function(self) HUD:SummaryRemove(self.key) end)
     r.remove:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove this mob')
-        GameTooltip:AddLine('Takes its kills, spawn points, loot observations and its loot, coins and share of XP out of this farm. The time stays.', 1, 1, 1, true)
+        GameTooltip:AddLine('Deletes its kills, spawn points, loot observations and its loot and coins from this session. Loot of unknown source is set aside. The time stays.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)

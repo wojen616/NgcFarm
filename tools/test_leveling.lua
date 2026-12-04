@@ -409,13 +409,17 @@ test('an unsaved recording summary comes back after a reload', function()
     local d = ns.SessionHUD.summary
     assert(d and d:IsShown() and d.name:GetText() == 'Kobold Vermin')
     assert(d.loot:GetText():find('—', 1, true), 'no loot: a dash')
-    -- X on a mob row takes it out before saving (kills, spawns, its share of coins and XP).
+    -- X on a mob row deletes it from the draft before saving. 3.2: its kills and spawns go; the coins
+    -- have no source (no loot per corpse) and the wolf was killed in this session, so they are set
+    -- aside as uncertain - never split by kills, never left to the boar.
     local wolfRow
     for _, r in ipairs(d.mobRows) do if r:IsShown() and r.remove.key == 525 then wolfRow = r end end
     assert(wolfRow, 'the wolf has a row')
     wolfRow.remove.scripts.OnClick(wolfRow.remove)
-    assert(#NgcFarmDB.recordDraft.kills == 2 and NgcFarmDB.recordDraft.coins == 80, 'coins by kills: ' .. NgcFarmDB.recordDraft.coins)
-    assert(d.note:GetText():find('Removed mobs: Mangy Wolf', 1, true), d.note:GetText())
+    local draft = NgcFarmDB.recordDraft
+    assert(#draft.kills == 2 and draft.coins == 0 and draft.uncertain.coins == 120, 'coins set aside: ' .. tostring(draft.coins))
+    assert(draft.removedMobs == nil and not d.note:GetText():find('Restore', 1, true), d.note:GetText())
+    assert(d.note:GetText():find('Not counted:', 1, true), d.note:GetText())
     for _, r in ipairs(d.mobRows) do assert(not (r:IsShown() and r.remove.key == 525), 'wolf row gone') end
     d.name:SetText('')                                    -- an empty name keeps the default
     d.save.scripts.OnClick()
@@ -424,10 +428,12 @@ test('an unsaved recording summary comes back after a reload', function()
     assert(#farm.npcs == 1 and #farm.spawns == 1, 'saved without the wolf')
 end)
 
-test('removing a mob: exact loot per corpse, else its observed pieces, else by kills - never a drop table; Restore', function()
+test('removing a mob: exact loot per corpse, observed pieces of older data, loot of unknown source set aside - never by kills', function()
     local R = ns.Recorder
     assert(ns.Routes == nil and ns.Recommendations == nil and ns.Spots == nil and ns.RouteData == nil, '3.0: no generator, no drop tables')
-    -- An old farm without loot per corpse or observations: the wolf's share by kills (1 of 4).
+    assert(R.RestoreNPC == nil and R.RemovedMobs == nil, '3.2: no Restore')
+    -- An old farm without loot per corpse or observations: nothing can be told apart, so all of its
+    -- loot, coins and XP are set aside (not 3/4 of them kept by a share of kills).
     local farm = {kills = {{id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'},
             {id = 525, name = 'Mangy Wolf'}},
         npcs = {{id = 113, name = 'Stonetusk Boar', count = 3}, {id = 525, name = 'Mangy Wolf', count = 1}},
@@ -435,25 +441,24 @@ test('removing a mob: exact loot per corpse, else its observed pieces, else by k
         spawns = {{id = 113, name = 'Stonetusk Boar'}, {id = 525, name = 'Mangy Wolf'}},
         items = {[2318] = 10, [9999] = 4}, coins = 400, xp = 800, seconds = 600}
     assert(R.RemoveNPC(farm, 525))
-    assert(farm.items[2318] == 7.5 and farm.items[9999] == 3, 'by kills: ' .. tostring(farm.items[2318]))
-    assert(farm.coins == 300 and farm.xp == 600 and #farm.kills == 3 and #farm.npcs == 1 and #farm.seen == 0 and #farm.spawns == 1)
-    assert(farm.sightingCount == 0 and farm.removedMobs[1].key == 525 and farm.removedMobs[1].name == 'Mangy Wolf')
+    assert(next(farm.items) == nil and farm.coins == 0 and farm.xp == 0, 'nothing kept by kills: ' .. tostring(farm.items[2318]))
+    assert(farm.uncertain.items[2318] == 10 and farm.uncertain.items[9999] == 4 and farm.uncertain.coins == 400 and farm.uncertain.xp == 800)
+    assert(#farm.kills == 3 and #farm.npcs == 1 and #farm.seen == 0 and #farm.spawns == 1 and farm.sightingCount == 0 and farm.seconds == 600)
+    assert(farm.removedMobs == nil and farm.formerMobs[525] == 'Mangy Wolf', 'no Restore data, only that it was on the farm')
     assert(not R.RemoveNPC(farm, 525), 'already gone')
-    -- Restore: exactly what was taken out comes back.
-    assert(R.RestoreNPC(farm, 525) and farm.items[2318] == 10 and farm.items[9999] == 4 and farm.coins == 400 and farm.xp == 800)
-    assert(#farm.kills == 4 and #farm.npcs == 2 and #farm.seen == 1 and #farm.spawns == 2 and farm.sightingCount == 2 and farm.removedMobs == nil)
-    assert(not R.RestoreNPC(farm, 525), 'nothing left to restore')
-    assert(R.RemoveNPC(farm, 525))
-    -- With loot observations of its corpses: exactly the pieces its observed corpses had.
+    local u = R.UncertainOf(farm)
+    assert(u.pieces == 14 and u.coins == 400 and u.xp == 800 and u.kinds == 2)
+    -- With loot observations of its corpses (older data, no loot per corpse): exactly the pieces its
+    -- observed corpses had are its own.
     local observed = {kills = {{id = 113, name = 'Boar'}, {id = 525, name = 'Wolf'}}, killCount = 2,
         npcs = {{id = 113, name = 'Boar', count = 1}, {id = 525, name = 'Wolf', count = 1}}, items = {[2318] = 5}, coins = 0, xp = 0, seconds = 60,
         drop = {v = 1, kills = {[113] = 1, [525] = 1}, loot = {obs = {[113] = 1, [525] = 1}, empty = {}, hits = {[113] = {[2318] = {1, 1}}, [525] = {[2318] = {1, 4}}}},
             skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}}
     assert(R.RemoveNPC(observed, 525) and observed.items[2318] == 1 and observed.killCount == 1 and observed.drop.loot.obs[525] == nil)
-    assert(R.RestoreNPC(observed, 525) and observed.items[2318] == 5 and observed.killCount == 2 and observed.drop.loot.hits[525][2318][2] == 4)
+    assert(observed.uncertain == nil, 'nothing uncertain: every piece had a source')
 
     local row = R.Evaluate((function() farm.id = 1; farm.name = 'x'; return farm end)(), {fee = .05})
-    assert(row.routeKills == 3 and #row.members == 1, 'the estimate is recalculated without it')
+    assert(row.routeKills == 3 and #row.members == 1 and row.total == 0, 'the estimate is recalculated without it')
     -- Loot recorded per corpse: removing a mob takes exactly what it dropped.
     local rec = {lootNpc = {}, mobLoot = {}}
     local function from(guid, npc, item, n, coins)
@@ -465,11 +470,12 @@ test('removing a mob: exact loot per corpse, else its observed pieces, else by k
     assert(mob[113].items[2318] == 3 and mob[113].coins == 30 and mob[525].items[2318] == 3 and mob[525].items[5469] == 1)
     local exact = {kills = {{id = 113, name = 'Stonetusk Boar'}, {id = 113, name = 'Stonetusk Boar'}, {id = 525, name = 'Mangy Wolf'}},
         npcs = {{id = 113, name = 'Stonetusk Boar', count = 2}, {id = 525, name = 'Mangy Wolf', count = 1}},
-        items = {[2318] = 6, [5469] = 1}, coins = 50, xp = 300, seconds = 600, mobLoot = mob}
+        items = {[2318] = 6, [5469] = 1}, coins = 30, xp = 300, seconds = 600, mobLoot = mob}
     assert(R.RemoveNPC(exact, 525))
-    assert(exact.items[2318] == 3 and exact.items[5469] == nil and exact.coins == 50 and exact.xp == 200, 'exact loot removed')
+    assert(exact.items[2318] == 3 and exact.items[5469] == nil and exact.coins == 30, 'exact loot removed, the boar\'s stays')
+    assert(exact.xp == 0 and exact.uncertain.xp == 300, 'XP is never per mob: set aside, not split')
     assert(exact.mobLoot[525] == nil and exact.mobLoot[113])
-    assert(R.RemoveNPC(exact, 113) and exact.items[2318] == nil and exact.coins == 20)
+    assert(R.RemoveNPC(exact, 113) and next(exact.items) == nil and exact.coins == 0 and #exact.npcs == 0 and (exact.killCount or 0) == 0)
 end)
 
 test('session window shows bags, crowding and auto-pause', function()

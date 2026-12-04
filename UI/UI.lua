@@ -157,7 +157,7 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
             cell.piecesHover=hoverFrame(cell);place(cell.piecesHover,210,4);cell.piecesHover:SetSize(76,22)
             cell.piecesHover:SetScript('OnEnter',function(self)
                 UI.tooltipCell=nil
-                tooltip(self,'Pieces',{'Estimated: part of a removed mob\'s loot was taken out by its share of kills.'})
+                tooltip(self,'Pieces',{'Not a whole number: an older version estimated part of this count.'})
             end)
             -- Red X = remove the item from this farm's list for good (own tooltip and click).
             cell.remove=button(cell,'|cffff4d4dX|r',612,-6,20,function(self)
@@ -1177,8 +1177,34 @@ function UI:RefreshOptions()
 end
 
 -- Mobs of a farm: a portrait (left-click: Wowhead Forever link), name and kills (saved, and this
--- session while it is continued); X takes a mob out with everything it brought in; mobs taken out
--- are listed below with Restore (the same numbers back).
+-- session while it is continued); X (after a confirmation) deletes what the mob brought into this
+-- farm. 3.2: there is no Restore and no row for a removed mob; it comes back only with new kills.
+UI.REMOVE_MOB_TEXT='Remove this NPC and its recorded loot from this farm?'
+UI.REMOVE_MOB_NOTE='Global kill counts will remain unchanged.'
+function UI.RemoveMobNow(farmID,key)
+    local ok,why=ns.Recorder.RemoveMob(farmID,key)
+    if not ok and why and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: '..why) end
+    UI:Refresh()
+    return ok
+end
+-- X on a mob: a short confirmation first (refused at once while the farm is being recorded).
+function UI.ConfirmRemoveMob(farmID,key,name)
+    local R=ns.Recorder
+    local can,why=R.CanRemove(farmID)
+    if not can then
+        if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r: '..why) end
+        return false
+    end
+    if type(StaticPopupDialogs)~='table' or type(StaticPopup_Show)~='function' then return false end
+    StaticPopupDialogs.NGCFARM_REMOVE_MOB=StaticPopupDialogs.NGCFARM_REMOVE_MOB or {
+        text='%s', button1='Remove', button2=CANCEL or 'Cancel', timeout=0, whileDead=true, hideOnEscape=true, showAlert=true,
+        OnAccept=function(_,data) if type(data)=='table' then UI.RemoveMobNow(data.farmID,data.key) end end,
+    }
+    local text=(name and ('|cffececec'..tostring(name)..'|r\n\n') or '')..UI.REMOVE_MOB_TEXT..'\n'..UI.REMOVE_MOB_NOTE
+    local dialog=StaticPopup_Show('NGCFARM_REMOVE_MOB',text,nil,{farmID=farmID,key=key})
+    if dialog and type(dialog)=='table' then dialog.data={farmID=farmID,key=key} end
+    return true
+end
 UI.MOB_ROW_H,UI.PORTRAIT=46,38
 function UI:FillMembers(row,y)
     local group=panel.members
@@ -1187,10 +1213,8 @@ function UI:FillMembers(row,y)
     local f=row.custom
     local names={}
     for _,member in ipairs(row.members or {}) do names[member.name or '?']=(names[member.name or '?'] or 0)+1 end
-    local removed=ns.Recorder.RemovedMobs and ns.Recorder.RemovedMobs(f) or {}
     local list={}
     for _,m in ipairs(row.members or {}) do list[#list+1]=m end
-    for _,m in ipairs(removed) do list[#list+1]={removed=true,key=m.key,name=m.name,kills=m.kills} end
     for i,member in ipairs(list) do
         local b=group.rows[i]
         if not b then
@@ -1199,39 +1223,23 @@ function UI:FillMembers(row,y)
             b.title=label(b,'',50,-6,296,14);try(b.title,'SetWordWrap',false);try(b.title,'SetMaxLines',1)
             b.value=label(b,'',354,-6,250,14);b.value:SetJustifyH('RIGHT')
             b.info=label(b,'',50,-26,560,12);b.info:SetTextColor(.58,.58,.6);try(b.info,'SetWordWrap',false)
-            -- X takes the mob out of this farm (Restore brings it back).
+            -- X deletes the mob's data from this farm (after a confirmation).
             b.remove=button(b,'X',614,-5,20,function(self)
-                local farm=self.farmID and ns.Recorder.Get(self.farmID)
-                if farm and ns.Recorder.RemoveNPC(farm,self.key) then UI:Refresh() end
+                if self.farmID and self.key~=nil then UI.ConfirmRemoveMob(self.farmID,self.key,self.name) end
             end)
             b.remove:SetHeight(20);b.remove:Hide()
-            b.remove:SetScript('OnEnter',function(self) tooltip(self,'Remove this mob',{'Takes its kills, spawn points, loot observations and what it brought in out of this farm. Restore brings them back. Your K counts and other farms do not change.'}) end)
+            b.remove:SetScript('OnEnter',function(self) tooltip(self,'Remove this mob',{'Deletes its kills, loot, coins and map points from this farm.','A new kill in a later session adds it again (new numbers only).','Your K counts and other farms do not change.'}) end)
             b.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
-            b.restore=button(b,'Restore',548,-5,86,function(self)
-                local farm=self.farmID and ns.Recorder.Get(self.farmID)
-                if farm and ns.Recorder.RestoreNPC(farm,self.key) then UI:Refresh() end
-            end)
-            b.restore:SetHeight(20);b.restore:Hide()
-            b.restore:SetScript('OnEnter',function(self) tooltip(self,'Restore',{'Puts the mob back with exactly what was taken out: kills, loot, coins, XP and observations.'}) end)
-            b.restore:SetScript('OnLeave',function() GameTooltip:Hide() end)
             group.rows[i]=b
         end
         b:Show();place(b,0,offset)
-        if member.removed then
-            b.spot=nil
-            ns.Media.SetNPC(b.portrait,type(member.key)=='number' and member.key or nil,member.name,true)
-            b.title:SetText('|cff8f8f94'..tostring(member.name)..'  (removed)|r')
-            b.value:SetText('|cff8f8f94'..(member.kills or 0)..' kills taken out|r');b.value:SetWidth(180);place(b.value,354,6)
-            b.info:SetText('Not on this farm now. Restore puts it back with its numbers.')
-            b.remove:Hide();b.restore:Show();b.restore.farmID=f.id;b.restore.key=member.key
-        else
+        do
             b.spot=member.spot or {id=member.id,name=member.name}
             ns.Media.SetNPC(b.portrait,member.id,b.spot.name)
             -- Two mobs with one name (different NPC ids) stay apart: the id is shown.
             local twin=(names[member.name or '?'] or 0)>1 and type(member.id)=='number' and member.id>0
             b.title:SetText(tostring(b.spot.name)..(twin and ('  |cff8f8f94#'..member.id..'|r') or ''))
-            b.restore:Hide()
-            b.remove:Show();b.remove.farmID=f.id;b.remove.key=member.id and member.id~=0 and member.id or member.name
+            b.remove:Show();b.remove.farmID=f.id;b.remove.key=member.id and member.id~=0 and member.id or member.name;b.remove.name=b.spot.name
             b.value:SetWidth(250);place(b.value,354,6)
             -- My kills of this NPC (saved); while continuing this farm: saved + this session.
             local live=ns.Recorder.SessionKillsOf(f.id,b.remove.key)
@@ -1244,7 +1252,7 @@ function UI:FillMembers(row,y)
     end
     for i=#list+1,#group.rows do
         local r=group.rows[i]
-        r:Hide();r.spot=nil;r.remove.key=nil;r.restore.key=nil;ns.Media.Clear(r.portrait)
+        r:Hide();r.spot=nil;r.remove.key=nil;r.remove.name=nil;ns.Media.Clear(r.portrait)
     end
     group:SetHeight(offset)
     return y+offset+14
@@ -1324,7 +1332,15 @@ function UI:CustomDetails(row)
     local detailY=y
     local lines={(f.zone or '?')..'   •   recorded '..stamp(f.started or 0)..'   •   '..duration(f.seconds)..' h',
         string.format('%d NPC types   •   %d kills   •   %d mobs seen',#row.members,row.routeKills,row.seenCount or 0)}
-    if f.removedNPCs and #f.removedNPCs>0 then lines[#lines+1]='Removed earlier (cannot be restored): '..table.concat(f.removedNPCs,', ') end
+    if #row.members==0 then lines[#lines+1]='|cffd9a06bNo mobs on this farm now.|r Continue recording here to add new kills.' end
+    local unsure=ns.Recorder.UncertainOf and ns.Recorder.UncertainOf(f)
+    if unsure then
+        local parts={}
+        if unsure.pieces>0 then parts[#parts+1]=string.format('%s item%s',thousands(unsure.pieces),unsure.pieces==1 and '' or 's') end
+        if unsure.coins>0 then parts[#parts+1]=money(unsure.coins)..' coins' end
+        if unsure.xp>0 then parts[#parts+1]=thousands(unsure.xp)..' XP' end
+        lines[#lines+1]='|cff8f8f94Not counted: '..table.concat(parts,', ')..' of unknown source, from sessions with a removed mob.|r'
+    end
     if type(f.legacy)=='table' and f.legacy.source=='import' then
         lines[#lines+1]=string.format('|cffffc470Imported numbers (not yours, not used): %d kills, %d min.|r',f.legacy.killCount or 0,math.floor((f.legacy.seconds or 0)/60))
     elseif type(f.legacy)=='table' and f.legacy.source=='observed' then
@@ -1365,7 +1381,7 @@ function UI:CustomDetails(row)
     if row.missing>0 then warnings[#warnings+1]='No price for '..row.missing..' item'..(row.missing==1 and '' or 's')..': the values are incomplete (*).' end
     if row.stale>0 then warnings[#warnings+1]='Outdated AH price for '..row.stale..' item'..(row.stale==1 and '' or 's')..'.' end
     if #warnings>0 then panel.warnings:Show();y=flow(panel.warnings,table.concat(warnings,'\n'),0,y)+10 end
-    if #row.members>0 or #(ns.Recorder.RemovedMobs(f))>0 then y=self:FillMembers(row,y) end
+    if #row.members>0 then y=self:FillMembers(row,y) else panel.members:Hide() end
     panel.split:Show()
     local split='Collected: Coins '..money(row.coins)..'  •  Loot '..money(row.lootValue)..mark..'  •  Total '..money(row.total)..mark
     y=flow(panel.split,split,0,y)+16
