@@ -156,7 +156,11 @@ function K.CheckDeath(unit)
     deadPlates[unit] = true
     if verdict ~= 'yours' then return false end
     local guid = call(UnitGUID, unit)
-    return K.Credit(guid, K.NPCID(guid))
+    local npc = K.NPCID(guid)
+    local new = K.Credit(guid, npc)
+    -- 3.3: the loot log checks a moment later whether this corpse has nothing to loot (LootLog.lua).
+    if new and ns.LootLog and ns.LootLog.Died then ns.LootLog.Died(guid, npc) end
+    return new
 end
 function K.ResetPlate(unit) deadPlates[unit] = nil end
 

@@ -116,7 +116,7 @@ local function auctionatorMarket(id)
     if not number(price) then return nil, 'no-market-price' end
     local days = type(api.GetAuctionAgeByItemID) == 'function' and safe(api.GetAuctionAgeByItemID, CALLER, id) or nil
     if not number(days, true) then days = nil end
-    return price, {source = 'Auctionator', realm = P.RealmKey(), field = 'last scan', days = days,
+    return price, {source = 'Auctionator', provider = 'auctionator', realm = P.RealmKey(), field = 'last scan', days = days,
         age = days and days * 86400 or nil, stale = days == nil or days >= 2}
 end
 
@@ -133,7 +133,7 @@ local function tsmMarket(id)
     local price = safe(api.GetCustomPriceValue, key, 'i:' .. id)
     if not number(price) then return nil, 'no-market-price' end
     local age = tsmAge(key)
-    return price, {source = 'TradeSkillMaster (' .. P.TSM_PRICE_NAMES[key] .. ')', realm = P.RealmKey(), field = key,
+    return price, {provider = 'tsm', source = 'TradeSkillMaster (' .. P.TSM_PRICE_NAMES[key] .. ')', realm = P.RealmKey(), field = key,
         age = age, stale = age == nil or age > 172800}
 end
 
@@ -152,7 +152,7 @@ local function blackthornesMarket(id)
     if not row then return nil, 'no-market-price' end
     local now = safe(time)
     local age = now and type(row.seen) == 'number' and math.max(0, now - row.seen) or nil
-    return row.value, {source = source, realm = key, field = row.field, seen = row.seen,
+    return row.value, {source = source, provider = 'blackthornes', realm = key, field = row.field, seen = row.seen,
         age = age, stale = not age or age > 172800, quantity = row.quantity, scans = row.scans}
 end
 

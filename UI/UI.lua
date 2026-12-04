@@ -648,7 +648,7 @@ end
 
 -- Sidebar (3.0.2): Farms / History / Settings, then Modules. Farms is one navigation button: the farm
 -- list is a page of its own, so the number of saved farms never changes the sidebar.
-UI.MODULES_Y=-226
+UI.MODULES_Y=-260
 function UI:LayoutSidebar()
     if not panel or not panel.side then return end
     local side=panel.side
@@ -732,8 +732,8 @@ function UI:PaintSidebar()
     end
 end
 
-UI.TAB_NAMES={farming='Farms',history='History',options='Settings'}
-UI.TAB_TITLES={farming='Farms',history='Session History',options='Settings'}
+UI.TAB_NAMES={farming='Farms',toploot='Top loot',history='History',options='Settings'}
+UI.TAB_TITLES={farming='Farms',toploot='Top loot',history='Session History',options='Settings'}
 function UI.TabText(key, active)
     return (active and '|cffd9a06b' or '|cffd0d0d0') .. UI.TAB_NAMES[key] .. '|r'
 end
@@ -741,7 +741,8 @@ function UI:SelectTab(name)
     if not panel then return end
     local moduleID = type(name) == 'string' and name:match('^module:(.+)$')
     local module = moduleID and ns.Modules and ns.Modules.Get(moduleID)
-    panel.tab = module and name or (name == 'history' or name == 'options') and name or 'farming'
+    panel.tab = module and name or (name == 'history' or name == 'options' or (name == 'toploot' and ns.TopLootUI)) and name or 'farming'
+    if panel.tab == 'toploot' then ns.TopLootUI.Create(panel);ns.TopLootUI.Show() elseif ns.TopLootUI then ns.TopLootUI.Hide() end
     if panel.tab == 'history' then panel.history:Show() else panel.history:Hide() end
     if panel.tab == 'options' then panel.options:Show() else panel.options:Hide() end
     for id, page in pairs(panel.modulePages or {}) do
@@ -1543,6 +1544,7 @@ function UI:Refresh()
     UI.dirty=false
     if panel.tab=='history' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshHistory();return end
     if panel.tab=='options' then panel.dataStatus:SetText(self:DataStatusText());self:RefreshOptions();return end
+    if panel.tab=='toploot' then panel.dataStatus:SetText(self:DataStatusText());if ns.TopLootUI then ns.TopLootUI.Refresh() end;return end
     if panel.tab:find('^module:') then return end                 -- a module page is open
     panel.dataStatus:SetText(self:DataStatusText())
     local R=ns.Recorder
@@ -1747,8 +1749,10 @@ function UI:CreatePanel()
     panel.tabs={}
     -- Farms is one button: its page lists your farms (the sidebar never grows with them).
     panel.tabs.farming=navButton(side,'Farms',-104,function() panel.view,panel.mode='farms','list';UI:SelectTab('farming') end)
-    panel.tabs.history=navButton(side,'History',-138,function() UI:SelectTab('history') end)
-    panel.tabs.options=navButton(side,'Settings',-172,function() UI:SelectTab('options') end)
+    -- 3.3: Top loot (UI/TopLootPage.lua), the items worth farming from your own loot log.
+    panel.tabs.toploot=navButton(side,'Top loot',-138,function() UI:SelectTab('toploot') end)
+    panel.tabs.history=navButton(side,'History',-172,function() UI:SelectTab('history') end)
+    panel.tabs.options=navButton(side,'Settings',-206,function() UI:SelectTab('options') end)
     local function section(text,y) local l=label(side,text,24,y,190,13);l:SetTextColor(gold[1],gold[2],gold[3]);return l end
     -- Modules: separate addons that add a page here (Modules.lua, NgcFarmAPI).
     panel.moduleTitle=section('Modules',UI.MODULES_Y)
@@ -2067,6 +2071,7 @@ function UI:CreatePanel()
     panel:SetScript('OnHide',function()
         UI.tooltipCell=nil;GameTooltip:Hide()
         if panel.sortMenu then panel.sortMenu:Hide() end
+        if ns.TopLootUI and ns.TopLootUI.Page() then ns.TopLootUI.Page().zoneMenu:Hide();ns.TopLootUI.Page().farmMenu:Hide() end
         if ns.Media and ns.Media.popup then ns.Media.popup:Hide() end
     end)
     panel:Hide()
@@ -2128,6 +2133,7 @@ events:SetScript('OnUpdate',function(_,dt)
     -- Event bursts (item data, skill updates) refresh at most every 3 s; otherwise once a minute.
     if not ((UI.dirty and sinceRefresh>=3) or sinceRefresh>=60) then return end
     if (panel.customName and panel.customName.edit and panel.customName.edit:HasFocus()) or (panel.search and panel.search:HasFocus()) then return end
+    if ns.TopLootUI and ns.TopLootUI.HasFocus() then return end
     sinceRefresh=0
     UI:Refresh()
 end)

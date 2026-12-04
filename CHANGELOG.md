@@ -1,5 +1,39 @@
 # NgcFarm changelog
 
+## 3.3.0 — Top loot (2026-12-04)
+- **Top loot page** (sidebar, under Farms): the items worth farming now, from your own loot and the
+  current AH prices. A ranking of items (top 10), not of mobs or wealth; coins are never in it.
+- **Loot log** (`NgcFarmDB.lootLog`, account-wide, new): every loot window of your own kills, per NPC
+  id and zone, each corpse once by its GUID (read at LOOT_READY and LOOT_OPENED, a second read adds
+  nothing, recent GUIDs survive a /reload); corpses opened in a group, loot without a readable corpse,
+  Pick Pocket and objects are not observations; a kill of yours with nothing to loot (checked like
+  the recordings) is an observation with no items, and looting it later turns it into a normal one.
+  Skinning windows are a sample of their own. Coins are not kept. Farms never read or write it, so a
+  kill saved in several farms counts once and removing a mob from a farm changes nothing in it. The
+  log starts empty: older kills have no per-corpse record (K counts and farm drop data are not used).
+- **Numbers:** pieces per kill (a stack counts whole) and drop chance (corpses with the item) from the
+  same corpses and zone scope; Value / 100 kills = pieces per kill x 100 x AH price of one piece; the
+  item's value and best source is its best mob only. A mob needs 20+ looted kills (Skinning: skinned
+  corpses) in the scope; *Min. kills* raises it, never below 20. Ties keep a stable order.
+- **Sort:** Value / 100 kills (default) or AH price. **Filters:** zone (All, Current, any zone in the
+  log; numbers are kept per zone, so a zone shows only what you looted there; current zone unknown:
+  all zones, said in the header) and search by item name.
+- **Rows:** place, icon (item tooltip, click: Wowhead Forever link), name, AH price, change, value /
+  100 kills, best source, star, +/-. The row click opens up to 5 sources (portrait with its link, NPC,
+  where you looted it, kills, pieces, per kill, value / 100, Open farm - a menu when several saved farms
+  have the mob; no farm is ever made); the next rows move down. Icon, star and portrait have their own
+  clicks. Short tooltips on the price, change, value, sources, kills and per kill.
+- **Prices:** NgcFarm's price source and fallback order (Prices.Market), one piece, before the AH cut;
+  the header shows the source and the data age. No price: "—", not ranked, never a vendor price; a
+  starred item stays in Favorites. **Price history** (`NgcFarmDB.topLoot.prices`): a new point only
+  when the item's price differs from its last one, per context (provider, field, realm), at most 6;
+  the change is against the previous distinct price of the same context, "—" when there is none.
+- **Favorites:** the star pins an item (saved), no limit, kept when it leaves the ranking or has no
+  price, with the same sources.
+- The ranking is rebuilt only when the log, prices or filters change (pairs cached by the log revision
+  and filters; prices applied on top); never per frame.
+- Not tested in the game client.
+
 ## 3.2.0 — removing a mob deletes its data; loot by source (2026-12-04)
 - **X on a mob deletes its contribution to that farm** (after "Remove this NPC and its recorded loot
   from this farm? / Global kill counts will remain unchanged."): its kills (count and positions), map
