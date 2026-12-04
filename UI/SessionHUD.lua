@@ -466,8 +466,6 @@ function HUD:Layout()
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
         try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
         local top = 9 + math.max(f.sizes.brand, 14) + 7
-        try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
-        local h = math.floor(top + f.sizes.bar + 10 + .5)
         -- With TTL the bar is wide enough for a typical total beside TTL's widest text (font size
         -- only); a longer total uses a shorter text (FitBar), never a smaller font.
         local width, slot = HUD.BAR_WIDTH, HUD.BAR_WIDTH - 20
@@ -475,6 +473,12 @@ function HUD:Layout()
             local reserve = f.ttlReserve or 72
             width = math.max(HUD.BAR_WIDTH, math.ceil(10 + (f.barLeftMin or 186) + HUD.TTL_GAP + reserve + 10))
             slot = width - 20 - HUD.TTL_GAP - reserve
+        end
+        -- 3.4: the module shortcuts between the title row and the total (nothing when none is shown).
+        top = self:LayoutShortcuts(top - 2, width) + 2
+        try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
+        local h = math.floor(top + f.sizes.bar + 10 + .5)
+        if f.ttlOn then
             try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPRIGHT', -10, -top)
             self:SetTTLText(ttl)
             f.ttl:Show(); f.ttlHit:Show()
@@ -505,6 +509,7 @@ function HUD:Layout()
     put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); f.rule:SetSize(width, 1); y = y + 7 end
     put('context', 4); put('state', 7)
+    y = self:LayoutShortcuts(y, width)
     y = self:LayoutStats(y, width) + 3
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
@@ -528,6 +533,130 @@ function HUD:AnchorHeader(y)
     for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.collapse, 54}, {f.rec, 78}}) do
         if b[1] then try(b[1], 'ClearAllPoints'); b[1]:SetPoint('TOPRIGHT', -b[2], -y) end
     end
+end
+
+-- ---------------------------------------------------------------- module shortcuts (3.4)
+-- One small icon per installed module above Total in every layout (the full window: above the
+-- statistics, under the mode lines), from the module registry (ns.Modules.Shortcuts): a new
+-- module brings its own icon, nothing here knows one by name. Shown: modules that can be used now
+-- (loaded, or load on demand: the click loads it). Disabled or uninstalled: no icon. Each icon can
+-- be hidden in Options -> Session (NgcFarmDB.hud.shortcuts[id] = false); the choice is kept by id,
+-- also while the module is disabled or uninstalled, and hiding one never turns a module off.
+-- Icons wrap to the next row when the window is too narrow; with none shown the row and its gap go.
+HUD.SHORTCUT_GAP, HUD.SHORTCUT_ROW_GAP = 6, 4
+function HUD.ShortcutSize() return math.max(18, math.min(30, HUD.FontSize() + 9)) end
+function HUD.ShortcutShown(id)
+    local list = settings().shortcuts
+    return not (type(list) == 'table' and list[id] == false)
+end
+function HUD:SetShortcutShown(id, on)
+    local saved = settings()
+    if type(saved.shortcuts) ~= 'table' then saved.shortcuts = {} end
+    if on then saved.shortcuts[id] = nil else saved.shortcuts[id] = false end
+    self:ShortcutsChanged()
+end
+-- The icons the window shows now, in the registry's order.
+function HUD.VisibleShortcuts()
+    local out = {}
+    local M = ns.Modules
+    if not (M and M.Shortcuts) then return out end
+    for _, e in ipairs(M.Shortcuts()) do
+        if (e.state == 'ready' or e.state == 'loadable') and HUD.ShortcutShown(e.id) then out[#out + 1] = e end
+    end
+    return out
+end
+-- The registry or a preference changed: lay out again (the window size follows).
+function HUD:ShortcutsChanged()
+    if self.frame then self:Layout() end
+end
+
+function HUD:ShortcutButton(i)
+    local f = self.frame
+    local b = f.shortcuts[i]
+    if b then return b end
+    b = CreateFrame('Button', nil, f, 'BackdropTemplate')
+    skin(b, {.13, .13, .14, 1}, {.27, .27, .29, 1})
+    try(b, 'RegisterForClicks', 'LeftButtonUp')
+    if type(b.CreateTexture) == 'function' then
+        local pic = b:CreateTexture(nil, 'ARTWORK'); pic:SetPoint('TOPLEFT', 1, -1); pic:SetPoint('BOTTOMRIGHT', -1, 1)
+        try(pic, 'SetTexCoord', .04, .96, .04, .96)
+        b.icon = pic
+        try(b, 'SetHighlightTexture', WHITE)
+        local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .1) end
+    end
+    b:SetScript('OnClick', function(self) if self.entry then HUD:ShortcutClick(self.entry.id) end end)
+    b:SetScript('OnEnter', function(self)
+        self.hovered = true
+        try(self, 'SetBackdropBorderColor', .85, .63, .42, 1)
+        if self.entry then HUD:ShortcutTooltip(self, self.entry) end
+    end)
+    b:SetScript('OnLeave', function(self)
+        self.hovered = false
+        try(self, 'SetBackdropBorderColor', .27, .27, .29, 1)
+        GameTooltip:Hide()
+    end)
+    f.shortcuts[i] = b
+    -- Faded out (Show on mouseover): no clicks, like the rest of the window.
+    f.mouseRegions = f.mouseRegions or {f}
+    f.mouseRegions[#f.mouseRegions + 1] = b
+    if f.mouseTaken == false then try(b, 'EnableMouse', false) end
+    return b
+end
+
+-- Places the icons from y (the distance from the top) across width; returns the y below the row
+-- and its gap, or y itself when no icon is shown.
+function HUD:LayoutShortcuts(y, width)
+    local f = self.frame
+    if not f or not f.shortcuts then return y end
+    local list = HUD.VisibleShortcuts()
+    for i = #list + 1, #f.shortcuts do
+        local b = f.shortcuts[i]
+        if b.hovered then b.hovered = false; GameTooltip:Hide() end
+        b.entry = nil; b:Hide()
+    end
+    f.shortcutRows = 0
+    if #list == 0 then return y end
+    local size, gap = HUD.ShortcutSize(), HUD.SHORTCUT_GAP
+    local perRow = math.max(1, math.floor((width - 20 + gap) / (size + gap)))
+    local rows = math.ceil(#list / perRow)
+    for i, e in ipairs(list) do
+        local b = self:ShortcutButton(i)
+        local col, row = (i - 1) % perRow, math.floor((i - 1) / perRow)
+        b.entry = e
+        b:SetSize(size, size)
+        try(b, 'ClearAllPoints'); b:SetPoint('TOPLEFT', 10 + col * (size + gap), -(y + row * (size + HUD.SHORTCUT_ROW_GAP)))
+        if b.icon then
+            try(b.icon, 'SetTexture', e.icon or 'Interface\\Icons\\INV_Misc_QuestionMark')
+            try(b.icon, 'SetDesaturated', e.state == 'loadable')
+            try(b.icon, 'SetAlpha', e.state == 'loadable' and .8 or 1)
+        end
+        b:Show()
+        if b.hovered then self:ShortcutTooltip(b, e) end
+    end
+    f.shortcutRows = rows
+    return y + rows * size + (rows - 1) * HUD.SHORTCUT_ROW_GAP + 7
+end
+
+-- "Mailer — Open mailer", then the module's own line (its context) when it has one.
+function HUD:ShortcutTooltip(owner, e)
+    local lines = {}
+    if e.state == 'loadable' then lines[#lines + 1] = 'Loads the module on the first click.' end
+    if e.Hint then
+        local ok, text = pcall(e.Hint)
+        if ok and type(text) == 'string' and text ~= '' then lines[#lines + 1] = text end
+    end
+    HUD.Tip(owner, e.label .. ' — ' .. e.action, lines)
+end
+-- Opens the module's window through its public interface (loading it first when it loads on
+-- demand). Nothing else: no mail is sent, no item deleted. A module that cannot open now says why
+-- in one short chat line instead of an error.
+function HUD:ShortcutClick(id)
+    GameTooltip:Hide()
+    local M = ns.Modules
+    if not (M and M.OpenShortcut) then return end
+    local ok, msg = M.OpenShortcut(id)
+    if not ok and msg and M.Say then M.Say(msg) end
+    self:Layout()
 end
 
 -- ---------------------------------------------------------------- vertical collapsed layout (2.23)
@@ -563,6 +692,8 @@ function HUD:LayoutVertical(ttl)
     -- Row 2: the header buttons, same order and conditions as ever.
     self:AnchorHeader(y)
     y = y + 18 + 8
+    -- 3.4: the module shortcuts, above Total (no row and no gap when none is shown).
+    y = self:LayoutShortcuts(y - 2, width) + 2
     local top = y
     local function row(line)
         try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y); line:SetWidth(width - 20)
@@ -1261,6 +1392,7 @@ function HUD:Create()
     f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}
     for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
     for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
+    f.shortcuts = {}            -- 3.4: module shortcut buttons (HUD:LayoutShortcuts), added to mouseRegions
     self:PaintEye()
     self:MeasureBar()
     self:Layout()
@@ -1268,6 +1400,8 @@ function HUD:Create()
     -- every frame while logging out or reloading, and that must not count.
     f:SetScript('OnShow', function(self)
         self.elapsedUpdate = 0
+        -- Installed modules are read again when the window opens (not while it is shown).
+        if ns.Modules and ns.Modules.Invalidate then ns.Modules.Invalidate(); HUD:Layout() end
         HUD:MarkRecContext()
         HUD:Refresh()
         self:SetScript('OnUpdate', function(frame, dt)

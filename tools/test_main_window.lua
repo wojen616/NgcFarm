@@ -16,6 +16,7 @@ end
 local function fresh()
     ns = {}; clock = 1000; messages = {}; SlashCmdList = {}
     NgcFarmDB, NgcFarmCharDB, Auctionator, TSM_API = nil, nil, nil, nil   -- every test starts from a fresh install
+    C_AddOns = nil
     function time() return 1795284500 end
     function GetTime() return clock end
     function GetRealmName() return 'CAMWOW EU5 Realm 6 PvP' end
@@ -943,7 +944,7 @@ test('modules: registered addons get a sidebar button below your farms and their
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
     function date(_, t) return 'D' .. t end
     local API = NgcFarmAPI
-    assert(API and API.VERSION == 2 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
+    assert(API and API.VERSION >= 2 and API.UI and API.UI.button and API.UI.THEME, 'global API with the NgcFarm look')
     savedFarm({name = 'One'}); savedFarm({name = 'Two'})
     ns.UI:Toggle()
     local panel = ns.UI.panel
@@ -987,6 +988,52 @@ test('modules: registered addons get a sidebar button below your farms and their
     assert(API.ItemValue(2589, 20) == 600 and fees[1] == .1)
     assert(API.ItemValue(1234, 1) == nil, 'no price: nil, not 0')
     ns.Prices.Quote = quote
+end)
+
+test('options: Module shortcuts lists installed modules, a switch each; disabled ones dimmed and kept', function()
+    local list = {
+        {name = 'NgcFarm_Mailer', meta = {['X-NgcFarm-Module'] = 'mailer', ['X-NgcFarm-Name'] = 'Mailer', ['X-NgcFarm-Action'] = 'Open mailer'}, loaded = true},
+        {name = 'NgcDestroyer', meta = {['X-NgcFarm-Module'] = 'destroyer', ['X-NgcFarm-Name'] = 'Destroyer', ['X-NgcFarm-Action'] = 'Open bag cleanup'}, enabled = false},
+        {name = 'NgcFinances', meta = {['X-NgcFarm-Module'] = 'finances', ['X-NgcFarm-Name'] = 'Finances', ['X-NgcFarm-Action'] = 'Open account finances'}, lod = true},
+    }
+    local function get(n) for i, a in ipairs(list) do if a.name == n or i == n then return a end end end
+    C_AddOns = {GetNumAddOns = function() return #list end,
+        GetAddOnInfo = function(i) local a = get(i); return a.name, a.name, '', a.enabled ~= false, a.enabled == false and 'DISABLED' or nil end,
+        GetAddOnMetadata = function(n, k) local a = get(n); return a and a.meta[k] end,
+        IsAddOnLoaded = function(n) return get(n).loaded or false end,
+        IsAddOnLoadOnDemand = function(n) return get(n).lod or false end,
+        GetAddOnEnableState = function(n) return get(n).enabled == false and 0 or 2 end}
+    assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('Modules.lua'), '@Modules.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    assert(loadchunk(read('SessionHUD.lua'), '@SessionHUD.lua'))('NgcFarm', ns)
+    function date(_, t) return 'D' .. t end
+    NgcFarmAPI.RegisterModule({id = 'mailer', name = 'Mailer', Build = function() end, shortcut = {label = 'Mailer', action = 'Open mailer'}})
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick(); ns.UI:ShowOptionsPage('session'); ns.UI:RefreshOptions()
+    local rows = panel.shortcutBlock.rows
+    assert(#rows == 3 and not panel.shortcutBlock.empty:IsShown(), 'one row per installed module')
+    local function row(label) for _, r in ipairs(rows) do if r.shown and r.entry and r.entry.label == label then return r end end end
+    local m, d, f = row('Mailer'), row('Destroyer'), row('Finances')
+    assert(m and d and f, 'all three')
+    assert(m.switch:GetChecked() and m.switch.enabledState == true and m.desc:GetText() == 'Open mailer', 'on by default')
+    assert(f.switch:GetChecked() and f.desc:GetText():find('loads on the first click', 1, true), 'load on demand is listed as installed')
+    assert(d.switch.enabledState == false and d.name:GetText():find('Disabled', 1, true) and d.desc:GetText() == 'Disabled', 'disabled: dimmed, marked')
+    -- Turning one off hides its icon only; the module stays registered.
+    m.switch:SetChecked(false); m.switch.scripts.OnClick(m.switch)
+    assert(NgcFarmDB.hud.shortcuts.mailer == false and ns.Modules.Get('mailer'))
+    ns.UI:RefreshOptions()
+    assert(not row('Mailer').switch:GetChecked(), 'kept after a refresh')
+    -- The disabled module keeps a choice made before.
+    NgcFarmDB.hud.shortcuts.destroyer = false; ns.UI:RefreshOptions()
+    assert(not row('Destroyer').switch:GetChecked())
+    -- Uninstalled from the list: only what is registered now is listed; nothing at all: one line.
+    list = {}; ns.UI:RefreshOptions()
+    assert(row('Mailer') and not row('Destroyer') and not row('Finances') and not panel.shortcutBlock.empty:IsShown())
+    ns.Modules.list, ns.Modules.byId = {}, {}; ns.Modules.Changed(); ns.UI:RefreshOptions()
+    assert(panel.shortcutBlock.empty:IsShown() and not row('Mailer'), 'empty note')
+    C_AddOns = nil
 end)
 
 test('main window shows the age of the AH data (no drop or spawn database line) and toggles the map', function()

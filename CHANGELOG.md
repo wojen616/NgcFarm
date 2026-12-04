@@ -1,5 +1,34 @@
 # NgcFarm changelog
 
+## 3.4.0 — Module shortcuts in the session window (2026-12-04)
+- **Module shortcuts**: a row of small icons (each module's own logo) above Total in every layout of
+  the session window: under the header buttons in the collapsed bar (horizontal and vertical), above
+  the statistics in the full window. A click opens the module's window through its public interface
+  only (Mailer: its window at a mailbox, its page elsewhere; Destroyer: its page; Finances: its
+  window) - it never sends mail, deletes items or starts anything. Tooltip: "Mailer — Open mailer",
+  "Destroyer — Open bag cleanup", "Finances — Open account finances", plus the module's context line.
+  A module that cannot open now says why in one chat line instead of an error.
+- **From the module registry**: `NgcFarmAPI.RegisterModule` takes an optional `shortcut` table
+  (`label`, `action`, `icon`, `Open`, `Hint`; `false` for none); a module without it gets one that
+  opens its page. API version 3. Nothing in the session window knows a module by name.
+- **Availability** from the client's addon list (`C_AddOns`, WoW Forever): a module addon declares
+  `## X-NgcFarm-Module: <id>` (plus optional `X-NgcFarm-Name` / `X-NgcFarm-Action`) in its TOC, so an
+  installed module is found without loading it. Loaded: shown. Load on demand: shown (desaturated),
+  the first click loads it, then opens it. Disabled or uninstalled: no icon. The list is read when the
+  session window opens, on the Session options page and when a module addon loads - never per frame.
+- **Options -> Session -> Module shortcuts**: a switch per installed module (on by default); disabled
+  modules are listed dimmed with *Disabled*. Saved in the session window settings by module id
+  (`NgcFarmDB.hud.shortcuts[id] = false`), kept while a module is disabled or uninstalled; hiding an
+  icon never turns the module off.
+- **Layout**: icons wrap to the next row when the window is too narrow, never over the statistics;
+  with no icon shown the row and its gap go away and the window is exactly as tall as before. Icon
+  size follows the font size; window scale changes nothing in the layout. Show on mouseover counts the
+  icons as part of the window (pointing at them keeps it shown; faded out they take no clicks), Hide in
+  combat hides them with the window, and a click on an icon never drags the window or reaches a button.
+- Tests: `tools/test_shortcuts.lua` (13, mocked WoW API: every combination of hidden icons in every
+  layout, wrapping, load on demand, disabled and uninstalled modules, context messages, no per-frame
+  scans, mouseover and combat, font sizes and scale) and the options section in `test_main_window.lua`.
+
 ## 3.3.0 — Top loot (2026-12-04)
 - **Top loot page** (sidebar, under Farms): the items worth farming now, from your own loot and the
   current AH prices. A ranking of items (top 10), not of mobs or wealth; coins are never in it.

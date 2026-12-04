@@ -42,6 +42,8 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 - **Active farm**: a new session for that farm; the window shows *This session* and *Farm total*.
 - Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; Show on mouseover; Hide
   in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
+- **Module shortcuts** above Total: one icon per installed module (Mailer, Destroyer, Finances, ...);
+  a click only opens the module's window. Each can be hidden in Settings -> Session -> Module shortcuts.
 
 **Farms**
 - Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed them (map points;
@@ -98,7 +100,9 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 character (Settings -> Your data). Works with Blizzard's and EllesmereUI nameplates.
 
 **Modules** - separate addons that add a page (sidebar -> Modules), e.g. **NgcFarm Mailer**. They
-use the global `NgcFarmAPI` (`RegisterModule`, `DB`, `Open`, `UI`, `Money`, `ItemValue`).
+use the global `NgcFarmAPI` (`RegisterModule`, `DB`, `Open`, `UI`, `Money`, `ItemValue`). A module
+gets an icon in the session window: `RegisterModule{..., shortcut = {label, action, Open, Hint}}`, and
+`## X-NgcFarm-Module: <id>` in its TOC lets NgcFarm find it installed before it loads (load on demand).
 
 ## Updating from 2.x
 
