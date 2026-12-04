@@ -1,5 +1,15 @@
 # NgcFarm changelog
 
+## 3.4.1 — Farms shortcut, centred icons (2026-12-04)
+- **Farms icon** first in the session window's shortcut row (the NgcFarm logo): opens the main window
+  on the farm list. Tooltip "Farms — Open farm list". Always available, with or without modules; its
+  own switch in Settings -> Session -> Module shortcuts (on by default, `NgcFarmDB.hud.shortcuts.farms`).
+- The icons are **centred** in the window with equal gaps (each row when they wrap) and centred again
+  when an icon is shown or hidden; no holes. Still above Total; Show on mouseover and Hide in combat
+  unchanged.
+- Tests were not updated for this release (asked): `tools/test_shortcuts.lua` still expects
+  left-aligned icons without Farms.
+
 ## 3.4.0 — Module shortcuts in the session window (2026-12-04)
 - **Module shortcuts**: a row of small icons (each module's own logo) above Total in every layout of
   the session window: under the header buttons in the collapsed bar (horizontal and vertical), above

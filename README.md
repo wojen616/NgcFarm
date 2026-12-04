@@ -42,8 +42,8 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 - **Active farm**: a new session for that farm; the window shows *This session* and *Farm total*.
 - Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; Show on mouseover; Hide
   in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
-- **Module shortcuts** above Total: one icon per installed module (Mailer, Destroyer, Finances, ...);
-  a click only opens the module's window. Each can be hidden in Settings -> Session -> Module shortcuts.
+- **Shortcuts** above Total, centred: **Farms** (the farm list) first, then one icon per installed
+  module (Mailer, Destroyer, Finances, ...); a click only opens the window. Each can be hidden in Settings -> Session -> Module shortcuts.
 
 **Farms**
 - Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed them (map points;
