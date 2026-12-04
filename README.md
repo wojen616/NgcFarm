@@ -27,6 +27,10 @@ gold/h, XP/h and your own drop chances - valued with your Auction House prices.
 
 There is one kind of farm, with one or many mobs. Skinning and cloth are ordinary loot.
 
+4. **Top loot page**: which items are worth farming now - your own looted items ranked by their value
+   per 100 kills at current AH prices (or by AH price). Open an item to see the mobs you got it from,
+   where, and open the farm you saved for them. Star items to watch them in **Favorites**.
+
 ## Features
 
 **Session window** (movable, scalable, collapsible)
@@ -144,13 +148,33 @@ The main window has a sidebar: **Farms**, **History**, **Settings** and **Module
 farm list (with *Archived farms* there when there are some); your farms are never listed in the
 sidebar. Settings has sub-pages: Prices, Map, Session, Your data.
 
+**Top loot** (3.3)
+- A ranking of **items** (at most 10), not of mobs; coins are never in it. Built from the **loot log**:
+  one account-wide record of the loot windows of your own kills, per NPC id and zone - each corpse
+  once (by its GUID), opened alone (group loot is not counted), or a kill of yours with nothing to
+  loot. Skinning is kept apart. Farms never write to it: saving, merging or deleting farms, or taking
+  a mob out of a farm, changes nothing in it. It starts empty when you install 3.3: older kills have
+  no per-corpse record and are never used.
+- Per pair mob - item: **pieces per kill** (a stack counts whole) and **drop chance** (corpses with
+  the item / corpses), from the same corpses. **Value / 100 kills** = pieces per kill x 100 x the
+  current AH price of one piece (NgcFarm's price source and fallback, before the AH cut); an item's
+  value is its **best** mob, never a sum. A mob counts only with **20 or more** looted kills (raise it
+  with *Min. kills*); filters: zone (all, current, one zone you looted in) and item name.
+- Each row: place, icon (item tooltip, click: Wowhead Forever link), AH price, change against the
+  previous different price of the same source and realm (green up, red down, "—" when there is none),
+  value / 100 kills, best source, star, +. Click the row for up to 5 mobs: portrait, where you looted
+  it, kills, pieces, per kill, value / 100 and **Open farm** (a choice when several farms have that mob).
+- No AH price: "—", not ranked (no vendor price instead); a starred item stays in **Favorites**. No
+  gold/h here: there is no reliable time per mob.
+
 ## Data and accuracy
 
 - Everything a farm shows comes from your own play. Item values use your latest AH scan; repairs,
   deposits and items that do not sell are not included.
 - `Data/NpcNames.lua` holds only NPC names (and the zone of former farming spots), used when the
   client hides a mob's name and as the location of archived farms. No drop or spawn tables.
-- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`; kill counts and
+- Nothing is sent anywhere. Everything is stored in SavedVariables (`NgcFarmDB`, with the loot log
+  in `NgcFarmDB.lootLog` and Top loot settings, favorites and price history in `NgcFarmDB.topLoot`; kill counts and
   the passive session per character in `NgcFarmCharDB`).
 
 ## Repository layout
@@ -173,6 +197,7 @@ release/        ready-to-install packages (NgcFarm-<version>.zip)
 | `Core/Passive.lua` | places of the passive session, Save recent location |
 | `Core/Recorder.lua` | your farms: recording, continuing, merging, mobs and items, drop chances, archive |
 | `Core/Migrate.lua` | the 3.0 data migration and its snapshot |
+| `Core/LootLog.lua`, `Core/TopLoot.lua`, `UI/TopLootPage.lua` | the loot log, the Top loot ranking and price history, its page |
 | `Core/Kills.lua`, `UI/KillPlates.lua` | kill counts per character and NPC id, `K: n` on nameplates |
 | `Core/Watch.lua` | auto-pause / auto-start, bag space, players nearby |
 | `Core/History.lua`, `Core/Modules.lua` | saved sessions; module registry and `NgcFarmAPI` |
