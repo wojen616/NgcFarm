@@ -536,6 +536,8 @@ function HUD:AnchorHeader(y)
 end
 
 -- ---------------------------------------------------------------- module shortcuts (3.4)
+-- 3.4.1: NgcFarm's own Farms icon first (main window on the farm list), then the modules; the row is
+-- centred in the window and centred again whenever an icon is shown or hidden.
 -- One small icon per installed module above Total in every layout (the full window: above the
 -- statistics, under the mode lines), from the module registry (ns.Modules.Shortcuts): a new
 -- module brings its own icon, nothing here knows one by name. Shown: modules that can be used now
@@ -619,12 +621,15 @@ function HUD:LayoutShortcuts(y, width)
     local size, gap = HUD.ShortcutSize(), HUD.SHORTCUT_GAP
     local perRow = math.max(1, math.floor((width - 20 + gap) / (size + gap)))
     local rows = math.ceil(#list / perRow)
+    -- 3.4.1: each row is centred in the window (equal gaps; a hidden icon leaves no hole).
     for i, e in ipairs(list) do
         local b = self:ShortcutButton(i)
         local col, row = (i - 1) % perRow, math.floor((i - 1) / perRow)
+        local inRow = math.min(perRow, #list - row * perRow)
+        local x0 = math.floor((width - (inRow * size + (inRow - 1) * gap)) / 2 + .5)
         b.entry = e
         b:SetSize(size, size)
-        try(b, 'ClearAllPoints'); b:SetPoint('TOPLEFT', 10 + col * (size + gap), -(y + row * (size + HUD.SHORTCUT_ROW_GAP)))
+        try(b, 'ClearAllPoints'); b:SetPoint('TOPLEFT', x0 + col * (size + gap), -(y + row * (size + HUD.SHORTCUT_ROW_GAP)))
         if b.icon then
             try(b.icon, 'SetTexture', e.icon or 'Interface\\Icons\\INV_Misc_QuestionMark')
             try(b.icon, 'SetDesaturated', e.state == 'loadable')

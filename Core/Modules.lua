@@ -160,13 +160,23 @@ end
 --   {id, label, action, icon, state = 'ready' | 'loadable' | 'disabled', module, addon, Hint}
 -- 'ready': registered (loaded); 'loadable': load on demand, loaded by the click; 'disabled':
 -- installed but off (shown in Options only). Not installed: not listed.
+-- 3.4.1: NgcFarm's own Farms icon comes first, whatever modules are installed (id 'farms'; a module
+-- may not take that id). Its click opens the main window on the farm list.
+M.FARMS = {id = 'farms', label = 'Farms', action = 'Open farm list', icon = 'Interface\\AddOns\\NgcFarm\\Media\\icon',
+    state = 'ready', builtin = true,
+    Open = function()
+        if not (ns.UI and ns.UI.OpenFarmList) then return false, 'The main window is not ready.' end
+        ns.UI:OpenFarmList()
+        return true
+    end}
 function M.Shortcuts()
     if M.shortcuts and M.scanned then return M.shortcuts end
     if not M.scanned then M.Scan() end
-    local out, seen = {}, {}
+    local out, seen = {}, {farms = true}
     for _, m in ipairs(M.list) do
+        local own = m.id == M.FARMS.id
         seen[m.id] = true
-        if m.shortcut ~= false then
+        if m.shortcut ~= false and not own then
             local sc = type(m.shortcut) == 'table' and m.shortcut or {}
             local e = M.installed[m.id] or {}
             local label = str(sc.label) or e.label or m.name
@@ -187,6 +197,7 @@ function M.Shortcuts()
         if a.label:lower() ~= b.label:lower() then return a.label:lower() < b.label:lower() end
         return a.id < b.id
     end)
+    table.insert(out, 1, M.FARMS)
     M.shortcuts = out
     return out
 end
@@ -202,6 +213,12 @@ M.Say = say
 function M.OpenShortcut(id)
     local e = M.Shortcut(id)
     if not e then return false, 'This module is not installed.' end
+    if e.builtin then
+        local ok, res, msg = pcall(e.Open)
+        if not ok then return false, e.label .. ' could not be opened.' end
+        if res == false then return false, str(msg) or (e.label .. ' cannot be opened now.') end
+        return true
+    end
     if e.state == 'disabled' then return false, e.label .. ' is disabled.' end
     local m = M.byId[id]
     if not m and e.state == 'loadable' then

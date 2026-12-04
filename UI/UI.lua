@@ -1046,7 +1046,7 @@ function UI:CreateOptions()
     local shortcuts
     shortcuts=block(function(width) return UI:LayoutShortcutOptions(shortcuts,width) end)
     shortcuts.rows={}
-    shortcuts.empty=dim(label(shortcuts,'No modules installed.',0,-4,600,12))
+    shortcuts.empty=dim(label(shortcuts,'No modules installed.',0,-4,600,12))   -- Farms is always listed (3.4.1)
     panel.shortcutBlock=shortcuts
     -- Session automation and warnings (each off unless noted).
     heading('WHILE YOU FARM')
@@ -1125,7 +1125,7 @@ function UI:LayoutShortcutOptions(b,width)
                 local e=row.entry
                 if not e then return end
                 if e.state=='disabled' then tooltip(self,e.label,{'Disabled in the AddOns list. Your choice here is kept.'})
-                else tooltip(self,e.label..' — '..e.action,{'Show this icon above Total in the session window. Hiding it does not turn the module off.'}) end
+                else tooltip(self,e.label..' — '..e.action,{e.builtin and 'Show this icon above Total in the session window.' or 'Show this icon above Total in the session window. Hiding it does not turn the module off.'}) end
             end
             local function leave() GameTooltip:Hide() end
             row.switch:SetScript('OnEnter',enter);row.switch:SetScript('OnLeave',leave)
@@ -2140,6 +2140,14 @@ end
 function UI:Toggle()
     self:CreatePanel()
     if panel:IsShown() then panel:Hide() else panel:Show() end
+end
+
+-- 3.4.1: the Farms icon of the session window: the main window opened (or kept open) on the farm list.
+function UI:OpenFarmList()
+    self:CreatePanel()
+    if not panel:IsShown() then panel:Show() end
+    panel.view,panel.mode='farms','list'
+    self:SelectTab('farming')
 end
 
 function UI:CreateMinimap()
