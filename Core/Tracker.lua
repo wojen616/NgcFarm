@@ -377,11 +377,29 @@ for _, event in ipairs({'UNIT_SPELLCAST_START', 'UNIT_SPELLCAST_SUCCEEDED', 'UNI
     if type(events.RegisterUnitEvent) == 'function' then pcall(events.RegisterUnitEvent, events, event, 'player')
     else pcall(events.RegisterEvent, events, event) end
 end
+-- 3.2: the window is read at LOOT_READY too (auto loot can empty it before LOOT_OPENED); once per
+-- window, the same rule as Recorder.LootEvent.
+pcall(events.RegisterEvent, events, 'LOOT_READY')
+local lootReadAt
+T.LOOT_READ_SECONDS = 2
+function T.LootEvent(event)
+    if event == 'LOOT_OPENED' then T.SetBusy('loot', true) end
+    if event == 'LOOT_CLOSED' then lootReadAt = nil; T.SetBusy('loot', false); return false end
+    local t = now()
+    if lootReadAt and t - lootReadAt < T.LOOT_READ_SECONDS then
+        if event == 'LOOT_OPENED' then lootReadAt = nil end
+        return false
+    end
+    if event == 'LOOT_READY' then
+        local n = call(GetNumLootItems)
+        if not (public(n) and (tonumber(n) or 0) > 0) then return false end
+        lootReadAt = t
+    else lootReadAt = nil end
+    T:OnLoot()
+    return true
+end
 events:SetScript('OnEvent', function(_, event, unit, _, spellID)
-    if event == 'LOOT_OPENED' then
-        T.SetBusy('loot', true)
-        T:OnLoot()
-    elseif event == 'LOOT_CLOSED' then T.SetBusy('loot', false)
+    if event == 'LOOT_OPENED' or event == 'LOOT_READY' or event == 'LOOT_CLOSED' then T.LootEvent(event)
     elseif event == 'PLAYER_REGEN_DISABLED' then T.SetBusy('combat', true); T.UpdateHealthEvents()
     elseif event == 'PLAYER_REGEN_ENABLED' then T.SetBusy('combat', false); combatEndedAt = now()
     elseif event == 'NAME_PLATE_UNIT_ADDED' then T.ResetPlate(unit); if ns.Kills then ns.Kills.ResetPlate(unit) end

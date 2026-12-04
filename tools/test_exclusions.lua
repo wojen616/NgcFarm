@@ -362,7 +362,7 @@ test('old saved variables: exclusions kept for good, broken fields cleaned once;
         excludeAdd = {[PELT] = 1795000001}, excludeDel = {[LEATHER] = true}}
     NgcFarmDB.customSchema = 5
     local list = ns.Recorder.List()
-    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 6)
+    assert(NgcFarmDB.customSchema == ns.Recorder.SCHEMA and ns.Recorder.SCHEMA == 7)
     local old, odd = ns.Recorder.Get(4), ns.Recorder.Get(5)
     assert(old.excluded == nil and old.items[MEAT] == 2 and ns.Recorder.Evaluate(old, {}).listedCount == 1, 'no field: nothing excluded')
     assert(odd.excluded[MEAT] == 0 and odd.excluded[LEATHER] == 1795000000 and odd.excluded.x == nil and odd.excluded[-1] == nil and odd.excluded[2.5] == nil)

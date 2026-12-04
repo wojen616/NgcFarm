@@ -570,10 +570,11 @@ test('a corpse from the last session is no new kill after continuing at once; an
     assert(copy.killCount == 0 and (copy.seconds or 0) == 0 and copy.drop == nil and next(copy.items) == nil, 'its own sample starts at zero')
     assert(Rec.Grade(copy.killCount, copy.seconds).key == 'poor' and #copy.spawns > 0 and copy.npcs[1].id == 113, 'mobs and map points kept')
     assert(copy.mergedSessions == nil or #copy.mergedSessions == 0, 'session ids are not shared')
-    -- Removing a mob takes its kills and observations (here: the original farm's).
-    local obs = farm.drop.loot.obs[113]
-    assert(Rec.RemoveNPC(farm, 113) and farm.killCount == 0 and farm.drop.loot.obs[113] == nil)
-    assert(Rec.RestoreNPC(farm, 113) and farm.killCount == 2 and farm.drop.loot.obs[113] == obs, 'Restore puts the same numbers back')
+    -- Removing a mob deletes its kills and observations (here: the original farm's); 3.2: nothing is
+    -- kept to bring them back, the copy is not touched.
+    assert(Rec.RemoveNPC(farm, 113) and farm.killCount == 0 and farm.drop.loot.obs[113] == nil and farm.removedMobs == nil)
+    assert(Rec.RestoreNPC == nil and Rec.RemovedMobs == nil, 'no Restore')
+    assert(copy.npcs[1].id == 113 and copy.legacy.killCount == 2, 'the other farm keeps its data')
 end)
 
 -- ------------------------------------------------------------------ 2.16: Rec as the one start

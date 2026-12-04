@@ -462,7 +462,7 @@ test('settings hold every setting and switch the price source', function()
     ns.Prices.InvalidateStatus()
 end)
 
-test('Farms page: your farms in the list and the sidebar; details, rename, remove and restore a mob, delete', function()
+test('Farms page: your farms in the list and the sidebar; details, rename, remove a mob (confirmed, no Restore), delete', function()
     assert(loadchunk(read('MapOverlay.lua'), '@MapOverlay.lua'))('NgcFarm', ns)
     assert(loadchunk(read('MobMarkers.lua'), '@MobMarkers.lua'))('NgcFarm', ns)
     assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
@@ -516,18 +516,32 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
     assert(NgcFarmDB.customFarms[1].name == 'Scorpids' and panel.routeTitle:GetText():find('Scorpids', 1, true))
     panel.customName.edit:SetText(''); panel.customName.edit.scripts.OnEnterPressed(panel.customName.edit)
     assert(NgcFarmDB.customFarms[1].name == 'Scorpids')
-    -- X on a mob takes it out; it is listed with Restore, which brings everything back.
+    -- X on a mob asks first (the two lines of the confirmation), then deletes its data from this
+    -- farm. 3.2: no "removed" row and no Restore; Cancel changes nothing.
+    local popups = {}
+    StaticPopupDialogs = {}
+    function StaticPopup_Show(which, text, _, data) popups[#popups + 1] = {which = which, text = text, data = data}; return {} end
     local before = panel.cards[2].value:GetText()
     local hunterRow
     for _, r in ipairs(panel.members.rows) do if r:IsShown() and r.remove:IsShown() and r.remove.key == 5422 then hunterRow = r end end
-    assert(hunterRow, 'remove button on members')
+    assert(hunterRow and hunterRow.restore == nil, 'remove button on members, no Restore button')
     hunterRow.remove.scripts.OnClick(hunterRow.remove)
+    local ask = popups[1]
+    assert(ask and ask.which == 'NGCFARM_REMOVE_MOB' and ask.data.farmID == 7 and ask.data.key == 5422, 'a confirmation first')
+    assert(ask.text:find('Remove this NPC and its recorded loot from this farm?', 1, true) and ask.text:find('Global kill counts will remain unchanged.', 1, true), ask.text)
+    assert(#NgcFarmDB.customFarms[1].kills == 2, 'nothing removed before the answer')
+    StaticPopupDialogs.NGCFARM_REMOVE_MOB.OnAccept({}, ask.data)
     assert(#NgcFarmDB.customFarms[1].kills == 1 and #NgcFarmDB.routeNPCs == 1 and panel.cards[2].value:GetText() ~= before)
-    local back
-    for _, r in ipairs(panel.members.rows) do if r:IsShown() and r.restore:IsShown() then back = r end end
-    assert(back and back.restore.key == 5422 and back.title:GetText():find('Scorpid Hunter', 1, true))
-    back.restore.scripts.OnClick(back.restore)
-    assert(#NgcFarmDB.customFarms[1].kills == 2 and #NgcFarmDB.routeNPCs == 2 and panel.cards[2].value:GetText() == before)
+    local shown = 0
+    for _, r in ipairs(panel.members.rows) do
+        if r:IsShown() then
+            shown = shown + 1
+            assert(not r.title:GetText():find('removed', 1, true) and not (r.value:GetText() or ''):find('taken out', 1, true), r.title:GetText())
+            assert(not (r.info:GetText() or ''):find('Restore', 1, true))
+        end
+    end
+    assert(shown == 1 and NgcFarmDB.customFarms[1].removedMobs == nil, 'one mob left, nothing to restore')
+    StaticPopup_Show, StaticPopupDialogs = nil, nil
     -- Delete asks for a second click.
     panel.customDelete.scripts.OnClick(panel.customDelete)
     assert(#NgcFarmDB.customFarms == 1 and panel.customDelete:GetText():find('Click again', 1, true))

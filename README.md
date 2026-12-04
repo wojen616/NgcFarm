@@ -21,7 +21,7 @@ gold/h, XP/h and your own drop chances - valued with your Auction House prices.
 3. **Farms page**: a searchable list of your farms (sample grade, name, zone, kills, gold/h). Click a
    farm for its details, **Back to farms** returns to the list as you left it. In the details:
    **Activate** (its kills and loot are added to it when the session ends), **Continue recording**,
-   rename, remove and restore mobs, remove items (for good), export, delete (click twice). Looking
+   rename, remove mobs, remove items (for good), export, delete (click twice). Looking
    at a farm never activates it or changes your session. **Sort** the list by Gold / h or name
    (kept over /reload); search filters first.
 
@@ -62,9 +62,12 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   added when sessions are merged, the percentage is computed last. `—` = no source data for it.
 - Removing an item (X) takes it off that farm's list **for good**: it never comes back there (new
   drops, Continue, merged sessions). Its pieces, Loot and drop statistics stay, so kills and other
-  items' drop chances do not change. Removing a mob takes its kills and what it brought in out of
-  that farm (Restore puts the same numbers back); your `K: n` counts and other farms are never
-  changed.
+  items' drop chances do not change. Removing a mob (X, confirmed) deletes what it brought into
+  that farm: its kills, map points, loot observations and its loot and coins per corpse. Loot of
+  unknown source from a session it was killed in is set aside ("Not counted"), never given to the
+  other mobs. There is no Restore and the mob is not blocked: a new kill in a later session (Continue
+  recording or the active farm) adds it again with only the new numbers. The recorded time stays;
+  your `K: n` counts, other farms and the history are never changed.
 - **Export / Import** as a text code. An imported farm keeps the sender's numbers apart (shown,
   never your sample or drop chance); your own sample starts at zero.
 - The chosen farm's area on the **world map** (OpenMap supported) and the **minimap**; TomTom arrow;

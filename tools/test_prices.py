@@ -213,18 +213,23 @@ class PricesTest(unittest.TestCase):
             assert(GameTooltip:GetText()=='AH price' and GameTooltip.lines[#GameTooltip.lines]=='Estimated value.' and #GameTooltip.lines<=3, table.concat(GameTooltip.lines,' | '))
             -- No row has an old "copy link" text; My drop has the same place in every row.
             for _,c in ipairs(group.rows) do if c:IsShown() then assert(c.drop:IsShown() and c.drop:GetText():find('My drop: ',1,true)) end end
-            -- Mobs: X takes one out with its loot, Restore puts it back.
+            -- Mobs: X (confirmed) deletes one with its loot. 3.2: the boars have no loot per corpse, so
+            -- what has no source may be the wolf's: set aside, not left to the boars; no Restore.
             local wolf
             for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.remove.key==525 then wolf=b end end
             assert(wolf and wolf.title:GetText():find('Mangy Wolf',1,true))
+            local asked
+            StaticPopupDialogs={}
+            function StaticPopup_Show(which,text,_,data) asked={which=which,data=data};return {} end
             wolf.remove.scripts.OnClick(wolf.remove)
+            assert(asked and asked.which=='NGCFARM_REMOVE_MOB')
+            StaticPopupDialogs.NGCFARM_REMOVE_MOB.OnAccept({},asked.data)
+            StaticPopup_Show,StaticPopupDialogs=nil,nil
             local farm=ns.Recorder.Get(1)
-            assert(farm.killCount==20 and farm.items[2318]==nil and farm.coins==400 and #farm.npcs==1)
-            local back
-            for _,b in ipairs(panel.members.rows) do if b:IsShown() and b.restore:IsShown() then back=b end end
-            assert(back and back.title:GetText():find('removed',1,true) and back.restore.key==525)
-            back.restore.scripts.OnClick(back.restore)
-            assert(farm.killCount==24 and farm.items[2318]==4 and farm.coins==500 and #farm.npcs==2 and farm.removedMobs==nil)
+            assert(farm.killCount==20 and farm.items[2318]==nil and farm.items[8170]==nil and farm.coins==0 and #farm.npcs==1)
+            assert(farm.uncertain.items[8170]==10 and farm.uncertain.coins==400 and farm.removedMobs==nil)
+            for _,b in ipairs(panel.members.rows) do if b:IsShown() then assert(b.restore==nil and not b.title:GetText():find('removed',1,true)) end end
+            assert(panel.detail:GetText():find('Not counted:',1,true),panel.detail:GetText())
             -- 3.1: the portrait opens the mob's Wowhead Forever link (no "[copy link]" in the names).
             local first
             for _,b in ipairs(panel.members.rows) do

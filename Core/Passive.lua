@@ -356,6 +356,7 @@ function PS.BuildFarm(s, g)
         schema = R and R.SCHEMA or 3, killCount = PS.Kills(g), sessionID = 'P' .. g.id, drop = drop,
         fromPassive = {session = s.id, segment = g.id}}
     if R and R.KeepQualifying then R.KeepQualifying(farm) end
+    if R and R.Ledger then R.Ledger(farm) end              -- 3.2: loot by source (XP in the pool)
     return farm
 end
 

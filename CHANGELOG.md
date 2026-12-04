@@ -1,5 +1,38 @@
 # NgcFarm changelog
 
+## 3.2.0 — removing a mob deletes its data; loot by source (2026-12-04)
+- **X on a mob deletes its contribution to that farm** (after "Remove this NPC and its recorded loot
+  from this farm? / Global kill counts will remain unchanged."): its kills (count and positions), map
+  points, sightings, loot observations (corpses, empty corpses, Skinning) and its loot and coins per
+  corpse. Nothing is kept to bring it back: the **Restore** button, the "(removed)" rows and their
+  texts are gone. The mob is **not blocked**: killed again in a later session of the farm (Continue
+  recording, or the active farm, which now follows mobs taken out of it too), it comes back with only
+  the new kills and loot. A nameplate alone never brings it back. The K counts, other farms and the
+  history are never changed; the recorded time is never taken off.
+- **Loot by source (schema 7):** a farm keeps its loot per mob (exact, per corpse) and a small pool of
+  what could not be linked to one corpse (chests, quest items, hidden sources, XP), one bucket per set
+  of mobs killed in a session. Removing a mob subtracts exactly its own loot (an item 8 + 5 from two
+  mobs keeps the other mob's 5) and sets aside every pool bucket it was part of ("Not counted: ... of
+  unknown source"), instead of an estimate by its share of kills. Coins, Loot, Total, Gold / h,
+  Kills / h, My drop (numerator and denominator of the mobs left), the sample grade, map points, the
+  summary and the Farms list are all recomputed from the same sums. No sample notice from a removal.
+- **Removal waits while the farm is recorded** (its active-farm session, Continue recording, or its
+  session waiting in the save window): a short message says so, nothing is half removed. Removing the
+  last mob leaves an empty farm ("No mobs on this farm now.") that can be continued later.
+- **Migration of saved data (once, versioned):** Restore data (`removedMobs`, old `removedNPCs`) are
+  deleted, those mobs are not blocked. A farm that ever lost a mob keeps only the loot recorded per
+  corpse of the mobs left; the rest of its totals (which may hold the removed mobs' loot, and pieces
+  an older version estimated by kills) is set aside in `farm.uncertain` and shown as "Not counted".
+  Kills, time, observations and item exclusions are kept; a farm that never lost a mob keeps all of its
+  loot. A farm already migrated is never changed again. `tools/migrate_savedvariables.py` runs the
+  same migration on a SavedVariables file offline (read as data only, written through a checked
+  temporary file).
+- **Loot windows read at LOOT_READY as well:** with auto loot (and quick-loot addons) the window can
+  be empty by LOOT_OPENED, which is the likely reason why most loot and coins were received without
+  a known corpse (on one farm 157 of 230 observed corpses looked empty and 4g40s of 4g41s in coins had
+  no source). Each window is read once.
+- Not tested in the game client.
+
 ## 3.1.1 — mob portraits fixed (2026-11-30)
 - **Mob portraits no longer stay a "?":** in 3.1.0 a portrait came only from a creature display id
   read from a hidden model of a unit, which was never stored in the game, and the live portrait of a

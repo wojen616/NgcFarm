@@ -28,7 +28,7 @@ local _, ns = ...
 -- farm's list (after /reload, a new drop, Continue or a merged session). Its raw counts stay, so
 -- kills, the other items' drop chances and the loot you received do not change.
 local R = {MAX_KILLS = 1500, MAX_PATH = 600, PATH_STEP = 15, SAMPLE = 2, WARN_FARMS = 100, DUP_SECONDS = 60, DUP_YARDS = 8,
-    SPAWN_MERGE = 15, SCHEMA = 6, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
+    SPAWN_MERGE = 15, SCHEMA = 7, MAX_STORED_KILLS = 1500, MERGED_SESSIONS = 40, RECENT_GUIDS = 200, RECENT_SECONDS = 1800,
     NEAR_YARDS = 100, SMALL_SAMPLE = 20, EMPTY_CHECK = 1.5}
 ns.Recorder = R
 -- Sample grades, best first: the one source of the thresholds (grade, HUD, SAMPLE card, next grade,
@@ -85,6 +85,7 @@ end
 -- Schema 5 (3.0.3): mobs only seen, never killed, leave the farm's active lists (R.SetAsideSighted).
 -- Schema 6 (3.1): exclusions are permanent; a waiting draft loses excludeDel (items it had brought
 -- back stay off the list: R.Excluded no longer reads it).
+-- Schema 7 (3.2): loot by source (R.MigrateLedger): the pool, the uncertain set, no Restore data.
 local function cleanExcluded(t)
     local out
     for id, v in pairs(type(t) == 'table' and t or {}) do
@@ -105,6 +106,7 @@ function R.Upgrade(f)
     f.excluded = cleanExcluded(f.excluded)
     if ns.Migrate and ns.Migrate.SetAsideImported then ns.Migrate.SetAsideImported(f) end
     if (tonumber(f.schema) or 0) < 5 then R.SetAsideSighted(f) end
+    if (tonumber(f.schema) or 0) < 7 and R.MigrateLedger then R.MigrateLedger(f) end
     f.schema = R.SCHEMA
     return f
 end
@@ -329,6 +331,10 @@ local function newCollector(s, base, auto)
             if type(n.id) == 'number' and n.id ~= 0 then rec.allow[n.id] = true
             elseif type(n.name) == 'string' then rec.allowNames[n.name] = true end
         end
+        -- 3.2: a mob taken out of the farm is not blocked: killed again, it comes back (new kills only).
+        for key in pairs(base and type(base.formerMobs) == 'table' and base.formerMobs or {}) do
+            if type(key) == 'number' then rec.allow[key] = true elseif type(key) == 'string' then rec.allowNames[key] = true end
+        end
     end
     return rec
 end
@@ -507,11 +513,11 @@ function R.BuildTracked(rec, s)
     local coins = 0
     for _, e in pairs(mobLoot or {}) do coins = coins + (e.coins or 0) end
     local base = rec.continues and R.Get(rec.continues)
-    return R.KeepQualifying({killCount = #rec.kills, kills = {}, npcs = npcList, seen = {}, spawns = {}, walked = 0, sightingCount = 0,
+    return R.Ledger(R.KeepQualifying({killCount = #rec.kills, kills = {}, npcs = npcList, seen = {}, spawns = {}, walked = 0, sightingCount = 0,
         items = items, coins = coins, xp = math.max(0, (s and s.xp or 0) - (rec.xpStart or 0)),
         seconds = math.max(0, math.floor(rec.seconds + .5)), mobLoot = mobLoot, drop = R.DropStats(rec, items),
         sessionID = rec.sessionID, continues = rec.continues, recentGUIDs = R.RecentGUIDs(rec.seenAt),
-        zone = rec.zone, uiMap = rec.uiMap, schema = R.SCHEMA, auto = true}, base and keySet(base.npcs))
+        zone = rec.zone, uiMap = rec.uiMap, schema = R.SCHEMA, auto = true}, base and keySet(base.npcs)))
 end
 
 -- Map row of the recording in progress: rebuilt only when kills, sightings or the
@@ -933,12 +939,11 @@ function R.Build(rec, s)
         uiMap = rec.uiMap, drop = rec.corpses and R.DropStats(rec, items) or nil, recentGUIDs = R.RecentGUIDs(rec.seenAt)}
     local base = rec.continues and R.Get(rec.continues)
     if base then farm.name = base.name or farm.name end
-    -- Only mobs with kills in this recording (or in the farm it continues) stay; mobs the player took
-    -- out of that farm stay out.
+    -- Only mobs with kills in this recording (or in the farm it continues) stay. 3.2: a mob taken out
+    -- of that farm earlier is not kept out: killed again here, it comes back with these kills only.
     R.KeepQualifying(farm, base and keySet(base.npcs))
-    if base then R.KeepRemovedOut(farm, base, true) end
     if not R.Saveable(farm) then return nil end
-    return farm
+    return R.Ledger(farm)
 end
 
 -- Raw drop counts of one recording (see R:Observe). gained: items received while recording.
@@ -1297,9 +1302,24 @@ function R.KeepQualifying(farm, extra)
     end
     farm.spawns = spawns
     if type(farm.mobLoot) == 'table' then
-        local loot
-        for npc, e in pairs(farm.mobLoot) do if keep[npc] then loot = loot or {}; loot[npc] = e end end
+        local loot, other
+        for npc, e in pairs(farm.mobLoot) do
+            if keep[npc] then loot = loot or {}; loot[npc] = e
+            elseif type(e) == 'table' and type(farm.pool) == 'table' then
+                -- (3.2, a farm already by source) received from a corpse that is not the farm's mob:
+                -- still received, without a mob of the farm.
+                other = other or {npcs = {}, items = {}, coins = 0, xp = 0}
+                for id, n in pairs(type(e.items) == 'table' and e.items or {}) do other.items[id] = (other.items[id] or 0) + n end
+                other.coins = other.coins + (tonumber(e.coins) or 0)
+            end
+        end
         farm.mobLoot = loot
+        if other then
+            local pool = {}
+            for _, b in ipairs(farm.pool) do pool[#pool + 1] = b end
+            pool[#pool + 1] = other
+            farm.pool = R.CompactPool(pool)
+        end
     end
     local d = farm.drop
     if type(d) == 'table' then
@@ -1339,15 +1359,6 @@ function R.KeepQualifying(farm, extra)
     return farm
 end
 
--- Mobs the player took out of the saved farm (Remove on the Farms page or in a summary) are not
--- brought back by a continued session: killed again, they are taken out of the session the same
--- way (kept with the farm's removed mobs, so Restore still brings back everything). quiet: no redraw.
-function R.KeepRemovedOut(farm, base, quiet)
-    if type(farm) ~= 'table' or type(base) ~= 'table' then return farm end
-    for _, m in ipairs(R.RemovedMobs(base)) do R.RemoveNPC(farm, m.key, quiet) end
-    return farm
-end
-
 -- The farm after merging a continued session (delta, from R.Build) into it: a new table,
 -- the stored farm is not touched (the save window previews it; Save copies it over).
 function R.Merged(base, delta)
@@ -1359,8 +1370,6 @@ function R.Merged(base, delta)
     local baseKills = base.killCount or #(base.kills or {})
     out.killCount = baseKills + (delta.killCount or #(delta.kills or {}))
     out.seconds = (base.seconds or 0) + (delta.seconds or 0)
-    out.xp = (base.xp or 0) + (delta.xp or 0)
-    out.coins = (base.coins or 0) + (delta.coins or 0)
     out.walked = (base.walked or 0) + (delta.walked or 0)
     out.sightingCount = (base.sightingCount or 0) + (delta.sightingCount or 0)
     local kills = {}
@@ -1371,8 +1380,16 @@ function R.Merged(base, delta)
     out.npcs = mergeNpcList(base.npcs, delta.npcs)
     out.seen = mergeNpcList(base.seen, delta.seen)
     out.spawns = R.MergeSpawns(base.spawns, delta.spawns)
-    out.items = addCounts(base.items, delta.items)
+    -- 3.2: loot by source - the loot per mob and the pools added (items, coins, XP recomputed below).
     out.mobLoot = mergeMobLoot(base.mobLoot, delta.mobLoot)
+    out.pool = R.CompactPool(R.PoolOf(base), R.PoolOf(delta))
+    local uncertain = R.AddUncertain(R.AddUncertain(nil, base.uncertain), delta.uncertain)
+    out.uncertain = R.UncertainOf({uncertain = uncertain}) and uncertain or nil
+    if base.formerMobs or delta.formerMobs then
+        local former = {}
+        for _, src in ipairs({base.formerMobs or {}, delta.formerMobs or {}}) do for k, v in pairs(src) do former[k] = v end end
+        out.formerMobs = former
+    end
     out.drop = R.MergeDrop(base.drop, delta.drop)
     out.zone = base.zone or delta.zone
     if out.map == nil then out.map = delta.map end
@@ -1386,17 +1403,10 @@ function R.Merged(base, delta)
     out.mergedSessions = merged
     out.recentGUIDs = R.RecentGUIDs(delta.recentGUIDs, base.recentGUIDs)
     out.excluded = applyExclusions(base.excluded, delta)          -- the save window's changes to the list
-    -- Mobs taken out (restorable): the farm's and the ones taken out of this session in its summary.
-    if base.removedMobs or delta.removedMobs then
-        local list = {}
-        for _, src in ipairs({base.removedMobs or {}, delta.removedMobs or {}}) do for _, m in ipairs(src) do list[#list + 1] = m end end
-        out.removedMobs = list
-    end
+    out.removedMobs, out.removedNPCs = nil, nil
     out.excludeAdd, out.excludeDel = nil, nil
     out.schema = R.SCHEMA
-    -- A mob the player took out of this farm stays out (a draft from before 3.0.3 may still have it).
-    R.KeepRemovedOut(out, base, true)
-    return out
+    return R.Ledger(out)
 end
 
 function R.WasMerged(farm, sessionID)
@@ -1454,6 +1464,8 @@ function R.Commit(farm, name)
     farm.continues, farm.recovered, farm.fromPassive = nil, nil, nil
     if farm.sessionID then farm.mergedSessions = {farm.sessionID} end
     if farm.killCount == nil then farm.killCount = #(farm.kills or {}) end
+    R.Ledger(farm)
+    farm.removedMobs = nil
     farm.schema = R.SCHEMA
     farms[#farms + 1] = farm
     -- No limit and nothing deleted automatically: past WARN_FARMS only a reminder that every farm
@@ -1517,171 +1529,363 @@ function R.SaveDraft(farm, name)
     return saved, how
 end
 
--- Take one mob out of a farm (from its summary before saving, or from the Farms page later): its
--- kills, kill positions, spawn points and sightings, its loot observations, and what it brought in:
--- exactly per corpse when the loot was recorded per corpse (mobLoot), otherwise the pieces its
--- observed corpses had (drop counts), otherwise its share of the kills (farms recorded before loot
--- was kept per corpse). Coins: exact, or by kills; XP by kills. No drop table is ever used.
--- Everything taken out is kept in farm.removedMobs, so Restore puts back exactly the same numbers.
--- The K counts per NPC (Kills.lua) and other farms are never touched.
--- key: NPC id, or the name for unknown mobs.
+-- ------------------------------------------------------------------ loot by source (3.2, schema 7)
+-- Every number of a farm's loot belongs to a source, so taking a mob out subtracts exactly what it
+-- brought in and nothing of the others:
+--   mobLoot[npc] = {items, coins}  loot of that NPC's corpses (each corpse once, Skinning included):
+--                                   attributed, exact.
+--   pool = {{npcs = {[npc] = true}, items, coins, xp}, ...}
+--                                   what was received while those NPCs were killed but could not be
+--                                   linked to one corpse (hidden loot sources, chests, quest items,
+--                                   loot windows that were gone before they could be read), and the
+--                                   XP (never known per mob). One bucket per set of mobs killed in a
+--                                   session (buckets of the same set are added together).
+--   uncertain = {items, coins, xp}  buckets that lost a mob of their set: part of them may have been
+--                                   that mob's loot, so they are not counted for anyone any more
+--                                   (kept apart, shown as a note, never in Coins / Loot / Total).
+-- farm.items, farm.coins and farm.xp are always recomputed from these (R.Recompute), so every view
+-- (cards, Collected, the loot list, the Farms list, the map) reads the same sums. Drop chances read
+-- the raw counts per NPC (drop.loot / drop.skin), time (seconds) is never taken off.
 local function npcKey(n) return n.id and n.id ~= 0 and n.id or n.name end
-function R.RemoveNPC(farm, key, quiet)
-    if type(farm) ~= 'table' or key == nil then return false end
-    local kills = farm.kills or {}
-    local total, removed = #kills, 0
-    for _, k in ipairs(kills) do if npcKey(k) == key then removed = removed + 1 end end
-    local listed = false
-    for _, n in ipairs(farm.npcs or {}) do
-        if npcKey(n) == key then
-            listed = true
-            -- A continued farm keeps the kill counts in npcs / killCount (the position list is capped).
-            if farm.killCount then removed = math.max(removed, n.count or 0) end
-        end
+local function positive(v) v = tonumber(v); return v and v == v and v > 0 and v < math.huge and v or nil end
+local function addInto(dst, src)
+    for id, n in pairs(type(src) == 'table' and src or {}) do
+        n = positive(n)
+        if n then dst[id] = (dst[id] or 0) + n end
     end
-    for _, n in ipairs(farm.seen or {}) do if npcKey(n) == key then listed = true end end
-    if removed == 0 and not listed then return false end
-    local taken = {key = key, at = call(time) or 0, kills = {}, npcs = {}, seen = {}, spawns = {}, items = {},
-        coins = 0, xp = 0, killCount = 0, sightings = 0}
-    if farm.killCount then
-        total = math.max(total, farm.killCount)
-        local before = farm.killCount
-        farm.killCount = math.max(0, farm.killCount - removed)
-        taken.killCount = before - farm.killCount
-    end
-    local share = total > 0 and math.min(1, removed / total) or 0
-    -- Its observations go too (kept for Restore).
-    local drop = farm.drop
-    if type(drop) == 'table' then
-        taken.drop = {kills = drop.kills and drop.kills[key], loot = {}, skin = {}}
-        if drop.kills then drop.kills[key] = nil end
-        for _, name in ipairs({'loot', 'skin'}) do
-            local section = drop[name]
-            if type(section) == 'table' then
-                for _, field in ipairs({'obs', 'empty', 'hits'}) do
-                    if type(section[field]) == 'table' then taken.drop[name][field] = section[field][key]; section[field][key] = nil end
+    return dst
+end
+local function keyList(set)
+    local list = {}
+    for key in pairs(type(set) == 'table' and set or {}) do list[#list + 1] = key end
+    table.sort(list, function(a, b)
+        if type(a) ~= type(b) then return type(a) == 'number' end
+        return a < b
+    end)
+    return list
+end
+local function signature(set)
+    local parts = {}
+    for _, key in ipairs(keyList(set)) do parts[#parts + 1] = type(key) .. ':' .. tostring(key) end
+    return table.concat(parts, '|')
+end
+local function emptyBucket(b)
+    return next(b.items) == nil and (b.coins or 0) <= 0 and (b.xp or 0) <= 0
+end
+-- Buckets of the same set of mobs added together (new tables; empty ones dropped).
+function R.CompactPool(...)
+    local out, bySig = {}, {}
+    for i = 1, select('#', ...) do
+        local list = select(i, ...)
+        for _, b in ipairs(type(list) == 'table' and list or {}) do
+            if type(b) == 'table' then
+                local sig = signature(b.npcs)
+                local dst = bySig[sig]
+                if not dst then
+                    local set = {}
+                    for key in pairs(type(b.npcs) == 'table' and b.npcs or {}) do set[key] = true end
+                    dst = {npcs = set, items = {}, coins = 0, xp = 0}
+                    bySig[sig] = dst
+                    out[#out + 1] = dst
                 end
+                addInto(dst.items, b.items)
+                dst.coins = dst.coins + (positive(b.coins) or 0)
+                dst.xp = dst.xp + (positive(b.xp) or 0)
             end
         end
     end
-    local function take(itemID, n)
-        local have = farm.items and farm.items[itemID] or 0
-        n = math.min(have, n or 0)
-        if n <= 0 then return end
-        local left = have - n
-        if left < .05 then n, left = have, nil end
-        farm.items[itemID] = left
-        taken.items[itemID] = (taken.items[itemID] or 0) + n
-    end
-    local exact = type(farm.mobLoot) == 'table' and farm.mobLoot[key]
-    if exact then
-        -- Loot recorded per corpse: exactly what this mob dropped.
-        for itemID, n in pairs(exact.items or {}) do take(itemID, n) end
-        local c = math.min(farm.coins or 0, exact.coins or 0)
-        farm.coins, taken.coins = (farm.coins or 0) - c, c
-        taken.mobLoot = exact
-        farm.mobLoot[key] = nil
-    elseif removed > 0 and total > 0 then
-        local observed = false
-        for _, name in ipairs({'loot', 'skin'}) do
-            local hits = taken.drop and taken.drop[name].hits
-            for itemID, h in pairs(type(hits) == 'table' and hits or {}) do observed = true; take(itemID, h[2] or 0) end
-        end
-        if not observed then
-            local ids = {}
-            for itemID in pairs(farm.items or {}) do ids[#ids + 1] = itemID end
-            for _, itemID in ipairs(ids) do take(itemID, math.floor(farm.items[itemID] * share * 100 + .5) / 100) end
-        end
-        local c = math.floor((farm.coins or 0) * share + .5)
-        farm.coins, taken.coins = (farm.coins or 0) - c, c
-    end
-    if removed > 0 and total > 0 then
-        local x = math.floor((farm.xp or 0) * share + .5)
-        farm.xp, taken.xp = (farm.xp or 0) - x, x
-    end
-    for _, n in ipairs(farm.seen or {}) do
-        if npcKey(n) == key then taken.sightings = taken.sightings + (n.count or 0) end
-    end
-    farm.sightingCount = math.max(0, (farm.sightingCount or 0) - taken.sightings)
-    local name
-    for _, list in ipairs({kills, farm.npcs or {}, farm.seen or {}}) do
-        for _, n in ipairs(list) do if not name and npcKey(n) == key then name = n.name end end
-    end
-    local function split(list, out)
-        local rest = {}
-        for _, n in ipairs(list or {}) do if npcKey(n) == key then out[#out + 1] = n else rest[#rest + 1] = n end end
-        return rest
-    end
-    farm.kills, farm.npcs = split(farm.kills, taken.kills), split(farm.npcs, taken.npcs)
-    farm.seen, farm.spawns = split(farm.seen, taken.seen), split(farm.spawns, taken.spawns)
-    taken.name = name or tostring(key)
-    farm.removedMobs = type(farm.removedMobs) == 'table' and farm.removedMobs or {}
-    farm.removedMobs[#farm.removedMobs + 1] = taken
-    if farm.id and not quiet then changed() end                -- a stored farm: lists and map redraw
-    return true
+    local kept = {}
+    for _, b in ipairs(out) do if not emptyBucket(b) then kept[#kept + 1] = b end end
+    return kept
 end
-
--- Mobs taken out that can be put back: {{key, name, kills}} (one entry per mob, oldest first).
-function R.RemovedMobs(farm)
-    local out, byKey = {}, {}
-    for _, t in ipairs(type(farm) == 'table' and type(farm.removedMobs) == 'table' and farm.removedMobs or {}) do
-        if type(t) == 'table' and t.key ~= nil then
-            local e = byKey[t.key]
-            if not e then e = {key = t.key, name = t.name or tostring(t.key), kills = 0}; byKey[t.key] = e; out[#out + 1] = e end
-            e.kills = e.kills + (t.killCount or #(t.kills or {}))
+local function attributed(farm)
+    local items, coins = {}, 0
+    for _, e in pairs(type(farm.mobLoot) == 'table' and farm.mobLoot or {}) do
+        if type(e) == 'table' then
+            addInto(items, e.items)
+            coins = coins + (positive(e.coins) or 0)
         end
     end
-    return out
+    return items, coins
 end
-
--- Restore: put a mob taken out back with exactly what was taken out (every removal of that mob).
-function R.RestoreNPC(farm, key)
-    if type(farm) ~= 'table' or type(farm.removedMobs) ~= 'table' or key == nil then return false end
-    local found = false
-    for i = #farm.removedMobs, 1, -1 do
-        local t = farm.removedMobs[i]
-        if type(t) == 'table' and t.key == key then
-            found = true
-            table.remove(farm.removedMobs, i)
-            if farm.killCount or (t.killCount or 0) > 0 then farm.killCount = (farm.killCount or 0) + (t.killCount or 0) end
-            farm.kills = farm.kills or {}
-            for _, k in ipairs(t.kills or {}) do farm.kills[#farm.kills + 1] = k end
-            while #farm.kills > R.MAX_STORED_KILLS do table.remove(farm.kills, 1) end
-            farm.npcs = mergeNpcList(farm.npcs, t.npcs)
-            farm.seen = mergeNpcList(farm.seen, t.seen)
-            -- Points with a position merge as usual; any without one are kept as they were.
-            local spawns = R.MergeSpawns(farm.spawns, t.spawns)
-            for _, src in ipairs({farm.spawns or {}, t.spawns or {}}) do
-                for _, p in ipairs(src) do if type(p) == 'table' and not p.x then spawns[#spawns + 1] = p end end
+-- The mobs a pool bucket made from a farm's totals belongs to: its mob list and kill positions, and
+-- (data of 3.1 and older) the mobs taken out with Restore - their loot may be in those totals.
+local function allKeys(farm)
+    local set = {}
+    for _, list in ipairs({farm.npcs, farm.kills}) do
+        for _, n in ipairs(type(list) == 'table' and list or {}) do
+            if type(n) == 'table' and npcKey(n) ~= nil then set[npcKey(n)] = true end
+        end
+    end
+    for _, t in ipairs(type(farm.removedMobs) == 'table' and farm.removedMobs or {}) do
+        if type(t) == 'table' and t.key ~= nil then set[t.key] = true end
+    end
+    return set
+end
+-- The pool of a farm or draft: its own, or (data without one: a farm saved before 3.2, a draft or a
+-- session's increment) one bucket made of what its totals have beyond the loot per mob.
+-- Does not change the farm.
+function R.PoolOf(farm)
+    if type(farm) ~= 'table' then return {} end
+    if type(farm.pool) == 'table' then return farm.pool end
+    local items, coins = attributed(farm)
+    local b = {npcs = allKeys(farm), items = {}, coins = 0, xp = positive(farm.xp) or 0}
+    for id, n in pairs(type(farm.items) == 'table' and farm.items or {}) do
+        local rest = (positive(n) or 0) - (items[id] or 0)
+        if rest > 0.005 then b.items[id] = rest end
+    end
+    b.coins = math.max(0, (positive(farm.coins) or 0) - coins)
+    return emptyBucket(b) and {} or {b}
+end
+-- Set aside buckets: {items, coins, xp} added together.
+local function addUncertain(dst, b)
+    if type(b) ~= 'table' then return dst end
+    dst = type(dst) == 'table' and dst or {items = {}, coins = 0, xp = 0}
+    dst.items = addInto(type(dst.items) == 'table' and dst.items or {}, b.items)
+    dst.coins = (positive(dst.coins) or 0) + (positive(b.coins) or 0)
+    dst.xp = (positive(dst.xp) or 0) + (positive(b.xp) or 0)
+    return dst
+end
+R.AddUncertain = addUncertain
+-- A bucket set aside: out of the pool's sums, its items no longer listed as received without a source.
+local function setAside(farm, b)
+    farm.uncertain = addUncertain(farm.uncertain, b)
+    local loose = type(farm.drop) == 'table' and type(farm.drop.loose) == 'table' and farm.drop.loose
+    if loose then
+        local out = {}
+        for id, n in pairs(loose) do out[id] = n end
+        for id, n in pairs(type(b.items) == 'table' and b.items or {}) do
+            if out[id] then
+                local left = (tonumber(out[id]) or 0) - (positive(n) or 0)
+                out[id] = left > 0.005 and left or nil
             end
-            farm.spawns = spawns
-            farm.items = addCounts(farm.items, t.items)
-            farm.coins = (farm.coins or 0) + (t.coins or 0)
-            farm.xp = (farm.xp or 0) + (t.xp or 0)
-            farm.sightingCount = (farm.sightingCount or 0) + (t.sightings or 0)
-            if t.mobLoot then farm.mobLoot = mergeMobLoot(farm.mobLoot, {[key] = t.mobLoot}) end
-            if t.drop then
-                local d = farm.drop
-                if type(d) ~= 'table' then
-                    d = {v = 1, since = t.at, kills = {}, loot = {obs = {}, empty = {}, hits = {}}, skin = {obs = {}, hits = {}}, loose = {}, group = 0, hidden = 0}
-                    farm.drop = d
-                end
-                if t.drop.kills then d.kills = d.kills or {}; d.kills[key] = (d.kills[key] or 0) + t.drop.kills end
-                for _, name in ipairs({'loot', 'skin'}) do
-                    local src, dst = t.drop[name], d[name]
-                    if type(src) == 'table' and type(dst) == 'table' then
-                        for _, field in ipairs({'obs', 'empty'}) do
-                            if src[field] then dst[field] = dst[field] or {}; dst[field][key] = (dst[field][key] or 0) + src[field] end
-                        end
-                        if src.hits then dst.hits = mergeHits(dst.hits, {[key] = src.hits}) end
+        end
+        farm.drop.loose = out
+    end
+end
+-- The shared sums: items, coins and XP from the loot per mob and the pool; drop.loose (items with
+-- no verified source) from the pool. Kills (killCount, npcs) and time are kept by their own rules.
+function R.Recompute(farm)
+    if type(farm) ~= 'table' then return farm end
+    local items, coins = attributed(farm)
+    local xp = 0
+    for _, b in ipairs(type(farm.pool) == 'table' and farm.pool or {}) do
+        addInto(items, b.items)
+        coins = coins + (positive(b.coins) or 0)
+        xp = xp + (positive(b.xp) or 0)
+    end
+    farm.items, farm.coins, farm.xp = items, coins, xp
+    -- Mobs that were on the farm and are not now (taken out): an active farm still follows them,
+    -- so a new kill can bring one back. Never used to keep a mob out.
+    if type(farm.formerMobs) == 'table' then
+        for _, n in ipairs(type(farm.npcs) == 'table' and farm.npcs or {}) do
+            if type(n) == 'table' and npcKey(n) ~= nil then farm.formerMobs[npcKey(n)] = nil end
+        end
+        if next(farm.formerMobs) == nil then farm.formerMobs = nil end
+    end
+    return farm
+end
+-- A farm or draft in the ledger form (pool built once from its totals, then the sums recomputed).
+-- Buckets with a mob that is no longer on the farm are set aside (uncertain). Returns the farm.
+function R.Ledger(farm)
+    if type(farm) ~= 'table' then return farm end
+    if type(farm.pool) ~= 'table' then
+        -- Data from before the loot per corpse was kept: the pieces its observed corpses had are
+        -- that mob's (raw drop counts), the rest goes to the pool.
+        local d = type(farm.drop) == 'table' and farm.drop or {}
+        for _, section in ipairs({'loot', 'skin'}) do
+            local s = type(d[section]) == 'table' and d[section] or {}
+            for npc, its in pairs(type(s.hits) == 'table' and s.hits or {}) do
+                if type(its) == 'table' and not (type(farm.mobLoot) == 'table' and farm.mobLoot[npc]) then
+                    local e = {items = {}, coins = 0}
+                    for id, h in pairs(its) do
+                        local n = type(h) == 'table' and positive(h[2])
+                        if n then e.items[id] = n end
+                    end
+                    if next(e.items) then
+                        farm.lootFromHits = farm.lootFromHits or {}
+                        farm.lootFromHits[npc] = e
                     end
                 end
             end
         end
+        if farm.lootFromHits then
+            farm.mobLoot = type(farm.mobLoot) == 'table' and farm.mobLoot or {}
+            for npc, e in pairs(farm.lootFromHits) do
+                local dst = farm.mobLoot[npc] or {items = {}, coins = 0}
+                addInto(dst.items, e.items)
+                farm.mobLoot[npc] = dst
+            end
+            farm.lootFromHits = nil
+        end
+        farm.pool = R.PoolOf(farm)
     end
-    if #farm.removedMobs == 0 then farm.removedMobs = nil end
-    if found and farm.id then changed() end
-    return found
+    local present = keySet(farm.npcs)
+    local keep = {}
+    for _, b in ipairs(farm.pool) do
+        local whole = true
+        for key in pairs(type(b.npcs) == 'table' and b.npcs or {}) do if not present[key] then whole = false end end
+        if whole then keep[#keep + 1] = b else setAside(farm, b) end
+    end
+    farm.pool = R.CompactPool(keep)
+    return R.Recompute(farm)
+end
+
+-- A recording or an active farm of this farm is running, or its unsaved session waits in the save
+-- window: a mob is not taken out now (the session would bring back what it collected before the
+-- removal when it is saved). Returns false and the reason, or true.
+R.REMOVE_BUSY = 'This farm is being recorded. Stop its session (or save the waiting one) first.'
+function R.CanRemove(farmID)
+    if farmID == nil then return true end
+    if current and current.continues == farmID then return false, R.REMOVE_BUSY end
+    local draft = R.PendingDraft()
+    if draft and draft.continues == farmID then return false, R.REMOVE_BUSY end
+    return true
+end
+
+-- Take one mob out of a farm (Farms page) or out of an unsaved session (its save window): its
+-- contribution is deleted, not hidden, and nothing to bring it back is kept:
+--   its kills (count and positions), its spawn points and sightings, its loot observations
+--   (corpses, empty corpses, Skinning windows, item occurrences), its loot per corpse (items and
+--   coins), and every pool bucket whose set of mobs includes it (that loot or XP may have been its
+--   own: it is set aside as uncertain, never given to the others).
+-- Items received from other mobs, their observations, the time recorded, the item exclusions, the
+-- K counts per NPC (Kills.lua), other farms and the history do not change. The mob is not blocked:
+-- a new qualifying kill in a later session adds it again with only the new numbers.
+-- key: NPC id, or the name of an unknown mob. Returns true when something was removed.
+function R.RemoveNPC(farm, key, quiet)
+    if type(farm) ~= 'table' or key == nil then return false end
+    if farm.id ~= nil and not R.CanRemove(farm.id) then return false end
+    local listed, name, count = false, nil, nil
+    for _, list in ipairs({farm.npcs or {}, farm.kills or {}, farm.seen or {}}) do
+        for _, n in ipairs(list) do
+            if type(n) == 'table' and npcKey(n) == key then
+                listed = true
+                if not name and type(n.name) == 'string' then name = n.name end
+            end
+        end
+    end
+    for _, n in ipairs(farm.npcs or {}) do
+        if type(n) == 'table' and npcKey(n) == key and type(n.count) == 'number' then count = (count or 0) + n.count end
+    end
+    local d = type(farm.drop) == 'table' and farm.drop or nil
+    local inDrop = d and type(d.kills) == 'table' and d.kills[key] ~= nil
+    local inLoot = type(farm.mobLoot) == 'table' and farm.mobLoot[key] ~= nil
+    if not (listed or inDrop or inLoot) then return false end
+    R.Ledger(farm)                                         -- (a draft from before 3.2: its pool first)
+    -- Kills: the count of its mob entry (the position list is capped, the counts are not).
+    local positions = 0
+    for _, k in ipairs(farm.kills or {}) do if type(k) == 'table' and npcKey(k) == key then positions = positions + 1 end end
+    local removed = count or positions
+    if d and type(d.kills) == 'table' and count == nil and type(d.kills[key]) == 'number' then removed = math.max(removed, d.kills[key]) end
+    local total = tonumber(farm.killCount)
+    if total then farm.killCount = math.max(0, total - removed) end
+    local function without(list)
+        local rest = {}
+        for _, n in ipairs(type(list) == 'table' and list or {}) do
+            if not (type(n) == 'table' and npcKey(n) == key) then rest[#rest + 1] = n end
+        end
+        return rest
+    end
+    local sightings = 0
+    for _, n in ipairs(farm.seen or {}) do if type(n) == 'table' and npcKey(n) == key then sightings = sightings + (tonumber(n.count) or 0) end end
+    if sightings > 0 then farm.sightingCount = math.max(0, (tonumber(farm.sightingCount) or 0) - sightings) end
+    farm.kills, farm.npcs, farm.seen, farm.spawns = without(farm.kills), without(farm.npcs), without(farm.seen), without(farm.spawns)
+    if d then
+        if type(d.kills) == 'table' then d.kills[key] = nil end
+        for _, section in ipairs({'loot', 'skin'}) do
+            local s = d[section]
+            if type(s) == 'table' then
+                for _, field in ipairs({'obs', 'empty', 'hits'}) do
+                    if type(s[field]) == 'table' then s[field][key] = nil end
+                end
+            end
+        end
+    end
+    if type(farm.mobLoot) == 'table' then
+        farm.mobLoot[key] = nil
+        if next(farm.mobLoot) == nil then farm.mobLoot = nil end
+    end
+    -- Loot that cannot be told apart from its own: every bucket its kills were part of.
+    local keep = {}
+    for _, b in ipairs(farm.pool or {}) do
+        if type(b.npcs) == 'table' and b.npcs[key] then setAside(farm, b)
+        else keep[#keep + 1] = b end
+    end
+    farm.pool = keep
+    farm.formerMobs = type(farm.formerMobs) == 'table' and farm.formerMobs or {}
+    farm.formerMobs[key] = name or tostring(key)
+    farm.removedMobs = nil                                 -- (3.1 Restore data: never kept)
+    R.Recompute(farm)
+    if farm.id then farm.updated = call(time) or 0 end
+    if farm.id and not quiet then changed() end           -- a stored farm: lists and map redraw
+    return true
+end
+
+-- Farms page: X on a mob (after the confirmation). Returns true, or false and why not.
+function R.RemoveMob(farmID, key)
+    local farm = R.Get(farmID)
+    if not farm or key == nil then return false end
+    local ok, why = R.CanRemove(farmID)
+    if not ok then return false, why end
+    local done = R.RemoveNPC(farm, key)
+    if done then R.RefreshViews() end
+    return done
+end
+
+-- Loot of unknown source set aside on a farm: {pieces, coins, xp, kinds} (nil when nothing).
+function R.UncertainOf(farm)
+    local u = type(farm) == 'table' and farm.uncertain
+    if type(u) ~= 'table' then return nil end
+    local pieces, kinds = 0, 0
+    for _, n in pairs(type(u.items) == 'table' and u.items or {}) do
+        n = positive(n)
+        if n then pieces, kinds = pieces + n, kinds + 1 end
+    end
+    local coins, xp = positive(u.coins) or 0, positive(u.xp) or 0
+    if pieces <= 0 and coins <= 0 and xp <= 0 then return nil end
+    return {pieces = pieces, coins = coins, xp = xp, kinds = kinds}
+end
+
+-- Schema 7 (3.2): a saved farm moves to loot by source. Its pool is built once from what its
+-- totals have beyond the loot per mob. If the farm ever had a mob taken out (3.1 Restore list, or
+-- names taken out by an older version), that pool may hold the removed mobs' loot: it is set aside
+-- as uncertain (never subtracted by a share of kills, never given to the mobs left). Pieces an
+-- older version took out by a share of kills come back only where they were recorded per corpse
+-- for a mob that is still on the farm. The Restore data are deleted; the mobs taken out are not
+-- blocked (they come back with new kills only). Idempotent: a farm with a pool is never changed
+-- again. Returns a report {pieces, coins, xp set aside} or nil when nothing was done.
+function R.MigrateLedger(f)
+    if type(f) ~= 'table' or type(f.pool) == 'table' then return nil end
+    local before = {items = {}, coins = positive(f.coins) or 0, xp = positive(f.xp) or 0}
+    addInto(before.items, f.items)
+    local removedKeys = {}
+    for _, t in ipairs(type(f.removedMobs) == 'table' and f.removedMobs or {}) do
+        if type(t) == 'table' and t.key ~= nil then removedKeys[t.key] = t.name or tostring(t.key) end
+    end
+    local names = type(f.removedNPCs) == 'table' and #f.removedNPCs > 0
+    local pool = R.PoolOf(f)
+    if names then
+        -- Names taken out by 2.x (no id kept): the pool may hold their loot.
+        for _, b in ipairs(pool) do b.npcs['#removed'] = true end
+    end
+    f.pool = pool
+    if next(removedKeys) then
+        f.formerMobs = type(f.formerMobs) == 'table' and f.formerMobs or {}
+        for key, name in pairs(removedKeys) do f.formerMobs[key] = name end
+    end
+    f.removedMobs, f.removedNPCs = nil, nil
+    R.Ledger(f)
+    -- Received without a verified source and still counted: exactly the pool (older counts of
+    -- loose pieces were not kept in step with removals).
+    if type(f.drop) == 'table' then
+        local loose = {}
+        for _, b in ipairs(f.pool) do addInto(loose, b.items) end
+        f.drop.loose = loose
+    end
+    local report = {set = R.UncertainOf(f), before = before}
+    if report.set then f.uncertain.at, f.uncertain.reason = call(time) or 0, 'migration' end
+    return report
 end
 
 -- Export / import of custom farms as a text code to paste (guild, friends).
@@ -2159,6 +2363,28 @@ end
 
 local events = CreateFrame('Frame')
 events:RegisterEvent('LOOT_OPENED')
+-- 3.2: the loot window is read at LOOT_READY as well: with auto loot (and quick-loot addons) its
+-- slots can be gone by LOOT_OPENED, and that loot was then received without a source. Each window
+-- is read once: LOOT_OPENED right after a LOOT_READY that was read adds nothing.
+pcall(events.RegisterEvent, events, 'LOOT_READY')
+pcall(events.RegisterEvent, events, 'LOOT_CLOSED')
+local lootReadAt
+R.LOOT_READ_SECONDS = 2
+function R.LootEvent(event)
+    local now = call(GetTime) or 0
+    if event == 'LOOT_CLOSED' then lootReadAt = nil; return false end
+    if lootReadAt and now - lootReadAt < R.LOOT_READ_SECONDS then
+        if event == 'LOOT_OPENED' then lootReadAt = nil end
+        return false
+    end
+    if event == 'LOOT_READY' then
+        local n = call(GetNumLootItems)
+        if not (public(n) and (tonumber(n) or 0) > 0) then return false end
+        lootReadAt = now
+    else lootReadAt = nil end
+    R:OnLoot()
+    return true
+end
 -- /reload and logout: a recording in progress becomes a draft (NgcFarmDB.recordDraft is written
 -- with the other saved variables); the save window comes back after login. This frame is
 -- created before the session's (Core.lua), so it runs first.
@@ -2168,7 +2394,7 @@ events:RegisterEvent('NAME_PLATE_UNIT_REMOVED')
 -- UNIT_HEALTH fires constantly: listened to only while recording (Start/Stop).
 R.events = events
 events:SetScript('OnEvent', function(_, event, unit)
-    if event == 'LOOT_OPENED' then R:OnLoot()
+    if event == 'LOOT_OPENED' or event == 'LOOT_READY' or event == 'LOOT_CLOSED' then R.LootEvent(event)
     elseif event == 'PLAYER_LOGOUT' then if current then R:Stop(true, false, true) end
     elseif event == 'NAME_PLATE_UNIT_ADDED' then R.ResetPlate(unit); if current then R:Sight(unit) end
     elseif event == 'NAME_PLATE_UNIT_REMOVED' then if current then R:CheckDeath(unit) end; R.ResetPlate(unit)
