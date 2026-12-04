@@ -199,17 +199,54 @@ function UI.LootGroups(details,farmID)
     end
     return groups
 end
--- Header click: fold / open, the window redraws, the scroll position stays (clamped).
-function UI:ToggleLootGroup(farmID,key)
-    local scroll=panel and panel.scroll and panel.scroll:GetVerticalScroll() or 0
-    UI.ToggleLootGroup(farmID,key)
-    UI:Refresh()
-    if panel and panel.scroll then
-        local max=math.max(0,(panel.content:GetHeight() or 0)-(panel.scroll:GetHeight() or 0))
-        panel.scroll:SetVerticalScroll(math.min(scroll,max))
-    end
-end
 UI.LOOT_HEADER_H=26
+local function paintArrow(h,g)
+    try(h.arrow,'SetTexture',MEDIA..(g.folded and 'expand.tga' or 'collapse.tga'))
+    try(h.arrow,'SetVertexColor',gold[1],gold[2],gold[3],.9)
+end
+local function headerTip(h)
+    local g=h.info
+    if not g then return end
+    local lines={g.folded and 'Click to expand.' or 'Click to collapse.'}
+    if g.missing>0 then lines[2]={string.format('No price for %d item%s: the value is incomplete (*).',g.missing,g.missing==1 and '' or 's'),warn=true} end
+    tooltip(h,string.format('%s (%d)',g.name,g.count),lines)
+end
+-- 3.5.1: a header click changes the view only. The fold of this farm's category flips (saved), the
+-- rows already painted are hidden / shown, the arrow and the tooltip follow, the rows and buttons
+-- below move and the scroll range follows. Nothing is priced, evaluated or rebuilt here.
+-- (3.5.0 named this handler like the data toggle UI.ToggleLootGroup: the method replaced that
+-- function and called itself without end, so a click froze the game and folded nothing.)
+function UI.OnLootHeaderClick(h)
+    local g,group=h.info,h.group
+    if not (g and group and g.key~=nil) then return end
+    g.folded=UI.ToggleLootGroup(h.farmID,g.key)
+    paintArrow(h,g)
+    UI:LayoutLoot(group)
+    if try(GameTooltip,'IsOwned',h) then headerTip(h) end
+end
+-- Positions only, from the groups and rows the last fill painted: headers, the rows of open groups,
+-- the empty line, the list's height; then group.onResize (the farm page moves its buttons below
+-- and sets the scroll range). Returns the list's height.
+function UI:LayoutLoot(group)
+    local offset=group.listTop or 59
+    for i,g in ipairs(group.groups or {}) do
+        local h=group.headers[i]
+        if h then place(h,0,offset) end
+        offset=offset+UI.LOOT_HEADER_H+2
+        for _,cell in ipairs(g.cells or {}) do
+            if g.folded then cell:Hide()
+            else cell:Show();place(cell,0,offset);offset=offset+UI.LOOT_ROW_H end
+        end
+        if not g.folded and #(g.cells or {})>0 then offset=offset+2 end
+    end
+    if group.emptyShown then
+        place(group.empty,8,offset+8)
+        offset=offset+(group.emptyHeight or 0)+16
+    end
+    group:SetHeight(offset)
+    if group.onResize then group.onResize(group,offset) end
+    return offset
+end
 local function lootHeader(group)
     local h=CreateFrame('Button',nil,group);h:SetSize(638,UI.LOOT_HEADER_H)
     h.bg=h:CreateTexture(nil,'BACKGROUND');h.bg:SetAllPoints();h.bg:SetColorTexture(1,1,1,.06)
@@ -217,26 +254,16 @@ local function lootHeader(group)
     h.arrow=h:CreateTexture(nil,'ARTWORK');h.arrow:SetSize(12,12);h.arrow:SetPoint('LEFT',10,0)
     h.name=label(h,'',28,-6,400,14);try(h.name,'SetWordWrap',false);try(h.name,'SetMaxLines',1)
     h.value=label(h,'',510,-6,96,14);h.value:SetJustifyH('RIGHT');try(h.value,'SetWordWrap',false)
-    h:SetScript('OnClick',function(self)
-        UI.tooltipCell=nil;GameTooltip:Hide()
-        if self.groupKey~=nil then UI:ToggleLootGroup(self.farmID,self.groupKey) end
-    end)
-    h:SetScript('OnEnter',function(self)
-        local g=self.info
-        if not g then return end
-        local lines={g.folded and 'Click to expand.' or 'Click to collapse.'}
-        if g.missing>0 then lines[2]={string.format('No price for %d item%s: the value is incomplete (*).',g.missing,g.missing==1 and '' or 's'),warn=true} end
-        tooltip(self,string.format('%s (%d)',g.name,g.count),lines)
-    end)
+    h.group=group
+    h:SetScript('OnClick',function(self) UI.tooltipCell=nil;UI.OnLootHeaderClick(self) end)
+    h:SetScript('OnEnter',headerTip)
     h:SetScript('OnLeave',function() GameTooltip:Hide() end)
     return h
 end
 -- Every field is set again: a reused header never keeps another group's state.
-local function paintHeader(h,g,farmID,offset)
+local function paintHeader(h,g,farmID)
     h.info,h.groupKey,h.farmID=g,g.key,farmID
-    h:Show();place(h,0,offset)
-    try(h.arrow,'SetTexture',MEDIA..(g.folded and 'expand.tga' or 'collapse.tga'))
-    try(h.arrow,'SetVertexColor',gold[1],gold[2],gold[3],.9)
+    h:Show();paintArrow(h,g)
     h.name:SetText(string.format('%s  |cff8f8f94%d|r',g.name,g.count));h.name:SetTextColor(gold[1],gold[2],gold[3])
     -- the group's value under the Value column (right edge as the items' values)
     h.value:SetWidth(farmID and 96 or 120)
@@ -264,8 +291,11 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
     elseif group.sample then group.sample:Hide();group.sampleHover:Hide() end
     if group.columns then place(group.columns,0,29+top) end
     group.total:SetText(money(total))
-    local count,offset=0,59+top
-    -- 3.5: a header per item category (only those with items), then its rows unless folded.
+    local count=0
+    -- 3.5: a header per item category (only those with items) and a painted row for every item,
+    -- folded groups too (hidden): a header click then only lays the list out again (LayoutLoot).
+    group.onResize=nil                       -- set again by the page that shows this list
+    group.y0,group.listTop=y,59+top
     group.headers=group.headers or {}
     group.otherIDs={}
     local heads,stripe=0,0
@@ -276,10 +306,10 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
       heads=heads+1
       local h=group.headers[heads]
       if not h then h=lootHeader(group);group.headers[heads]=h end
-      paintHeader(h,g,farmID,offset)
-      offset=offset+UI.LOOT_HEADER_H+2
+      paintHeader(h,g,farmID)
+      g.cells={}
       stripe=0
-      for _,d in ipairs(g.folded and {} or g.items) do
+      for _,d in ipairs(g.items) do
         count=count+1;stripe=stripe+1
         local cell=group.rows[count]
         if not cell then
@@ -326,7 +356,7 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
             cell.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
             group.rows[count]=cell
         end
-        cell.data=d;cell:Show();place(cell,0,offset)
+        cell.data=d;g.cells[#g.cells+1]=cell
         cell.bg:SetColorTexture(.12,.12,.13,stripe%2==1 and .7 or .3)
         ns.Media.SetItem(cell.icon,d.item.id,d.item.name)
         cell.name:SetText(d.item.name)
@@ -357,9 +387,8 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
         if d.price~=nil then
             (d.route=='auction' and cell.ah or cell.vendor):SetTextColor(1,.85,.53)
         end
-        cell:SetHeight(UI.LOOT_ROW_H);offset=offset+UI.LOOT_ROW_H
+        cell:SetHeight(UI.LOOT_ROW_H)
       end
-      if not g.folded then offset=offset+2 end
     end
     for i=heads+1,#group.headers do
         local h=group.headers[i];h:Hide();h.info,h.groupKey,h.farmID=nil,nil,nil
@@ -370,10 +399,10 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
         if r.remove then r.remove.farmID,r.remove.itemID=nil,nil end
     end
     if #details==0 and emptyText then
-        group.empty:Show();group.empty:SetText(emptyText);place(group.empty,8,offset+8)
-        offset=offset+group.empty:GetStringHeight()+16
-    else group.empty:Hide() end
-    group:SetHeight(offset)
+        group.empty:Show();group.empty:SetText(emptyText)
+        group.emptyShown,group.emptyHeight=true,group.empty:GetStringHeight()
+    else group.empty:Hide();group.emptyShown=false end
+    local offset=self:LayoutLoot(group)
     return y+offset+18
 end
 
@@ -388,7 +417,7 @@ function UI.ItemLoaded(id)
     end
     local info=C_Item and C_Item.GetItemInfo or GetItemInfo
     for _,cell in ipairs(group.rows) do
-        if cell.data and cell.data.item.id==id and cell:IsShown() then
+        if cell.data and cell.data.item.id==id then          -- rows of folded groups too
             local ok,name=pcall(info,id)
             if ok and type(name)=='string' and name~='' and not (type(issecretvalue)=='function' and issecretvalue(name)) then
                 cell.data.item.name=name;cell.name:SetText(name);cell.icon.name=name
@@ -1619,13 +1648,16 @@ function UI:CustomDetails(row)
         (row.excludedCount or 0)>0 and 'No items left on this farm\'s list.' or 'No items recorded on this farm yet.',
         UI.DropSample(f,row))
     local del=panel.customDelete
-    del:Show();place(del,0,y)
+    del:Show()
     if del.farmID~=f.id then del.confirmAt=nil end
     del.farmID=f.id;UI.PaintDelete(del,'Delete this farm')
-    panel.customExport:Show();place(panel.customExport,230,y);panel.customExport.farmID=f.id
+    panel.customExport:Show();panel.customExport.farmID=f.id
     local Rec=ns.Recorder
-    panel.customContinue:Show();place(panel.customContinue,390,y);panel.customContinue.farmID=f.id
+    panel.customContinue:Show();panel.customContinue.farmID=f.id
     panel.customContinue:SetEnabled((Rec.Enabled() and not Rec.IsRecording()) and true or false)
+    UI.PlaceFarmFooter(y)
+    -- A folded / opened category moves only these buttons and the page height (no redraw).
+    lootGroup.onResize=UI.FarmLootResized
     y=y+37
     if ns.MobMarkers then
         local ids={}
@@ -1634,6 +1666,18 @@ function UI:CustomDetails(row)
     end
     panel.content:SetHeight(math.max(390,y+12))
 end
+-- The buttons under a farm's loot list at y, the page height after them; the scroll position is
+-- clamped when the page got shorter (no empty space left at the bottom).
+function UI.PlaceFarmFooter(y)
+    place(panel.customDelete,0,y);place(panel.customExport,230,y);place(panel.customContinue,390,y)
+    panel.content:SetHeight(math.max(390,y+37+12))
+    local scroll=panel.scroll
+    if scroll then
+        local max=math.max(0,(panel.content:GetHeight() or 0)-(scroll:GetHeight() or 0))
+        if (scroll:GetVerticalScroll() or 0)>max then scroll:SetVerticalScroll(max) end
+    end
+end
+function UI.FarmLootResized(group,height) UI.PlaceFarmFooter(group.y0+height+18) end
 
 -- Two clicks to delete (a farm or an archived farm): the first arms the button for a few seconds.
 UI.DELETE_CONFIRM=5
