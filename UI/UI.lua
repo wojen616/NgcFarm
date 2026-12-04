@@ -104,6 +104,148 @@ function UI.DropTip(owner,d)
     tooltip(owner,title,lines)
 end
 
+-- 3.5: item categories of the loot list. The class comes from the game (class id to group by, its
+-- localized name to show); no lists of item ids. An item whose data has not loaded yet stands in
+-- Other until it arrives (Media.OnItemLoaded below redraws the window). Known classes are cached.
+UI.OTHER_KEY,UI.OTHER='other','Other'
+local itemClass,classNames={},{}
+local function pcalled(fn,...)
+    if type(fn)~='function' then return nil end
+    return {pcall(fn,...)}
+end
+local function publicValue(v)
+    return v~=nil and not (type(issecretvalue)=='function' and issecretvalue(v))
+end
+local function className(classID,fallback)
+    if classNames[classID] then return classNames[classID] end
+    local r=pcalled(C_Item and C_Item.GetItemClassInfo,classID)
+    local n=r and r[1] and r[2]
+    if type(n)~='string' or n=='' or not publicValue(n) then r=pcalled(_G.GetItemClassInfo,classID);n=r and r[1] and r[2] end
+    if type(n)~='string' or n=='' or not publicValue(n) then n=type(fallback)=='string' and fallback~='' and publicValue(fallback) and fallback or nil end
+    if n then classNames[classID]=n end
+    return n
+end
+-- classKey, name: the item's class id and its name, or UI.OTHER_KEY / 'Other' (data asked for).
+function UI.ItemCategory(id)
+    id=tonumber(id)
+    if not id then return UI.OTHER_KEY,UI.OTHER end
+    local cid=itemClass[id]
+    if cid then return cid,className(cid) or UI.OTHER end
+    local typeName
+    local r=pcalled(C_Item and C_Item.GetItemInfoInstant or _G.GetItemInfoInstant,id)   -- id, type, subtype, equipLoc, icon, classID
+    if r and r[1] and r[2] and type(r[7])=='number' and publicValue(r[7]) then cid,typeName=r[7],r[3] end
+    if not cid then
+        r=pcalled(C_Item and C_Item.GetItemInfo or _G.GetItemInfo,id)                    -- ..., [6] type, ..., [12] classID
+        if r and r[1] and r[2] and type(r[13])=='number' and publicValue(r[13]) then cid,typeName=r[13],r[7] end
+    end
+    local name=cid and className(cid,typeName)
+    if not name then
+        if ns.Media and ns.Media.RequestItem then ns.Media.RequestItem(id) end
+        return UI.OTHER_KEY,UI.OTHER
+    end
+    itemClass[id]=cid
+    return cid,name
+end
+-- Folded groups, per farm: NgcFarmDB.lootGroups[farmID][classKey] = true; open by default. A
+-- list without a farm keeps its folds for this login only. Only the view: the farm's values,
+-- Total and gold/h still count every item.
+local looseFolds={}
+local function foldStore(farmID,make)
+    if farmID==nil then return looseFolds end
+    if type(NgcFarmDB)~='table' then return looseFolds end
+    local all=NgcFarmDB.lootGroups
+    if type(all)~='table' then if not make then return nil end;all={};NgcFarmDB.lootGroups=all end
+    local t=all[tostring(farmID)]
+    if type(t)~='table' then if not make then return nil end;t={};all[tostring(farmID)]=t end
+    return t
+end
+function UI.LootFolded(farmID,key)
+    local t=foldStore(farmID)
+    return t~=nil and t[tostring(key)]==true
+end
+function UI.ToggleLootGroup(farmID,key)
+    local t=foldStore(farmID,true)
+    key=tostring(key)
+    if t[key] then t[key]=nil else t[key]=true end
+    if farmID~=nil and next(t)==nil and type(NgcFarmDB)=='table' and type(NgcFarmDB.lootGroups)=='table' then
+        NgcFarmDB.lootGroups[tostring(farmID)]=nil
+    end
+    return t[key]==true
+end
+function UI.ForgetLootGroups(farmID)
+    if farmID~=nil and type(NgcFarmDB)=='table' and type(NgcFarmDB.lootGroups)=='table' then NgcFarmDB.lootGroups[tostring(farmID)]=nil end
+end
+-- The groups of a list, stable order (class id, Other last), the list's own order inside each:
+-- {key, name, items, count (different items), value (known values), missing (items without one), folded}.
+function UI.LootGroups(details,farmID)
+    local groups,byKey={},{}
+    for _,d in ipairs(details or {}) do
+        local key,name=UI.ItemCategory(d.item and d.item.id)
+        local g=byKey[key]
+        if not g then g={key=key,name=name,items={},value=0,missing=0};byKey[key]=g;groups[#groups+1]=g end
+        g.items[#g.items+1]=d
+        if d.value then g.value=g.value+d.value else g.missing=g.missing+1 end
+    end
+    local other=UI.OTHER_KEY
+    table.sort(groups,function(a,b)
+        if (a.key==other)~=(b.key==other) then return b.key==other end
+        if a.key==other then return false end
+        return a.key<b.key
+    end)
+    for _,g in ipairs(groups) do
+        g.count=#g.items
+        if g.missing==g.count then g.value=nil end
+        g.folded=UI.LootFolded(farmID,g.key)
+    end
+    return groups
+end
+-- Header click: fold / open, the window redraws, the scroll position stays (clamped).
+function UI:ToggleLootGroup(farmID,key)
+    local scroll=panel and panel.scroll and panel.scroll:GetVerticalScroll() or 0
+    UI.ToggleLootGroup(farmID,key)
+    UI:Refresh()
+    if panel and panel.scroll then
+        local max=math.max(0,(panel.content:GetHeight() or 0)-(panel.scroll:GetHeight() or 0))
+        panel.scroll:SetVerticalScroll(math.min(scroll,max))
+    end
+end
+UI.LOOT_HEADER_H=26
+local function lootHeader(group)
+    local h=CreateFrame('Button',nil,group);h:SetSize(638,UI.LOOT_HEADER_H)
+    h.bg=h:CreateTexture(nil,'BACKGROUND');h.bg:SetAllPoints();h.bg:SetColorTexture(1,1,1,.06)
+    h:SetHighlightTexture(WHITE);do local hl=try(h,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end end
+    h.arrow=h:CreateTexture(nil,'ARTWORK');h.arrow:SetSize(12,12);h.arrow:SetPoint('LEFT',10,0)
+    h.name=label(h,'',28,-6,400,14);try(h.name,'SetWordWrap',false);try(h.name,'SetMaxLines',1)
+    h.value=label(h,'',510,-6,96,14);h.value:SetJustifyH('RIGHT');try(h.value,'SetWordWrap',false)
+    h:SetScript('OnClick',function(self)
+        UI.tooltipCell=nil;GameTooltip:Hide()
+        if self.groupKey~=nil then UI:ToggleLootGroup(self.farmID,self.groupKey) end
+    end)
+    h:SetScript('OnEnter',function(self)
+        local g=self.info
+        if not g then return end
+        local lines={g.folded and 'Click to expand.' or 'Click to collapse.'}
+        if g.missing>0 then lines[2]={string.format('No price for %d item%s: the value is incomplete (*).',g.missing,g.missing==1 and '' or 's'),warn=true} end
+        tooltip(self,string.format('%s (%d)',g.name,g.count),lines)
+    end)
+    h:SetScript('OnLeave',function() GameTooltip:Hide() end)
+    return h
+end
+-- Every field is set again: a reused header never keeps another group's state.
+local function paintHeader(h,g,farmID,offset)
+    h.info,h.groupKey,h.farmID=g,g.key,farmID
+    h:Show();place(h,0,offset)
+    try(h.arrow,'SetTexture',MEDIA..(g.folded and 'expand.tga' or 'collapse.tga'))
+    try(h.arrow,'SetVertexColor',gold[1],gold[2],gold[3],.9)
+    h.name:SetText(string.format('%s  |cff8f8f94%d|r',g.name,g.count));h.name:SetTextColor(gold[1],gold[2],gold[3])
+    -- the group's value under the Value column (right edge as the items' values)
+    h.value:SetWidth(farmID and 96 or 120)
+    h.value:SetText(money(g.value)..(g.missing>0 and ' |cffffc470*|r' or ''))
+    h.value:SetTextColor(.55,.85,.67)
+    local w=try(h.value,'GetStringWidth')
+    h.name:SetWidth(math.max(80,(farmID and 606 or 630)-28-((type(w)=='number' and w>0) and w or 96)-12))
+end
+
 -- The items a farm received: icon, name, "AH • My drop", pieces, prices and their value (what you
 -- really looted). farmID: a red X on each item removes it from that farm's list for good;
 -- emptyText: shown when no item is listed. sample: {text=, title=, lines=} a short line under the
@@ -123,13 +265,26 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
     if group.columns then place(group.columns,0,29+top) end
     group.total:SetText(money(total))
     local count,offset=0,59+top
-    for _,d in ipairs(details) do
-        count=count+1
+    -- 3.5: a header per item category (only those with items), then its rows unless folded.
+    group.headers=group.headers or {}
+    group.otherIDs={}
+    local heads,stripe=0,0
+    local lootGroups=UI.LootGroups(details,farmID)
+    group.groups=lootGroups
+    for _,g in ipairs(lootGroups) do
+      if g.key==UI.OTHER_KEY then for _,d in ipairs(g.items) do group.otherIDs[d.item.id]=true end end
+      heads=heads+1
+      local h=group.headers[heads]
+      if not h then h=lootHeader(group);group.headers[heads]=h end
+      paintHeader(h,g,farmID,offset)
+      offset=offset+UI.LOOT_HEADER_H+2
+      stripe=0
+      for _,d in ipairs(g.folded and {} or g.items) do
+        count=count+1;stripe=stripe+1
         local cell=group.rows[count]
         if not cell then
             cell=CreateFrame('Button',nil,group);cell:SetWidth(638)
-            local bg=cell:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints()
-            bg:SetColorTexture(.12,.12,.13,count%2==1 and .7 or .3)
+            local bg=cell:CreateTexture(nil,'BACKGROUND');bg:SetAllPoints();cell.bg=bg
             cell:SetHighlightTexture(WHITE);do local hl=try(cell,'GetHighlightTexture');if hl then try(hl,'SetVertexColor',1,1,1,.05) end end
             cell.icon=ns.Media.Button(cell,UI.ITEM_ICON);place(cell.icon,8,(UI.LOOT_ROW_H-UI.ITEM_ICON)/2)
             cell.name=label(cell,'',46,-8,160,14);try(cell.name,'SetWordWrap',false);try(cell.name,'SetMaxLines',1)
@@ -172,6 +327,7 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
             group.rows[count]=cell
         end
         cell.data=d;cell:Show();place(cell,0,offset)
+        cell.bg:SetColorTexture(.12,.12,.13,stripe%2==1 and .7 or .3)
         ns.Media.SetItem(cell.icon,d.item.id,d.item.name)
         cell.name:SetText(d.item.name)
         local color=ITEM_QUALITY_COLORS and d.item.quality and d.item.quality>=2 and ITEM_QUALITY_COLORS[d.item.quality]
@@ -202,13 +358,18 @@ function UI:FillGroup(group,details,total,y,farmID,emptyText,sample)
             (d.route=='auction' and cell.ah or cell.vendor):SetTextColor(1,.85,.53)
         end
         cell:SetHeight(UI.LOOT_ROW_H);offset=offset+UI.LOOT_ROW_H
+      end
+      if not g.folded then offset=offset+2 end
+    end
+    for i=heads+1,#group.headers do
+        local h=group.headers[i];h:Hide();h.info,h.groupKey,h.farmID=nil,nil,nil
     end
     for i=count+1,#group.rows do
         local r=group.rows[i]
         r:Hide();r.data=nil;ns.Media.Clear(r.icon)
         if r.remove then r.remove.farmID,r.remove.itemID=nil,nil end
     end
-    if count==0 and emptyText then
+    if #details==0 and emptyText then
         group.empty:Show();group.empty:SetText(emptyText);place(group.empty,8,offset+8)
         offset=offset+group.empty:GetStringHeight()+16
     else group.empty:Hide() end
@@ -220,6 +381,11 @@ end
 function UI.ItemLoaded(id)
     local group=panel and panel.groups and panel.groups.loot
     if not group then return end
+    -- An item waiting in Other: its class is known now, the next refresh moves it to its group.
+    if group.otherIDs and group.otherIDs[id] and group:IsShown() then
+        local key=UI.ItemCategory(id)
+        if key~=UI.OTHER_KEY then UI.dirty=true end
+    end
     local info=C_Item and C_Item.GetItemInfo or GetItemInfo
     for _,cell in ipairs(group.rows) do
         if cell.data and cell.data.item.id==id and cell:IsShown() then
@@ -1983,7 +2149,8 @@ function UI:CreatePanel()
     panel.customDelete=button(panel.content,'Delete this farm',0,0,220,function(self)
         if not self.farmID then return end
         if not UI.ConfirmDelete(self) then UI.PaintDelete(self,'Delete this farm');return end
-        if ns.Recorder.Remove(self.farmID) then panel.selected=nil;UI:Refresh() end
+        local id=self.farmID
+        if ns.Recorder.Remove(id) then UI.ForgetLootGroups(id);panel.selected=nil;UI:Refresh() end
     end)
     panel.customDelete:SetScript('OnEnter',function(self) tooltip(self,'Delete this farm',{'Click twice. The farm and its statistics go; your history and K counts stay.'}) end)
     panel.customDelete:SetScript('OnLeave',function() GameTooltip:Hide() end)
