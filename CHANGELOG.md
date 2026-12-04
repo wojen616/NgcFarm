@@ -1,5 +1,24 @@
 # NgcFarm changelog
 
+## 3.5.0 — Loot in item categories (2026-12-05)
+- The **loot list of a farm** is grouped by **item class from the game** (`GetItemInfoInstant`, the
+  class id to group by, `GetItemClassInfo` for the localized name); no item id lists. Stable order by
+  class id, **Other** last; inside a group the list keeps its value sort. Only categories with items.
+- **Collapsible headers** across the whole table (same look as the Mailer lists: gold arrow, class
+  name, number of different items) plus the group's **value** under the Value column at current
+  prices (`*` when an item of the group has no price). A click on the header folds / opens it;
+  icon, name, prices and X keep their own clicks.
+- Open by default; the state is kept **per farm** in `NgcFarmDB.lootGroups[farmID]` and survives
+  price and data refreshes (deleting the farm forgets it). Folding removes the hidden rows' space,
+  the scroll range follows and the scroll position stays.
+- An item without loaded data waits in **Other**; when its data arrives the window refreshes and it
+  moves to its category.
+- Rows unchanged: Item, Pieces, Vendor / item, AH net / item, Value, X, icons with the Wowhead
+  Forever link, tooltips, AH / Vendor, My drop and Skinning, permanent removal. Removing an item
+  updates its group's count and value; an empty group goes. Total, Loot and gold/h still count every
+  item, folded or not.
+- No tests written or run for this release (asked).
+
 ## 3.4.1 — Farms shortcut, centred icons (2026-12-04)
 - **Farms icon** first in the session window's shortcut row (the NgcFarm logo): opens the main window
   on the farm list. Tooltip "Farms — Open farm list". Always available, with or without modules; its

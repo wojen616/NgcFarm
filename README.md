@@ -61,6 +61,13 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   Portraits: the mob's display id once learned (target, mouseover, nameplate), the live portrait while
   the mob is around, otherwise the game's own model of that NPC id with the portrait camera; a
   placeholder only while it loads or when the client cannot show that NPC (its link still works).
+- **Item categories** (3.5): the farm's loot list is grouped by the item class the game gives
+  (Trade Goods, Consumable, Weapon, Armor ... in its own language), in a stable order (class id,
+  Other last), the value sort inside each group. A header shows the arrow, the category, the number
+  of different items and the group's value at current prices (`*` = an item without a price); a click
+  folds or opens it. Open by default, remembered per farm (`NgcFarmDB.lootGroups`), kept through price
+  and data refreshes. An item whose data has not loaded yet waits in **Other** and moves to its
+  group when it arrives. Folding only changes the view: Total, Loot and gold/h count every item.
 - **My drop** per item (`AH • My drop: 12.5% (5/40)`): sources that had the item / sources you
   observed, for the farm's mobs. A source is a corpse you opened alone (area loot is split per corpse
   by the game) or a kill of yours with nothing to loot; several pieces from one corpse count once.
