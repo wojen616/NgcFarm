@@ -1,5 +1,17 @@
 # NgcFarm changelog
 
+## 3.5.1 — Category fold fix (2026-12-05)
+- **Fixed**: a click on a loot category header froze the game for seconds and the group stayed open.
+  The click method `UI:ToggleLootGroup` had the same name as the fold-state function
+  `UI.ToggleLootGroup`, replaced it and called itself without end (stack overflow), so the state was
+  never changed.
+- A header click now only changes the view: the farm's fold state flips (`NgcFarmDB.lootGroups`),
+  the rows already painted are hidden or shown, the arrow and tooltip follow, the rows and buttons
+  below move and the page height / scroll range follow (no empty space left). No prices, farm
+  evaluation, drop statistics or window redraw on a click. Rows of folded groups are painted with
+  the list (hidden), so opening a group needs no refill.
+- No tests written or run for this release (asked).
+
 ## 3.5.0 — Loot in item categories (2026-12-05)
 - The **loot list of a farm** is grouped by **item class from the game** (`GetItemInfoInstant`, the
   class id to group by, `GetItemClassInfo` for the localized name); no item id lists. Stable order by
