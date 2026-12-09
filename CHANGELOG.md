@@ -1,5 +1,22 @@
 # NgcFarm changelog
 
+## 3.6.0 — GP/H in the collapsed panel (2026-12-09)
+- The **vertical collapsed panel** (e.g. *NgcFarm  Passive*) has a new row **GP/H** right above
+  **Total**: GP/H, Total, Kills, TTL.
+- GP/H = the Total shown below it / the session time in hours, from the same report (same price
+  source, same `*` for unpriced or stale prices, same gold / silver / copper icons and the same
+  compact gold-only form from 1,000 g). The time is the session clock (not TTL): it stands while the
+  session is paused and starts from 0 after **R** (reset), so GP/H stands / resets with it.
+- No time yet (a fresh session or after a reset): **GP/H: —**, never a division by zero.
+- Refreshed every second while the window is shown, so it follows the time going by, not only loot.
+- The panel width is measured for the GP/H text too and its height grows by one row; the module
+  icons, buttons, their actions, the hover card (now over GP/H, Total and Kills) and the saved
+  position are unchanged. The horizontal bar and the full window (it already has *Gold / h*) are
+  not changed.
+- Tests: two new GP/H tests and the vertical layout tests extended in `tools/test_visibility.lua`
+  (17 OK). `test_shortcuts.lua` / one `test_main_window.lua` case still fail exactly as before
+  (expect the pre-3.4.1 icon layout). Not tested in the game client.
+
 ## 3.5.1 — Category fold fix (2026-12-05)
 - **Fixed**: a click on a loot category header froze the game for seconds and the group stayed open.
   The click method `UI:ToggleLootGroup` had the same name as the fold-state function
