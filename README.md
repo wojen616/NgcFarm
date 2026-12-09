@@ -40,8 +40,8 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   coins, XP and time are still counted - per place you stay in (map and subzone). **R** resets it
   after a confirmation (saved farms, history and `K: n` stay).
 - **Active farm**: a new session for that farm; the window shows *This session* and *Farm total*.
-- Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; Show on mouseover; Hide
-  in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
+- Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; the vertical one also
+  shows **GP/H** (gold per hour of the session) right above Total; Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
 - **Shortcuts** above Total, centred: **Farms** (the farm list) first, then one icon per installed
   module (Mailer, Destroyer, Finances, ...); a click only opens the window. Each can be hidden in Settings -> Session -> Module shortcuts.
 

@@ -170,7 +170,11 @@ function HUD:Refresh()
     end
     -- Vertical collapsed layout (2.23): Total and Kills on lines of their own, the same values in a
     -- compact form; the window's size never follows them (exact values in the hover card).
+    -- 3.6: GP/H above Total, from the same Total and the session clock; this runs every second, so
+    -- it also follows the time going by (paused: the clock stands, and so does GP/H).
     if HUD.Vertical() then
+        local vg = '|cffd9a06bGP/H:|r ' .. HUD.GPHValue(r, warning)
+        if f.vgph.shownText ~= vg then f.vgph:SetText(vg); f.vgph.shownText = vg end
         local vt = '|cffd9a06bTotal:|r ' .. HUD.CompactMoney(r.total) .. (warning and ' *' or '')
         local vk = '|cffd9a06bKills:|r ' .. HUD.CompactCount(r.kills)
         if f.vtotal.shownText ~= vt then f.vtotal:SetText(vt); f.vtotal.shownText = vt end
@@ -369,12 +373,12 @@ function HUD:ApplyStyle()
     skin(f, {.055, .055, .06, alpha}, {.22, .22, .24, math.min(1, alpha + .1)})
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, state = base, xp = base, bar = base + 1, watch = math.max(8, base - 1),
-        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vtotal = base + 1, vkills = base + 1,
+        farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vgph = base + 1, vtotal = base + 1, vkills = base + 1,
         stat = base, statTotal = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
-    try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
+    try(f.vgph, 'SetWordWrap', false); try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
     for _, row in pairs(f.statRows or {}) do self:StyleStatRow(row) end
     self:MeasureBar()
     self:MeasureStats()
@@ -401,6 +405,7 @@ function HUD:MeasureBar()
     -- compact form), a six-digit kill count, TTL's widest text and the title with a grade and the
     -- mode tag; never narrower than the row of buttons.
     local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
+        width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0,
         width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     m:SetText('')
@@ -438,9 +443,9 @@ function HUD:Layout()
         if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
         if collapsed then f.barHit:Show() else f.barHit:Hide() end
     end
-    -- Total and Kills lines of the vertical layout (2.23); every other layout hides them.
+    -- GP/H, Total and Kills lines of the vertical layout (2.23, GP/H 3.6); every other layout hides them.
     if f.vtotal then
-        if vertical then f.vtotal:Show(); f.vkills:Show() else f.vtotal:Hide(); f.vkills:Hide() end
+        for _, key in ipairs({'vgph', 'vtotal', 'vkills'}) do if vertical then f[key]:Show() else f[key]:Hide() end end
     end
     -- One set of header buttons for every layout: in their row at the top (the vertical layout
     -- moves them to a row of their own, LayoutVertical), the header's drag area beside them.
@@ -665,8 +670,8 @@ function HUD:ShortcutClick(id)
 end
 
 -- ---------------------------------------------------------------- vertical collapsed layout (2.23)
--- Options -> Session -> Collapsed layout: Horizontal (default, the bar above) or Vertical, five
--- rows: the title (the drag handle), the header buttons, Total, Kills, TTL (only when TTL is
+-- Options -> Session -> Collapsed layout: Horizontal (default, the bar above) or Vertical, six
+-- rows: the title (the drag handle), the header buttons, GP/H (3.6), Total, Kills, TTL (only when TTL is
 -- shown: the row and its room go away otherwise). Narrower and taller than the bar; its width
 -- is measured once per font size (MeasureBar), so a kill or a new TTL never resizes it. Large
 -- amounts use a compact form (gold only from 1,000 g, kills as 1.2M from a million); the hover
@@ -679,6 +684,18 @@ function HUD.CompactMoney(copper)
     local text = money(copper)
     if type(copper) == 'number' and math.abs(copper) >= HUD.COMPACT_GOLD then text = text:match('^(%S+)') or text end
     return text
+end
+-- 3.6: gold per hour of the current session for the vertical layout's GP/H row: the Total shown
+-- below it (the same report, so the same price source) over the session clock (r.elapsed: stands
+-- while paused, starts again from 0 after a reset; not TTL). No time yet (under a second, no
+-- session): '—', never a division by zero. The same compact form and ' *' as Total.
+function HUD.GPHValue(r, warning)
+    local seconds = tonumber(r and r.elapsed) or 0
+    local total = tonumber(r and r.total) or 0
+    if seconds < 1 or seconds ~= seconds then return '—' end
+    local perHour = total * 3600 / seconds
+    perHour = perHour < 0 and -math.floor(-perHour) or math.floor(perHour)
+    return HUD.CompactMoney(perHour) .. (warning and ' *' or '')
 end
 function HUD.CompactCount(n)
     n = math.floor(tonumber(n) or 0)
@@ -704,11 +721,11 @@ function HUD:LayoutVertical(ttl)
         try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y); line:SetWidth(width - 20)
         y = y + s.bar + HUD.V_GAP
     end
-    -- Rows 3 and 4: Total and Kills; their hover card (exact values) and drag area.
-    row(f.vtotal); row(f.vkills)
+    -- Rows 3 to 5: GP/H (3.6), Total and Kills; their hover card (exact values, Gold/h) and drag area.
+    row(f.vgph); row(f.vtotal); row(f.vkills)
     try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', 6, -(top - 3))
     f.barHit:SetSize(width - 12, y - top)
-    -- Row 5: TTL with its own tooltip (XP/h), or nothing at all.
+    -- Row 6: TTL with its own tooltip (XP/h), or nothing at all.
     if f.ttlOn then
         try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPLEFT', 10, -y); try(f.ttl, 'SetJustifyH', 'LEFT')
         self:SetTTLText(ttl)
@@ -1385,13 +1402,13 @@ function HUD:Create()
     f.ttlHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
     f.ttlHit:Hide()
     f.measure = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal'); try(f.measure, 'SetWordWrap', false); f.measure:Hide()
-    -- Total and Kills of the vertical collapsed layout (2.23): one line each, never wrapped.
-    for _, key in ipairs({'vtotal', 'vkills'}) do
+    -- GP/H, Total and Kills of the vertical collapsed layout (2.23, GP/H 3.6): one line each, never wrapped.
+    for _, key in ipairs({'vgph', 'vtotal', 'vkills'}) do
         local line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
         line:SetJustifyH('LEFT'); try(line, 'SetWordWrap', false); line:SetTextColor(.96, .96, .96); line:Hide()
         f[key] = line
     end
-    for _, key in ipairs({'ttl', 'measure', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    for _, key in ipairs({'ttl', 'measure', 'vgph', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
     -- Everything in the window that takes the mouse: none of it takes clicks while the window is
     -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
     f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}

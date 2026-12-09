@@ -521,7 +521,7 @@ local function vertical(f)
     return f
 end
 
-test('vertical layout: five rows in order, the same buttons, narrower and taller, saved; Horizontal is the default', function()
+test('vertical layout: six rows in order, the same buttons, narrower and taller, saved; Horizontal is the default', function()
     NgcFarmDB.recording = true
     local f = open()
     assert(HUD.CollapsedLayout() == 'horizontal' and NgcFarmDB.hud.collapsedLayout == nil, 'horizontal by default')
@@ -542,8 +542,9 @@ test('vertical layout: five rows in order, the same buttons, narrower and taller
     assert(f.passiveReset:IsShown() and f.eye:IsShown() and f.passiveReset.point[2] == f.rec and f.eye.point[2] == f.rec)
     assert(-f.close.point[2] < -f.main.point[2] and -f.main.point[2] < -f.collapse.point[2] and -f.collapse.point[2] < -f.rec.point[2], 'R, eye, Rec, collapse, main window, X')
     assert(f.width - 78 - f.rec.width - HUD.R_OFFSET - f.passiveReset.width >= 10, 'R fits inside the narrow window')
-    -- Rows 3 to 5: Total, Kills, TTL, each on its own line below the buttons.
-    assert(f.vtotal:IsShown() and f.vkills:IsShown() and f.ttl:IsShown() and not f.bar:IsShown())
+    -- Rows 3 to 6: GP/H (3.6), Total, Kills, TTL, each on its own line below the buttons.
+    assert(f.vgph:IsShown() and f.vtotal:IsShown() and f.vkills:IsShown() and f.ttl:IsShown() and not f.bar:IsShown())
+    assert(y(f.vgph) >= row2 + 18 and y(f.vtotal) > y(f.vgph) + f.sizes.bar - 1, 'GP/H right above Total')
     assert(y(f.vtotal) >= row2 + 18 and y(f.vkills) > y(f.vtotal) + f.sizes.bar - 1 and y(f.ttl) > y(f.vkills) + f.sizes.bar - 1, 'rows in order without overlap')
     assert(y(f.ttl) + f.sizes.bar <= f.height, 'inside the window')
     assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(ns.Session.GetReport().total)), plain(f.vtotal:GetText()))
@@ -557,7 +558,7 @@ test('vertical layout: five rows in order, the same buttons, narrower and taller
     f.head.scripts.OnDragStart(f.head); assert(f.dragging); f.head.scripts.OnDragStop(f.head)
     -- Back to Horizontal: exactly as before, buttons back in the title row.
     HUD:SetCollapsedLayout('horizontal'); HUD:Refresh()
-    assert(f.width == hw and f.height == hh and y(f.rec) == 6 and f.bar:IsShown() and not f.vtotal:IsShown(), f.width .. 'x' .. f.height)
+    assert(f.width == hw and f.height == hh and y(f.rec) == 6 and f.bar:IsShown() and not f.vtotal:IsShown() and not f.vgph:IsShown(), f.width .. 'x' .. f.height)
     assert(f.barHit.point[2] == f.bar and f.head.width == HUD.HEAD_WIDTH, 'old anchors replaced')
     -- /reload keeps the choice.
     HUD:SetCollapsedLayout('vertical')
@@ -669,15 +670,70 @@ test('vertical layout: font sizes and window scale; nothing overlaps, width only
         widths[#widths + 1] = f.width
         local s = f.sizes
         assert(y(f.rec) >= 9 + s.brand, 'buttons below the title at ' .. size)
+        assert(y(f.vgph) >= y(f.rec) + 18 and y(f.vtotal) >= y(f.vgph) + s.bar, 'GP/H below the buttons, above Total at ' .. size)
         assert(y(f.vtotal) >= y(f.rec) + 18 and y(f.vkills) >= y(f.vtotal) + s.bar and y(f.ttl) >= y(f.vkills) + s.bar, 'no overlap at ' .. size)
         assert(y(f.ttl) + s.bar <= f.height and f.width >= HUD.V_MIN_WIDTH, 'fits at ' .. size)
-        local need = math.max(f.vtotal:GetUnboundedStringWidth(), f.vkills:GetUnboundedStringWidth(), f.ttl:GetUnboundedStringWidth())
+        local need = math.max(f.vgph:GetUnboundedStringWidth(), f.vtotal:GetUnboundedStringWidth(), f.vkills:GetUnboundedStringWidth(), f.ttl:GetUnboundedStringWidth())
         assert(need <= f.width - 20, 'typical values fit at ' .. size .. ': ' .. need .. ' > ' .. (f.width - 20))
     end
     assert(widths[1] <= widths[2] and widths[2] <= widths[3] and widths[3] <= widths[4] and widths[4] > widths[1], 'grows with the font only')
     local w, h = f.width, f.height
     for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.width == w and f.height == h, 'scale changes no layout') end
     F.SetFont = setFont; F.GetUnboundedStringWidth = nil
+end)
+
+-- ---------------------------------------------------------------- 3.6: GP/H above Total (vertical layout)
+test('GP/H: right above Total, Total over the session clock, — at zero time, follows time without loot', function()
+    local f = vertical(open())
+    local S = ns.Session
+    assert(S.GetReport().elapsed == 0 and plain(f.vgph:GetText()) == 'GP/H: —', 'no time yet: ' .. plain(f.vgph:GetText()))
+    assert(HUD.GPHValue({elapsed = 0, total = 5000}) == '—' and HUD.GPHValue(nil) == '—' and HUD.GPHValue({elapsed = .5, total = 1}) == '—')
+    local base = S.GetReport
+    local total = 36000                                         -- 3g 60s
+    S.GetReport = function(...) local r = base(...); r.total = total; return r end
+    clock = clock + 1800; tick(f, 1.1)                          -- half an hour: 7g 20s per hour
+    local r = S.GetReport()
+    assert(math.abs(r.elapsed - 1800) < 1.5, r.elapsed)
+    local expect = plain(ns.Money(math.floor(total * 3600 / r.elapsed)))
+    assert(plain(f.vgph:GetText()) == 'GP/H: ' .. expect, plain(f.vgph:GetText()) .. ' vs ' .. expect)
+    assert(f.vgph:GetText():find('GoldIcon', 1, true) and f.vgph:GetText():find('SilverIcon', 1, true), 'gold, silver and copper icons like Total')
+    assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(total)), 'Total unchanged')
+    -- No loot, only time: the value falls by itself (refreshed every second).
+    local before = f.vgph:GetText()
+    clock = clock + 1800; tick(f, 1.1)
+    r = S.GetReport()
+    assert(f.vgph:GetText() ~= before and plain(f.vgph:GetText()) == 'GP/H: ' .. plain(ns.Money(math.floor(total * 3600 / r.elapsed))), plain(f.vgph:GetText()))
+    -- Large amounts: the compact form of Total (gold only from 1,000 g); unpriced loot: ' *' like Total.
+    total = 123456789; tick(f, 1.1)
+    assert(not f.vgph:GetText():find('SilverIcon', 1, true), 'compact: ' .. plain(f.vgph:GetText()))
+    S.GetReport = function(...) local x = base(...); x.total = 36000; x.unknown = 1; return x end
+    tick(f, 1.1)
+    assert(plain(f.vgph:GetText()):find(' %*$') and plain(f.vtotal:GetText()):find(' %*$'), plain(f.vgph:GetText()))
+    S.GetReport = base
+end)
+
+test('GP/H: stands while the session is paused, goes on after Resume; R reset gives — again; no resize, hover card on it', function()
+    local f = vertical(open())
+    local S = ns.Session
+    local w, h = f.width, f.height
+    local base = S.GetReport
+    S.GetReport = function(...) local r = base(...); r.total = 72000; return r end
+    clock = clock + 3600; tick(f, 1.1)
+    local running = plain(f.vgph:GetText())
+    assert(running == 'GP/H: ' .. plain(ns.Money(math.floor(72000 * 3600 / S.GetReport().elapsed))), running)
+    S.Pause(); tick(f, 1.1)
+    local paused = plain(f.vgph:GetText())
+    clock = clock + 3600; tick(f, 1.1)
+    assert(plain(f.vgph:GetText()) == paused, 'paused: the clock stands, so does GP/H: ' .. plain(f.vgph:GetText()))
+    S.Start(false); clock = clock + 3600; tick(f, 1.1)
+    assert(plain(f.vgph:GetText()) ~= paused, 'resumed: follows the clock again')
+    assert(f.width == w and f.height == h, 'GP/H never resizes the window')
+    -- The hover card covers GP/H too (its Gold/h row).
+    assert(-f.barHit.point[3] == y(f.vgph) - 3 and -f.barHit.point[3] + f.barHit.height >= y(f.vkills) + f.sizes.bar, 'hover area from GP/H to Kills')
+    S.GetReport = base
+    -- R (reset passive session): a new session, its clock at 0 -> —.
+    assert(S.ResetPassive()); HUD:Refresh()
+    assert(plain(f.vgph:GetText()) == 'GP/H: —', plain(f.vgph:GetText()))
 end)
 
 local failed = 0
