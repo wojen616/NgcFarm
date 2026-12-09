@@ -1,5 +1,33 @@
 # NgcFarm changelog
 
+## 3.7.0 — Module menu behind the NgcFarm icon (2026-12-09)
+- **The row of module icons is gone** from the session window (every layout). The window is as tall
+  as without modules again; GP/H, Total, Kills and TTL move up under the header buttons.
+- **NgcFarm icon in the header**: a small button with NgcFarm's own icon. Vertical panel: right end
+  of the title row (the title stops before it). Full window and horizontal bar: the first header
+  button, where R used to start (the window is 21 px wider; R, the pictogram, the eye and the other
+  buttons keep their order). A click opens or closes the menu and never starts moving the window.
+- **Module menu**: a small dark panel with a gold border and a compact grid of icons, at most 4 per
+  row, as tall as the icons need: **Farms** first, then every module that can be used now (loaded, or
+  load on demand), e.g. Mailer, Destroyer, Finances and **NgcFarm_Buff** when it is installed.
+  Disabled or missing addons leave no empty cell. Each icon keeps its action (opens the module's
+  window, loads a load-on-demand module first) and has a tooltip: name, short description (the
+  module's `description`, else its TOC Notes) and what a click does.
+- Closes on a second click on the button, a click anywhere else, **Escape**, choosing a module, and
+  with the window (hidden, faded out by Show on mouseover, hidden in combat). While open it keeps a
+  Show-on-mouseover window shown.
+- Opens below the button with its right edge under the button (into the window); near the bottom
+  edge it opens above, near the left edge to the right, and it is always held inside the screen. It
+  follows the window when it is moved or scaled (window scale and UI scale).
+- Options -> Session -> Module shortcuts still hides single icons (now in the menu); with no icon
+  left the button goes too.
+- Module API: `shortcut.description` (optional) for the tooltip; TOC `X-NgcFarm-Description` / `Notes`
+  are used for modules that are not loaded yet.
+- Tests: `tools/test_shortcuts.lua` rewritten for the menu (13: header button, no row, grid, hidden /
+  missing modules, tooltips, opening modules, load on demand, every way of closing, placement at
+  screen edges and scales, scans); the old failures (pre-3.4.1 layout) are gone; passive / leveling /
+  main-window tests updated for the button. Whole suite 46 OK. Not tested in the game client.
+
 ## 3.6.2 — GP/H from the whole session (2026-12-09)
 - **Cause of the wrong GP/H** (e.g. ~1,418g/h after 5g): in Passive the auto-pause (3 min without
   kills, loot windows or combat) paused the session **and took the idle minutes off its clock**, so

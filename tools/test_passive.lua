@@ -855,8 +855,13 @@ test('header layout: R has its own spot left of the pictogram\'s, at any scale a
     local resumeRight = recLeft - HUD.RESUME_OFFSET
     local resumeLeft = resumeRight - f.resume.width
     assert(f.eye.point[1] == 'RIGHT' and f.eye.point[2] == f.rec and f.eye.point[4] == -3 and f.eye:IsShown(), 'the eye beside Rec')
-    assert(resumeRight <= eyeLeft - 3 and rRight <= resumeLeft - 3 and rLeft >= HUD.HEAD_WIDTH and rLeft >= 10 + HUD.BrandWidth(false), 'no overlap: ' .. rLeft .. '..' .. rRight)
-    assert(rLeft == 86 and resumeLeft == 105, 'R and the pictogram keep their places from the left edge: ' .. rLeft .. ', ' .. resumeLeft)
+    -- 3.7: the module menu button 3 px left of R (18 wide), where R used to start; the window is 21 px wider.
+    local menuRight = recLeft - HUD.MENU_OFFSET
+    local menuLeft = menuRight - f.menu.width
+    assert(f.menu.point[1] == 'RIGHT' and f.menu.point[2] == f.rec and f.menu:IsShown(), 'the menu button hangs on Rec')
+    assert(resumeRight <= eyeLeft - 3 and rRight <= resumeLeft - 3 and menuRight <= rLeft - 3, 'no overlap: ' .. rLeft .. '..' .. rRight)
+    assert(menuLeft >= HUD.HEAD_WIDTH and menuLeft >= 10 + HUD.BrandWidth(false), 'title and drag area left of the menu button')
+    assert(menuLeft == 86 and rLeft == 107 and resumeLeft == 126, 'the menu button where R started, R and the pictogram 21 px right: ' .. menuLeft .. ', ' .. rLeft .. ', ' .. resumeLeft)
     assert(f.passiveReset.width == 16 and f.passiveReset.height == 18 and f.eye.width == 16 and f.eye.height == 18)
     local h = f.height
     for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.height == h and f.passiveReset.point[2] == f.rec) end
@@ -864,7 +869,7 @@ test('header layout: R has its own spot left of the pictogram\'s, at any scale a
     HUD:SetCollapsed(true); HUD:Refresh()
     local cRecLeft = HUD.BAR_WIDTH - 78 - f.rec.width
     assert(f.passiveReset:IsShown() and f.rec.width == 22 and cRecLeft - HUD.R_OFFSET - 16 >= 10 + HUD.BrandWidth(true), 'collapsed: beside the small Rec')
-    assert(cRecLeft - HUD.R_OFFSET - 16 == 114 and f.eye:IsShown() and f.eye.point[2] == f.rec, 'collapsed: R where it was, the eye beside the small Rec')
+    assert(cRecLeft - HUD.MENU_OFFSET - HUD.MENU_SIZE == 114 and f.eye:IsShown() and f.eye.point[2] == f.rec, 'collapsed: the menu button where R was, the eye beside the small Rec')
     HUD:SetCollapsed(false)
     for _, fr in ipairs(frames) do assert(not (fr.point and fr.point[2] == f.passiveReset), 'nothing hangs on R') end
     -- Rec tooltip and the passive mode line.

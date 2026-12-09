@@ -1013,7 +1013,8 @@ test('options: Module shortcuts lists installed modules, a switch each; disabled
     local panel = ns.UI.panel
     panel.tabs.options.scripts.OnClick(); ns.UI:ShowOptionsPage('session'); ns.UI:RefreshOptions()
     local rows = panel.shortcutBlock.rows
-    assert(#rows == 3 and not panel.shortcutBlock.empty:IsShown(), 'one row per installed module')
+    assert(#rows == 4 and not panel.shortcutBlock.empty:IsShown(), 'Farms (3.4.1) and one row per installed module')
+    assert(rows[1].entry.id == 'farms', 'Farms first')
     local function row(label) for _, r in ipairs(rows) do if r.shown and r.entry and r.entry.label == label then return r end end end
     local m, d, f = row('Mailer'), row('Destroyer'), row('Finances')
     assert(m and d and f, 'all three')
@@ -1032,7 +1033,7 @@ test('options: Module shortcuts lists installed modules, a switch each; disabled
     list = {}; ns.UI:RefreshOptions()
     assert(row('Mailer') and not row('Destroyer') and not row('Finances') and not panel.shortcutBlock.empty:IsShown())
     ns.Modules.list, ns.Modules.byId = {}, {}; ns.Modules.Changed(); ns.UI:RefreshOptions()
-    assert(panel.shortcutBlock.empty:IsShown() and not row('Mailer'), 'empty note')
+    assert(not row('Mailer') and row('Farms') and not panel.shortcutBlock.empty:IsShown(), 'only Farms left')
     C_AddOns = nil
 end)
 
