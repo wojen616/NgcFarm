@@ -1245,7 +1245,7 @@ function UI:CreateOptions()
     panel.shortcutBlock=shortcuts
     -- Session automation and warnings (each off unless noted).
     heading('WHILE YOU FARM')
-    local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity. Resume when combat starts.',
+    local _,idleRow=check('autoPause','Auto-pause when idle','Pause after inactivity (Passive keeps counting). Resume in combat.',
         function(self) NgcFarmDB.autoPause=self:GetChecked() and true or false end,
         {'No kills, loot or combat for the set minutes pauses the session. Idle time is not counted.'},170)
     panel.autoPauseMinutes=edit(idleRow,228,0,40);panel.autoPauseMinutes:SetMaxLetters(2)

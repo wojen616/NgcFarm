@@ -169,19 +169,49 @@ end
 function W.AutoPauseOn() return db().autoPause ~= false end
 
 local lastActivity, lastKills = now(), 0
-function W.Activity(t) lastActivity = t or now() end
+
+-- 3.6.1: a passive session is never paused for idling: its clock (and so GP/H) keeps the idle
+-- time while tracking is on, and loot received meanwhile (gathering, chests) still counts. It is
+-- only marked idle (s.idle: "Passive (idle)"), and its current location stops counting active
+-- seconds (the recent-location farms keep their active time, as before) until the next activity.
+local function passiveIdle(s, idle)
+    local P = ns.Passive
+    if not s.idle then
+        s.idle = true
+        if P and P.TakeIdle then P.TakeIdle(s, idle) end
+    end
+    if P and P.Pause then P.Pause(s) end       -- a location opened while idle (zone change) stops too
+end
+local function passiveWake(s)
+    if not (s and s.passive and s.idle) then return end
+    s.idle = nil
+    if ns.Passive and ns.Passive.Resume then ns.Passive.Resume(s) end
+end
+W.PassiveWake = passiveWake
+function W.Activity(t)
+    lastActivity = t or now()
+    local Session = S()
+    passiveWake(Session and Session.Current())
+end
 
 -- Pause after IdleMinutes without kills, loot or combat; the idle time is taken off.
+-- A passive session only goes idle (passiveIdle): nothing is paused or taken off.
 function W.CheckIdle(t)
     t = t or now()
     local Session = S()
     local s = Session and Session.Current()
     if not (s and Session.IsRunning()) then lastKills = 0; return false end
     local kills = ns.Tracker and ns.Tracker.SessionKills and ns.Tracker.SessionKills(s) or s.kills or 0
-    if kills ~= lastKills then lastKills = kills; lastActivity = t end
+    if kills ~= lastKills then lastKills = kills; lastActivity = t; passiveWake(s) end
     if lastActivity < s.started then lastActivity = s.started end
     if not W.AutoPauseOn() or t - lastActivity < W.IdleMinutes() * 60 then return false end
     local idle = t - lastActivity
+    if s.passive then
+        local was = s.idle
+        passiveIdle(s, idle)
+        if not was and ns.SessionHUD then ns.SessionHUD:Refresh() end
+        return not was
+    end
     Session.Pause()
     s.minutes = math.max(1 / 60, (s.minutes or 0) - idle / 60)
     s.autoPaused = true

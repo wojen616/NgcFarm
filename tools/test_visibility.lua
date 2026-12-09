@@ -682,58 +682,122 @@ test('vertical layout: font sizes and window scale; nothing overlaps, width only
     F.SetFont = setFont; F.GetUnboundedStringWidth = nil
 end)
 
--- ---------------------------------------------------------------- 3.6: GP/H above Total (vertical layout)
-test('GP/H: right above Total, Total over the session clock, — at zero time, follows time without loot', function()
+-- ---------------------------------------------------------------- 3.6 / 3.6.1: GP/H above Total (vertical layout)
+local function money(copper) coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot ' .. copper .. ' Copper') end
+local function gphText(f) return plain(f.vgph:GetText()) end
+local function gphOf(total, seconds) return 'GP/H: ' .. plain(ns.Money(math.floor(total * 3600 / seconds))) end
+local function card(owner)
+    GameTooltip.text, GameTooltip.lines = nil, nil
+    owner.scripts.OnEnter(owner)
+    local text = table.concat(GameTooltip.lines or {}, '\n')
+    owner.scripts.OnLeave(owner)
+    return text
+end
+
+test('GP/H: collecting data for the first minute (no 1,418g/h after 12 s), then the whole-session average, refreshed without loot', function()
     local f = vertical(open())
     local S = ns.Session
-    assert(S.GetReport().elapsed == 0 and plain(f.vgph:GetText()) == 'GP/H: —', 'no time yet: ' .. plain(f.vgph:GetText()))
-    assert(HUD.GPHValue({elapsed = 0, total = 5000}) == '—' and HUD.GPHValue(nil) == '—' and HUD.GPHValue({elapsed = .5, total = 1}) == '—')
-    local base = S.GetReport
-    local total = 36000                                         -- 3g 60s
-    S.GetReport = function(...) local r = base(...); r.total = total; return r end
-    clock = clock + 1800; tick(f, 1.1)                          -- half an hour: 7g 20s per hour
+    assert(S.IsPassive() and gphText(f) == 'GP/H: collecting data…', gphText(f))
+    -- The screenshot: 5g 2s 6c of loot after 12 seconds: no extrapolation.
+    money(50206); clock = clock + 12; tick(f, 1.1)
+    assert(gphText(f) == 'GP/H: collecting data…', '12 s: ' .. gphText(f))
+    assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(50206)), 'Total as before')
+    clock = clock + 47; tick(f, 1.1)
+    assert(S.GetReport().elapsed < 60 and gphText(f) == 'GP/H: collecting data…', '59 s')
+    clock = clock + 1; tick(f, 1.1)
     local r = S.GetReport()
-    assert(math.abs(r.elapsed - 1800) < 1.5, r.elapsed)
-    local expect = plain(ns.Money(math.floor(total * 3600 / r.elapsed)))
-    assert(plain(f.vgph:GetText()) == 'GP/H: ' .. expect, plain(f.vgph:GetText()) .. ' vs ' .. expect)
-    assert(f.vgph:GetText():find('GoldIcon', 1, true) and f.vgph:GetText():find('SilverIcon', 1, true), 'gold, silver and copper icons like Total')
-    assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(total)), 'Total unchanged')
-    -- No loot, only time: the value falls by itself (refreshed every second).
-    local before = f.vgph:GetText()
-    clock = clock + 1800; tick(f, 1.1)
+    assert(r.elapsed >= 60 and gphText(f) == gphOf(50206, r.elapsed), 'one minute: ' .. gphText(f))
+    -- No loot, only time: the whole-session average falls by itself.
+    clock = clock + 540; tick(f, 1.1)
     r = S.GetReport()
-    assert(f.vgph:GetText() ~= before and plain(f.vgph:GetText()) == 'GP/H: ' .. plain(ns.Money(math.floor(total * 3600 / r.elapsed))), plain(f.vgph:GetText()))
+    assert(gphText(f) == gphOf(50206, r.elapsed), gphText(f))
+    assert(f.vgph:GetText():find('GoldIcon', 1, true) and f.vgph:GetText():find('SilverIcon', 1, true), 'gold, silver and copper icons like Total')
+    -- One calculation everywhere: the hover card (exact value, the time it used, what it is) and the
+    -- full window's Gold / h row.
+    local c = card(f.barHit)
+    assert(find(c, 'GP/H: ' .. ns.Money(math.floor(50206 * 3600 / r.elapsed))), c)
+    assert(find(c, 'GP/H time: 10:') and find(c, '(idle included)'), c)
+    assert(find(c, 'Loot is valued at Blackthornes TS prices') and find(c, 'not necessarily gold earned'), c)
+    assert(not find(c, 'Gold/h'), 'one GP/H row')
+    HUD:SetCollapsed(false); HUD:Refresh()
+    assert(f.statRows.perHour.value:GetText() == HUD.StatMoney(math.floor(50206 * 3600 / r.elapsed)), tostring(f.statRows.perHour.value:GetText()))
+    assert(r.perHourReady and r.perHour == S.GoldPerHour(r))
     -- Large amounts: the compact form of Total (gold only from 1,000 g); unpriced loot: ' *' like Total.
-    total = 123456789; tick(f, 1.1)
-    assert(not f.vgph:GetText():find('SilverIcon', 1, true), 'compact: ' .. plain(f.vgph:GetText()))
-    S.GetReport = function(...) local x = base(...); x.total = 36000; x.unknown = 1; return x end
+    HUD:SetCollapsed(true)
+    local base = S.GetReport
+    S.GetReport = function(...) local x = base(...); x.total = 123456789; x.unknown = 1; return x end
     tick(f, 1.1)
-    assert(plain(f.vgph:GetText()):find(' %*$') and plain(f.vtotal:GetText()):find(' %*$'), plain(f.vgph:GetText()))
+    assert(not f.vgph:GetText():find('SilverIcon', 1, true) and gphText(f):find(' %*$') and plain(f.vtotal:GetText()):find(' %*$'), gphText(f))
     S.GetReport = base
+    assert(HUD.GPHValue({active = false}) == '—' and HUD.GPHValue(nil) == '—', 'no session')
 end)
 
-test('GP/H: stands while the session is paused, goes on after Resume; R reset gives — again; no resize, hover card on it', function()
+test('GP/H control: 5g over 10 minutes of passive tracking with 8 minutes idle is 30g/h, not 150g/h; loot while idle counts', function()
+    local f = vertical(open())
+    local S, W = ns.Session, ns.Watch
+    assert(W.IdleMinutes() == 3 and W.AutoPauseOn())
+    W.OnCombat(clock); money(50000)                            -- 2 active minutes, 5g
+    for _ = 1, 24 do clock = clock + 5; W.CheckIdle(clock) end
+    W.Activity(clock)
+    for _ = 1, 96 do clock = clock + 5; W.CheckIdle(clock) end -- 8 minutes without anything
+    tick(f, 1.1)
+    local r = S.GetReport()
+    assert(r.elapsed == 600 and S.IsRunning() and not S.IsPaused() and S.Current().idle, 'idle counted, never paused: ' .. r.elapsed)
+    assert(r.total == 50000 and gphText(f) == 'GP/H: ' .. plain(ns.Money(300000)), gphText(f))
+    assert(find(card(f.barHit), 'Status: Passive (idle)  10:00'), 'idle in the status')
+    -- Loot while idle (a herb, a chest: no fight): counted, the time goes on.
+    money(10000); clock = clock + 60; tick(f, 1.1)
+    r = S.GetReport()
+    assert(r.total == 60000 and r.elapsed == 660 and gphText(f) == gphOf(60000, 660), gphText(f))
+    W.OnCombat(clock); tick(f, 1.1)
+    assert(not S.Current().idle and find(card(f.barHit), 'Status: Passive  11:00'), 'active again')
+end)
+
+test('GP/H: an explicit pause stops time and loot, Resume goes on; reset clears time, loot and GP/H together (session and passive R)', function()
+    local f = vertical(open())
+    local S = ns.Session
+    S.Start(true); money(50000); clock = clock + 600; tick(f, 1.1)
+    assert(not S.IsPassive() and gphText(f) == gphOf(50000, 600), gphText(f))
+    S.Pause(); tick(f, 1.1)
+    local paused = gphText(f)
+    money(90000); clock = clock + 3600; tick(f, 1.1)
+    assert(gphText(f) == paused and S.GetReport().total == 50000 and S.GetReport().elapsed == 600, 'paused: no time, no loot')
+    S.Start(false); money(10000); clock = clock + 600; tick(f, 1.1)
+    assert(S.GetReport().elapsed == 1200 and gphText(f) == gphOf(60000, 1200), 'resumed: ' .. gphText(f))
+    S.Reset(); tick(f, 1.1)
+    local r = S.GetReport()
+    assert(r.total == 0 and r.elapsed == 0 and gphText(f) == 'GP/H: collecting data…', 'reset: ' .. gphText(f))
+    -- Passive: R.
+    S.Finish(); assert(S.IsPassive())
+    money(50000); clock = clock + 600; tick(f, 1.1)
+    assert(gphText(f) == gphOf(50000, S.GetReport().elapsed))
+    assert(S.ResetPassive()); tick(f, 1.1)
+    r = S.GetReport()
+    assert(r.total == 0 and r.elapsed == 0 and gphText(f) == 'GP/H: collecting data…', 'R: ' .. gphText(f))
+    clock = clock + 60; tick(f, 1.1)
+    assert(gphText(f) == 'GP/H: ' .. plain(ns.Money(0)), 'nothing looted since R: ' .. gphText(f))
+end)
+
+test('GP/H: a zone change keeps the session (time and loot); /reload brings the same time and loot back; no resize', function()
     local f = vertical(open())
     local S = ns.Session
     local w, h = f.width, f.height
-    local base = S.GetReport
-    S.GetReport = function(...) local r = base(...); r.total = 72000; return r end
-    clock = clock + 3600; tick(f, 1.1)
-    local running = plain(f.vgph:GetText())
-    assert(running == 'GP/H: ' .. plain(ns.Money(math.floor(72000 * 3600 / S.GetReport().elapsed))), running)
-    S.Pause(); tick(f, 1.1)
-    local paused = plain(f.vgph:GetText())
-    clock = clock + 3600; tick(f, 1.1)
-    assert(plain(f.vgph:GetText()) == paused, 'paused: the clock stands, so does GP/H: ' .. plain(f.vgph:GetText()))
-    S.Start(false); clock = clock + 3600; tick(f, 1.1)
-    assert(plain(f.vgph:GetText()) ~= paused, 'resumed: follows the clock again')
+    money(50000); clock = clock + 300; tick(f, 1.1)
+    local id = S.Current().id
+    zoneName, subZone, mapID = 'Westfall', 'Sentinel Hill', 1436
+    events('ZONE_CHANGED_NEW_AREA'); clock = clock + 300; tick(f, 1.1)
+    local r = S.GetReport()
+    assert(S.Current().id == id and r.total == 50000 and r.elapsed == 600 and gphText(f) == gphOf(50000, 600), 'zone change: ' .. gphText(f))
+    assert(#S.Current().segments == 2, 'a new location, the same session')
     assert(f.width == w and f.height == h, 'GP/H never resizes the window')
-    -- The hover card covers GP/H too (its Gold/h row).
-    assert(-f.barHit.point[3] == y(f.vgph) - 3 and -f.barHit.point[3] + f.barHit.height >= y(f.vkills) + f.sizes.bar, 'hover area from GP/H to Kills')
-    S.GetReport = base
-    -- R (reset passive session): a new session, its clock at 0 -> —.
-    assert(S.ResetPassive()); HUD:Refresh()
-    assert(plain(f.vgph:GetText()) == 'GP/H: —', plain(f.vgph:GetText()))
+    reload()
+    HUD = ns.SessionHUD; f = HUD.frame; S = ns.Session; HUD:Refresh()
+    assert(S ~= nil and S.IsPassive())
+    r = S.GetReport()
+    assert(S.Current().id == id and r.total == 50000 and math.abs(r.elapsed - 600) < 1, '/reload: the same session ' .. r.elapsed)
+    assert(HUD.Vertical() and gphText(f) == gphOf(50000, r.elapsed), '/reload: ' .. gphText(f))
+    clock = clock + 600; HUD:Refresh()
+    assert(math.abs(S.GetReport().elapsed - 1200) < 1.5 and gphText(f) == gphOf(50000, S.GetReport().elapsed), 'goes on after /reload: ' .. gphText(f))
 end)
 
 -- ---------------------------------------------------------------- 3.6.1: Reagent Bag in "Bags: X free"

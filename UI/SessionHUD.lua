@@ -112,7 +112,8 @@ function HUD:Refresh()
     set(f.brand, 'NgcFarm' .. (grade and ('  ' .. ns.Recorder.GradeIcon(grade, 15)) or '') .. tag)
     f.brand.grade = grade
     local current = ns.Session.Current()
-    local autoPaused = r.paused and current and current.autoPaused
+    -- 3.6.1: a passive session is only marked idle (never paused); a farm session is auto-paused.
+    local autoPaused = HUD.Idle(r, current)
     -- What the session counts for: Passive / Recording / Active farm: name (one fixed line).
     set(f.context, HUD.ModeText(r))
     -- 2.24: kills have a row of their own in the statistics below.
@@ -152,7 +153,8 @@ function HUD:Refresh()
             barWarn = barWarn .. '  |cffffc470• crowded|r'
             barWarnShort = barWarnShort .. '  |cffffc470• crowded|r'
         end
-        if autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight to go on.|r' end
+        if autoPaused and r.passive then watch[#watch + 1] = '|cff9a9aa0Idle: the time still counts.|r'
+        elseif autoPaused then watch[#watch + 1] = '|cff9a9aa0Auto-paused: fight to go on.|r' end
     end
     f.watchRows = watch
     set(f.watch, table.concat(watch, '\n'))
@@ -272,8 +274,12 @@ function HUD:ShowDetails(owner, r)
         row('Farm', 'Recording', 1, .36, .36)                       -- no chosen farm while recording
     end
     local current = ns.Session.Current()
-    row('Status', HUD.StatusWord(r, r.paused and current and current.autoPaused) .. '  ' .. elapsed(r.elapsed))
-    row('Gold/h', money(r.perHour) .. ((r.unknown > 0 or r.stale > 0) and ' *' or ''), 1, .86, .53)
+    row('Status', HUD.StatusWord(r, HUD.Idle(r, current)) .. '  ' .. elapsed(r.elapsed))
+    -- 3.6.1: GP/H from the same function and report as the panel's row, with the time it uses.
+    local _, gphSeconds = ns.Session.GoldPerHour(r)
+    row('GP/H', HUD.GPHValue(r, r.unknown > 0 or r.stale > 0, money), 1, .86, .53)
+    row('GP/H time', elapsed(gphSeconds) .. (r.passive and '  (idle included)' or ''), .8, .8, .82)
+    tip:AddLine(HUD.GPHNote(), .62, .62, .66, true)
     row('Total', money(r.total), 1, .86, .53)
     -- The same meanings as the full window's rows: Loot is every looted item (3.0: one Loot).
     row('Coins', money(r.coins))
@@ -413,7 +419,7 @@ function HUD:MeasureBar()
     -- compact form), a six-digit kill count, TTL's widest text and the title with a grade and the
     -- mode tag; never narrower than the row of buttons.
     local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
-        width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0,
+        width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0, width('|cffd9a06bGP/H:|r ' .. HUD.GPH_COLLECTING) or 0,
         width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     m:SetText('')
@@ -693,17 +699,30 @@ function HUD.CompactMoney(copper)
     if type(copper) == 'number' and math.abs(copper) >= HUD.COMPACT_GOLD then text = text:match('^(%S+)') or text end
     return text
 end
--- 3.6: gold per hour of the current session for the vertical layout's GP/H row: the Total shown
--- below it (the same report, so the same price source) over the session clock (r.elapsed: stands
--- while paused, starts again from 0 after a reset; not TTL). No time yet (under a second, no
--- session): '—', never a division by zero. The same compact form and ' *' as Total.
-function HUD.GPHValue(r, warning)
-    local seconds = tonumber(r and r.elapsed) or 0
-    local total = tonumber(r and r.total) or 0
-    if seconds < 1 or seconds ~= seconds then return '—' end
-    local perHour = total * 3600 / seconds
+-- GP/H text (3.6; 3.6.1: one calculation, Session.GoldPerHour, for the panel's GP/H row, the full
+-- window's Gold / h row and the hover card). The first minute of a session: 'collecting data…'
+-- instead of an extrapolation; no session: '—'. format: CompactMoney (panel), StatMoney (full
+-- window) or money (hover card, exact). warning: ' *' as on Total.
+HUD.GPH_COLLECTING = 'collecting data…'
+function HUD.GPHValue(r, warning, format)
+    if not (r and r.active) then return '—' end
+    local perHour = ns.Session.GoldPerHour(r)
+    if not perHour then return HUD.GPH_COLLECTING end
     perHour = perHour < 0 and -math.floor(-perHour) or math.floor(perHour)
-    return HUD.CompactMoney(perHour) .. (warning and ' *' or '')
+    return (format or HUD.CompactMoney)(perHour) .. (warning and ' *' or '')
+end
+-- The hover card's note under GP/H: what the number is.
+function HUD.GPHNote()
+    local P = ns.Prices
+    local source = P and P.Source and P.SOURCE_NAMES and P.SOURCE_NAMES[P.Source()] or 'the chosen price source'
+    return 'GP/H = Total / session time. Loot is valued at ' .. source .. ' prices: an estimate, not necessarily gold earned.'
+end
+-- Idle / auto-paused for the status word: a passive session is only marked idle (3.6.1), any
+-- other session is auto-paused.
+function HUD.Idle(r, current)
+    if not (r and current) then return false end
+    if r.passive then return (current.idle or (r.paused and current.autoPaused)) and true or false end
+    return (r.paused and current.autoPaused) and true or false
 end
 function HUD.CompactCount(n)
     n = math.floor(tonumber(n) or 0)
@@ -830,7 +849,7 @@ HUD.STAT_TIPS = {
     items = {'Items', 'Total items looted, including stack quantities.'},
     coins = {'Coins', 'Gold collected during this session.'},
     loot = {'Loot', 'Estimated value of every looted item, Skinning included.'},
-    perHour = {'Gold / hour', 'Estimated gold earned per hour.'},
+    perHour = {'Gold / hour', 'Total / session time (the same GP/H as the collapsed panel), after the first minute. Loot at the chosen price source: an estimate.'},
     total = {'Total', 'Coins + estimated loot value.'},
 }
 HUD.STAT_BASE = {
@@ -967,7 +986,7 @@ function HUD:SetStatTexts(r)
     local plain = {
         kills = {thousands(r.kills)}, items = {thousands(r.itemCount)}, coins = {HUD.StatMoney(r.coins)},
         loot = {HUD.StatMoney(r.itemValue), incomplete},
-        perHour = {HUD.StatMoney(r.perHour), incomplete}, total = {HUD.StatMoney(r.total), incomplete},
+        perHour = {HUD.GPHValue(r, false, HUD.StatMoney), incomplete and r.perHourReady}, total = {HUD.StatMoney(r.total), incomplete},
     }
     for _, row in ipairs(list) do
         if row.quality ~= nil then

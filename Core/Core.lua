@@ -374,13 +374,27 @@ function S.Reset()
     S.Start(true)
 end
 
+-- 3.6.1: GP/H of a report, the one calculation behind the session window (GP/H row, Gold / h row)
+-- and its hover card: the report's Total (coins + loot at the chosen price source) over the
+-- report's session time (r.elapsed: the same session as the loot; stands while paused, 0 after a
+-- reset, kept over a /reload; a passive session counts its idle time too, see Watch.CheckIdle).
+-- Under GPH_MIN_SECONDS there is no believable average yet: nil ('collecting data'), never an
+-- extrapolation of the first seconds. No cap and no factor. Returns copper per hour or nil, seconds.
+S.GPH_MIN_SECONDS = 60
+function S.GoldPerHour(r)
+    local seconds = tonumber(r and r.elapsed) or 0
+    if seconds ~= seconds or seconds < 0 then seconds = 0 end
+    if seconds < S.GPH_MIN_SECONDS then return nil, seconds end
+    return (tonumber(r.total) or 0) * 3600 / seconds, seconds
+end
+
 function S.GetReport()
     if not session then
         return {active = false, running = false, elapsed = 0, minutes = 0,
             total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, perHour = 0, xp = 0, xpPerHour = 0, paused = false, finished = false,
             coins = 0, items = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0,
             itemCount = 0, itemValue = 0, pending = 0, qualities = {},
-            passive = false, context = S.Context()}
+            passive = false, context = S.Context(), perHourReady = false}
     end
     local now = GetTime()
     local elapsed = session.minutes and session.minutes * 60 or math.max(0, now - session.started)
@@ -421,7 +435,9 @@ function S.GetReport()
     result.skins = session.skins or 0
     result.killsPerHour = result.kills * 3600 / math.max(elapsed, 1)
     result.busy = ns.Tracker and session.minutes == nil and ns.Tracker.Busy() or session.busy or 0
-    result.perHour = result.total * 3600 / math.max(elapsed, 1)
+    -- 3.6.1: from S.GoldPerHour (0 and perHourReady = false for the first minute).
+    local gph = S.GoldPerHour(result)
+    result.perHour, result.perHourReady = gph or 0, gph ~= nil
     result.xp = session.xp or 0
     result.xpPerHour = result.xp * 3600 / math.max(elapsed, 1)
     local state = ns.Leveling and ns.Leveling.PlayerState()
