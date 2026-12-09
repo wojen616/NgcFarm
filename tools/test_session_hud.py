@@ -155,7 +155,7 @@ class SessionHUDTest(unittest.TestCase):
             coreFrame.event(coreFrame, 'CHAT_MSG_LOOT', 'You receive loot: |Hitem:8170:0|h[Rugged Leather]|hx10.')
             clock = 1600
             f.scripts.OnUpdate(f, .5)
-            assert(f.statRows.perHour.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
+            assert(f.statRows.perHour.value:GetText() == 'collecting data…')
             f.scripts.OnUpdate(f, .5)
             assert(f.statRows.perHour.value:GetText() == '11|TInterface\\\\MoneyFrame\\\\UI-GoldIcon:0:0:2:0|t 26|TInterface\\\\MoneyFrame\\\\UI-SilverIcon:0:0:2:0|t 32|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t' and f.state:GetText():find('10:00', 1, true))
             f.scripts.OnDragStart(f); assert(f.moving)
@@ -169,7 +169,7 @@ class SessionHUDTest(unittest.TestCase):
             f.startStop.scripts.OnClick()
             assert(not ns.Session.GetReport().running and ns.Session.GetReport().paused and f.startStop:GetText() == 'Resume')
             f.reset.scripts.OnClick()
-            assert(ns.Session.GetReport().running and f.statRows.perHour.value:GetText() == '0|TInterface\\\\MoneyFrame\\\\UI-CopperIcon:0:0:2:0|t')
+            assert(ns.Session.GetReport().running and f.statRows.perHour.value:GetText() == 'collecting data…')
         ''')
 
     def test_persisted_visible_hud_restores_without_starting_session(self):

@@ -267,7 +267,7 @@ test('session window collapses to a bar with the total and a hover card', functi
     GameTooltip.lines = nil
     f.barHit.scripts.OnEnter(f.barHit)
     local card = table.concat(GameTooltip.lines or {}, '\n')
-    for _, want in ipairs({'Status: Running', 'Gold/h: ', 'Total: ', 'Coins: ', 'Loot: ', 'Kills: '}) do
+    for _, want in ipairs({'Status: Running', 'GP/H: collecting data…', 'GP/H time: 0:00', 'not necessarily gold earned', 'Total: ', 'Coins: ', 'Loot: ', 'Kills: '}) do
         assert(card:find(want, 1, true), want .. ' in\n' .. card)
     end
     GameTooltip.lines = nil; f.scripts.OnUpdate(f, 1)

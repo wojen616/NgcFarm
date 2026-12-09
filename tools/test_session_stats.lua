@@ -412,7 +412,8 @@ test('statistics 3.0: one Loot - skinned items and cloth count once in Items, Lo
     assert(r.skinValue == nil and r.clothValue == nil and r.showSkins == nil, 'no separate Skins / Cloth numbers')
     assert(r.itemCount == 6 and r.itemValue == net(100, 4) + net(10000, 1) + net(50000, 1), 'every item once in Loot')
     assert(r.lootValue == r.itemValue and r.total == r.coins + r.itemValue, 'Total = Coins + Loot')
-    assert(r.perHour == r.total * 3600 / math.max(r.elapsed, 1), 'gold/h from the recorded total and the active time')
+    local gph = S.GoldPerHour(r)                                -- 3.6.1: one GP/H calculation, nothing in the first minute
+    assert(r.perHour == (gph or 0) and r.perHourReady == (gph ~= nil) and (gph == nil) == (r.elapsed < 60), 'gold/h from the recorded total and the session time')
     local n, v = qualitySums(r)
     assert(n == 6 and v == r.itemValue, 'the quality rows hold them once')
     assert(rows.loot.value:GetText() == ns.Money(r.itemValue) and rows.skins == nil and rows.cloth == nil)

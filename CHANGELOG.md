@@ -1,5 +1,31 @@
 # NgcFarm changelog
 
+## 3.6.2 — GP/H from the whole session (2026-12-09)
+- **Cause of the wrong GP/H** (e.g. ~1,418g/h after 5g): in Passive the auto-pause (3 min without
+  kills, loot windows or combat) paused the session **and took the idle minutes off its clock**, so
+  the passive clock held only the seconds around fights (0:12 for 5 kills) while the loot was the
+  whole session's. Loot and time were the same session; zone changes and /reload kept both (no
+  reset); bag contents are never counted (only "You receive loot" / coin chat lines). Loot received
+  while auto-paused (gathering, chests without a fight) was even dropped.
+- **Passive is never paused for idling** any more: its clock keeps the idle time while tracking is
+  on, loot received while idle counts, the status shows *Passive (idle)* as before. The location
+  history (recent-location farms) still counts active seconds only. Farm / recording sessions keep
+  their auto-pause (idle time not counted there, unchanged).
+- **One GP/H calculation** (`Session.GoldPerHour`): Total / session time, no cap and no factor.
+  The first **60 seconds** show **GP/H: collecting data…**; then the average of the whole session,
+  refreshed every second without new loot. The panel's GP/H row, the full window's *Gold / h* row and
+  the hover card use it (`report.perHour` / `perHourReady` come from it too).
+- Hover card: **GP/H** (exact), **GP/H time** (the time used, *idle included* in Passive) and a note:
+  loot is valued at the chosen price source, an estimate, not necessarily gold earned.
+- An explicit pause stops time and loot (as before); a reset (Reset, passive R) clears time, loot and
+  GP/H together; /reload brings the passive session back with its time and loot (time offline not
+  counted, as before).
+- Tests: `tools/test_visibility.lua` GP/H tests rewritten (start / 12 s / 59 s / 60 s, the 5g in
+  10 min with 8 min idle = 30g/h check, loot while idle, pause / resume, reset and R, zone change,
+  /reload); passive, leveling, session-stats and HUD tests updated to the new rules. Pre-existing
+  failures unchanged (`test_shortcuts.lua` 11/13, one `test_main_window.lua` case). Not tested in
+  the game client.
+
 ## 3.6.1 — Reagent Bag in "Bags: X free" (2026-12-09)
 - **Fixed**: the free-slot counter (Options -> *Bag space*) counted only the backpack and bags 1-4,
   so it showed too little room with a Reagent Bag equipped. **Bags: X free** is now the sum of the

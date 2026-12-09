@@ -541,23 +541,27 @@ test('locations: several subzones never reset the totals; each visit is its own 
     assert(S.Current().kills == 6 and ns.Kills.Count(113) == 3, 'K counts unchanged by locations')
 end)
 
-test('bounded history of locations: the oldest go, totals stay; auto-pause takes idle time off the location', function()
+test('bounded history of locations: the oldest go, totals stay; idle time is not active time of the location (3.6.1: the session clock keeps it)', function()
     local S, P = ns.Session, ns.Passive
     login()
     for i = 1, P.MAX_SEGMENTS + 6 do move('Sub ' .. i); kill(113); clock = clock + 10 end
     move('Empty 1'); move('Empty 2')                         -- stays without anything are not kept
     assert(#segs() <= P.MAX_SEGMENTS, 'kept: ' .. #segs())
     assert(S.GetReport().kills == P.MAX_SEGMENTS + 6 and S.Current().npcKills[113] == P.MAX_SEGMENTS + 6, 'totals keep every kill')
-    -- Auto-pause: idle minutes are not active time of the location either.
+    -- Idle: the minutes are not active time of the location (its farm snapshot keeps active time),
+    -- but the passive session is never paused: its clock (GP/H) keeps them (3.6.1).
     move('Idle place'); kill(113)
     local g = segs()[#segs()]
     ns.Watch.CheckIdle(clock)                                 -- (sees the kill: active now)
+    local before = S.GetReport().elapsed
     clock = clock + 400
-    assert(ns.Watch.CheckIdle(clock) and S.IsPaused(), 'auto-paused')
-    assert(P.Seconds(g) == 0 and not g.runFrom, 'idle time taken off: ' .. P.Seconds(g))
+    assert(ns.Watch.CheckIdle(clock) and S.IsRunning() and not S.IsPaused() and S.Current().idle, 'idle, not paused')
+    assert(S.GetReport().elapsed == before + 400, 'the session clock keeps the idle time')
+    assert(P.Seconds(g) == 0 and not g.runFrom, 'idle time taken off the location: ' .. P.Seconds(g))
+    assert(not ns.Watch.CheckIdle(clock + 5) and P.Seconds(g) == 0, 'once')
     ns.Watch.OnCombat(clock)
     clock = clock + 20
-    assert(S.IsRunning() and P.Seconds(g) == 20, 'resumed: ' .. P.Seconds(g))
+    assert(S.IsRunning() and not S.Current().idle and P.Seconds(g) == 20, 'active again: ' .. P.Seconds(g))
 end)
 
 test('Rec: the choice shows the recent location; Cancel changes nothing; disabled without kills', function()
