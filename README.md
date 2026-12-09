@@ -35,7 +35,7 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 
 **Session window** (movable, scalable, collapsible)
 - Rows: **Kills**, **Items** (pieces), **Coins**, **Loot**, loot by quality (Poor ... Legendary),
-  **Gold / h**, **Total**; XP/h and time to level; bag space and players nearby (optional).
+  **Gold / h**, **Total**; XP/h and time to level; bag space (backpack, bags and Reagent Bag; never the bank) and players nearby (optional).
 - **Passive tracking** (on by default): when no farm is active and nothing is recorded, kills, loot,
   coins, XP and time are still counted - per place you stay in (map and subzone). **R** resets it
   after a confirmation (saved farms, history and `K: n` stay).

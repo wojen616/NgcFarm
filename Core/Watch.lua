@@ -18,17 +18,82 @@ local function say(text) if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessag
 local function S() return ns.Session end
 
 -- Bags ----------------------------------------------------------------------
--- Free slots in ordinary bags (profession bags do not take loot).
-function W.FreeSlots()
-    local container = C_Container
-    local getFree = container and container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
-    if type(getFree) ~= 'function' then return nil end
-    local free, any = 0, false
-    for bag = 0, 4 do
-        local n, kind = call(getFree, bag)
-        if type(n) == 'number' and (kind == nil or kind == 0) then free = free + n; any = true end
+-- 3.6.1: the bags NgcFarm counts are the backpack, the ordinary bags and the Reagent Bag; never
+-- the bank (character / account bank tabs) or the keyring. Bag ids come from the client
+-- (Enum.BagIndex, Constants.InventoryConstants), not from fixed numbers: no ReagentBag in
+-- Enum.BagIndex means no Reagent Bag. Profession bags among the ordinary bags still do not count
+-- (they do not take ordinary loot); the Reagent Bag counts whatever family it reports.
+local function constant(key, global)
+    local c = type(Constants) == 'table' and type(Constants.InventoryConstants) == 'table' and Constants.InventoryConstants[key]
+    if type(c) == 'number' then return c end
+    local g = _G[global]
+    return type(g) == 'number' and g or nil
+end
+local function bagIndex(key)
+    local e = type(Enum) == 'table' and type(Enum.BagIndex) == 'table' and Enum.BagIndex[key]
+    return type(e) == 'number' and e or nil
+end
+
+-- {regular = {ids}, reagent = {ids}}
+function W.BagIds()
+    local reagent, isReagent = {}, {}
+    local first = bagIndex('ReagentBag')
+    if first then
+        local n = constant('NumReagentBagSlots', 'NUM_REAGENTBAG_SLOTS') or 1
+        for i = 0, n - 1 do reagent[#reagent + 1] = first + i; isReagent[first + i] = true end
     end
-    return any and free or nil
+    local backpack = bagIndex('Backpack') or (type(BACKPACK_CONTAINER) == 'number' and BACKPACK_CONTAINER) or 0
+    local bags = constant('NumBagSlots', 'NUM_BAG_SLOTS') or 4
+    local regular = {}
+    for id = backpack, backpack + bags do
+        if not isReagent[id] then regular[#regular + 1] = id end
+    end
+    return {regular = regular, reagent = reagent}
+end
+
+local function containerFn(name)
+    local container = C_Container
+    local fn = container and container[name] or _G[name]
+    return type(fn) == 'function' and fn or nil
+end
+local function number(v) return type(v) == 'number' and public(v) and v or nil end
+
+-- {free, slots, regular = {free, slots}, reagent = {free, slots, equipped}} or nil (no bag API).
+-- slots is nil when the client cannot tell bag sizes.
+function W.BagSpace()
+    local getFree = containerFn('GetContainerNumFreeSlots')
+    if not getFree then return nil end
+    local getSlots = containerFn('GetContainerNumSlots')
+    local ids = W.BagIds()
+    local function part(list, reagent)
+        local p, any, sized = {free = 0, slots = 0, equipped = false}, false, getSlots ~= nil
+        for _, bag in ipairs(list) do
+            local n, kind = call(getFree, bag)
+            n = number(n)
+            if n and (reagent or kind == nil or kind == 0) then
+                local size = getSlots and number(call(getSlots, bag))
+                if size == nil then sized = false end
+                p.free, any = p.free + n, true
+                p.slots = p.slots + (size or 0)
+                if (size or n) > 0 then p.equipped = true end
+            end
+        end
+        if not sized then p.slots = nil end
+        return p, any
+    end
+    local regular, anyRegular = part(ids.regular, false)
+    local reagent, anyReagent = part(ids.reagent, true)
+    if not (anyRegular or anyReagent) then return nil end
+    reagent.equipped = anyReagent and reagent.equipped or false
+    regular.equipped = nil
+    local slots = regular.slots and reagent.slots and (regular.slots + reagent.slots) or nil
+    return {free = regular.free + reagent.free, slots = slots, regular = regular, reagent = reagent}
+end
+
+-- Free slots in all the counted bags (ordinary bags + Reagent Bag), or nil.
+function W.FreeSlots()
+    local space = W.BagSpace()
+    return space and space.free or nil
 end
 
 local samples = {}
@@ -36,27 +101,64 @@ local samples = {}
 function W.BagsOn() return db().bagCheck == true end
 function W.SampleBags(t)
     if not W.BagsOn() then return end
-    local free = W.FreeSlots()
-    if not free then return end
+    local space = W.BagSpace()
+    if not space then return end
     t = t or now()
-    samples[#samples + 1] = {t = t, free = free}
+    samples[#samples + 1] = {t = t, free = space.free, slots = space.slots}
     while #samples > 1 and t - samples[1].t > W.WINDOW do table.remove(samples, 1) end
 end
 function W.ResetBags() samples = {} end
 
--- {free, perMinute (slots filled per minute), minutes (until full), warn}
+-- Slots filled between two samples: free slots lost, corrected by bags put on or taken off in
+-- between (a new bag adds free slots but fills nothing), when the bag sizes are known.
+local function filled(first, last)
+    local n = first.free - last.free
+    if first.slots and last.slots then n = n + (last.slots - first.slots) end
+    return n
+end
+
+-- {free, perMinute (slots filled per minute), minutes (until full), warn,
+--  regular = {free, slots}, reagent = {free, slots, equipped}}
+-- free and the forecast use the same bags (ordinary + Reagent Bag). warn also when the ordinary
+-- bags are full: most loot cannot go into the Reagent Bag.
 function W.Bags()
     if not W.BagsOn() then return nil end
-    local free = W.FreeSlots()
-    if not free then return nil end
+    local space = W.BagSpace()
+    if not space then return nil end
+    local free = space.free
     local first, last = samples[1], samples[#samples]
     local perMinute, minutes
-    if first and last and last.t - first.t >= 120 and first.free > last.free then
-        perMinute = (first.free - last.free) / ((last.t - first.t) / 60)
-        minutes = free / perMinute
+    if first and last and last.t - first.t >= 120 then
+        local n = filled(first, last)
+        if n > 0 then
+            perMinute = n / ((last.t - first.t) / 60)
+            minutes = free / perMinute
+        end
     end
-    return {free = free, perMinute = perMinute, minutes = minutes,
-        warn = free <= W.BAG_WARN_FREE or (minutes ~= nil and minutes < W.BAG_WARN_MINUTES)}
+    return {free = free, perMinute = perMinute, minutes = minutes, regular = space.regular, reagent = space.reagent,
+        warn = free <= W.BAG_WARN_FREE or (minutes ~= nil and minutes < W.BAG_WARN_MINUTES)
+            or (space.reagent.equipped and space.regular.free == 0) or false}
+end
+
+-- Tooltip lines: the split between the ordinary bags and the Reagent Bag.
+function W.BagLines(b)
+    if not b then return {} end
+    local function count(p) return p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') end
+    local lines = {'Ordinary bags: ' .. count(b.regular)}
+    if b.reagent.equipped then
+        lines[#lines + 1] = 'Reagent Bag: ' .. count(b.reagent)
+        lines[#lines + 1] = {'Reagent Bag slots take only reagents (crafting materials).', note = true}
+    else
+        lines[#lines + 1] = 'Reagent Bag: none equipped'
+    end
+    if b.minutes then
+        lines[#lines + 1] = string.format('Full in ~%d min at %.1f slots/min (both kinds of bags).', math.floor(b.minutes + .5), b.perMinute)
+    end
+    if b.reagent.equipped and b.regular.free == 0 then
+        lines[#lines + 1] = {'Ordinary bags are full: most loot cannot be picked up.', warn = true}
+    end
+    lines[#lines + 1] = {'Bank is not counted.', note = true}
+    return lines
 end
 
 -- Idle pause / auto start ------------------------------------------------------
@@ -174,9 +276,21 @@ function W.ResetCrowd() players, tapped = {}, {} end
 
 -- Events ------------------------------------------------------------------------
 local events = CreateFrame('Frame')
-for _, e in ipairs({'PLAYER_REGEN_DISABLED', 'LOOT_OPENED', 'NAME_PLATE_UNIT_ADDED'}) do pcall(events.RegisterEvent, events, e) end
+-- 3.6.1: bag contents (BAG_UPDATE_DELAYED) and bags put on / taken off (BAG_CONTAINER_UPDATE)
+-- show in "Bags: X free" at once, not only at the window's next second.
+for _, e in ipairs({'PLAYER_REGEN_DISABLED', 'LOOT_OPENED', 'NAME_PLATE_UNIT_ADDED', 'BAG_UPDATE_DELAYED', 'BAG_CONTAINER_UPDATE'}) do
+    pcall(events.RegisterEvent, events, e)
+end
+function W.BagsChanged()
+    if not W.BagsOn() then return false end
+    local HUD = ns.SessionHUD
+    if not (HUD and HUD.frame and HUD.frame:IsShown()) then return false end
+    HUD:Refresh()
+    return true
+end
 events:SetScript('OnEvent', function(_, event, unit)
-    if event == 'PLAYER_REGEN_DISABLED' then W.OnCombat()
+    if event == 'BAG_UPDATE_DELAYED' or event == 'BAG_CONTAINER_UPDATE' then W.BagsChanged()
+    elseif event == 'PLAYER_REGEN_DISABLED' then W.OnCombat()
     elseif event == 'LOOT_OPENED' then W.Activity()
     elseif event == 'NAME_PLATE_UNIT_ADDED' then W.SeePlayer(unit) end
 end)

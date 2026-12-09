@@ -736,6 +736,115 @@ test('GP/H: stands while the session is paused, goes on after Resume; R reset gi
     assert(plain(f.vgph:GetText()) == 'GP/H: —', plain(f.vgph:GetText()))
 end)
 
+-- ---------------------------------------------------------------- 3.6.1: Reagent Bag in "Bags: X free"
+-- Client bag ids as in the Forever docs (BagIndexConstants): bank tabs and the keyring exist but never count.
+local function bagClient(free, slots, family, reagentId)
+    Enum = {BagIndex = {Keyring = -1, Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = reagentId,
+        CharacterBankTab_1 = 6, AccountBankTab_1 = 15}}
+    Constants = {InventoryConstants = {NumBagSlots = 4, NumReagentBagSlots = 1}}
+    family = family or {}
+    C_Container = {
+        GetContainerNumFreeSlots = function(bag) return free[bag] or 0, family[bag] or 0 end,
+        GetContainerNumSlots = function(bag) return slots[bag] or 0 end,
+    }
+end
+local function noBagClient() Enum, Constants, C_Container = nil, nil, nil end
+
+test('bags: ordinary bags + Reagent Bag (from Enum.BagIndex), never the bank, keyring or profession bags', function()
+    local W = ns.Watch
+    -- 9 free in ordinary bags (5 + 4), a full bag, a herb bag (family 32), 2 free in the Reagent Bag, bank / keyring free.
+    local free = {[-1] = 10, [0] = 5, 4, 0, 6, 0, [5] = 2, [6] = 20, [15] = 30}
+    local slots = {[-1] = 12, [0] = 16, 10, 10, 12, 10, [5] = 4, [6] = 28, [15] = 98}
+    bagClient(free, slots, {[3] = 32}, 5)
+    local space = W.BagSpace()
+    assert(space.free == 11 and W.FreeSlots() == 11, 'user example: 9 + 2 = 11, got ' .. tostring(space.free))
+    assert(space.regular.free == 9 and space.regular.slots == 46, 'ordinary: ' .. space.regular.free .. '/' .. tostring(space.regular.slots))
+    assert(space.reagent.free == 2 and space.reagent.slots == 4 and space.reagent.equipped)
+    -- The Reagent Bag id comes from the client: elsewhere it is counted there, and bag 5 is then an ordinary one.
+    free, slots = {[0] = 5, 4, [7] = 3}, {[0] = 16, 10, [7] = 8}
+    bagClient(free, slots, nil, 7)
+    space = W.BagSpace()
+    assert(space.reagent.free == 3 and space.regular.free == 9 and space.free == 12, 'Reagent Bag at id 7: ' .. space.free)
+    -- No ReagentBag in Enum.BagIndex: no Reagent Bag (no fixed slot number assumed).
+    bagClient({[0] = 5, [5] = 2}, {[0] = 16, [5] = 4}, nil, nil)
+    space = W.BagSpace()
+    assert(space.free == 5 and not space.reagent.equipped, 'no ReagentBag in the client: ' .. space.free)
+    -- No Reagent Bag equipped: 0 slots there, shown as none.
+    bagClient({[0] = 5, 4}, {[0] = 16, 10}, nil, 5)
+    space = W.BagSpace()
+    assert(space.free == 9 and not space.reagent.equipped and space.reagent.slots == 0)
+    -- A Reagent Bag that reports a bag family still counts (it is not a profession bag).
+    bagClient({[0] = 1, [5] = 6}, {[0] = 16, [5] = 16}, {[5] = 2048}, 5)
+    assert(W.FreeSlots() == 7)
+    noBagClient()
+    assert(W.FreeSlots() == nil and W.Bags() == nil)
+end)
+
+test('bags: "full in ~Y min" from the same bags; putting on a bag does not upset it; ordinary bags full warns', function()
+    local W, S = ns.Watch, ns.Session
+    local free = {[0] = 6, 5, [5] = 9}
+    local slots = {[0] = 16, 10, [5] = 12}
+    bagClient(free, slots, nil, 5)
+    NgcFarmDB.bagCheck = true
+    W.ResetBags(); S.Start(true)
+    W.SampleBags(1000)
+    free[5] = 5; W.SampleBags(1300)                       -- 4 slots filled in the Reagent Bag in 5 min
+    local b = W.Bags()
+    assert(b.free == 16 and math.abs(b.perMinute - .8) < 1e-9 and math.abs(b.minutes - 20) < 1e-9 and not b.warn,
+        'reagent slots count in the forecast: ' .. tostring(b.minutes))
+    -- A new 16-slot bag goes on: 16 more free slots but nothing filled -> the same rate, more minutes.
+    free[2], slots[2] = 16, 16; W.SampleBags(1400)
+    b = W.Bags()
+    assert(b.free == 32 and math.abs(b.perMinute - (4 / (400 / 60))) < 1e-9 and math.abs(b.minutes - b.free / b.perMinute) < 1e-9,
+        'equipping a bag is not "negative loot": ' .. tostring(b.perMinute))
+    -- Free slots only in the Reagent Bag: warned even though the total is not low.
+    free[0], free[1], free[2], free[5] = 0, 0, 0, 7
+    W.ResetBags()
+    b = W.Bags()
+    assert(b.free == 7 and b.warn, 'ordinary bags full warns')
+    local text = {}
+    for _, line in ipairs(W.BagLines(b)) do text[#text + 1] = type(line) == 'table' and line[1] or line end
+    text = table.concat(text, '\n')
+    assert(find(text, 'Ordinary bags are full'), text)
+    NgcFarmDB.bagCheck = nil
+    noBagClient()
+end)
+
+test('bags: one Bags row in the window, the split in its tooltip and the hover card, refreshed on bag events', function()
+    bagClient({[0] = 5, 4, [5] = 2}, {[0] = 16, 10, [5] = 4}, nil, 5)
+    NgcFarmDB.bagCheck = true
+    local f = open()
+    ns.Session.Start(true); HUD:Refresh()
+    local watch = plain(f.watch:GetText())
+    assert(find(watch, 'Bags: 11 free') and not find(watch, 'Reagent'), 'one Bags row with the sum: ' .. watch)
+    -- The full window's Bags line: hover shows the split and the reagent note.
+    local hit
+    for _, h in ipairs(f.hovers) do if h.line == f.watch then hit = h end end
+    assert(hit, 'the Bags line has a hover area')
+    GameTooltip.lines = {}; GameTooltip.text = nil
+    hit.scripts.OnEnter(hit)
+    local tip = table.concat(GameTooltip.lines, '\n')
+    assert(find(GameTooltip.text, 'Bags: 11 free'), tostring(GameTooltip.text))
+    assert(find(tip, 'Ordinary bags: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4') and find(tip, 'only reagents'), tip)
+    assert(find(tip, 'Bank is not counted'), tip)
+    -- The collapsed hover card: the Bags row and its split under it.
+    GameTooltip.lines = {}
+    HUD:ShowDetails(f.barHit)
+    tip = table.concat(GameTooltip.lines, '\n')
+    assert(find(tip, 'Bags: 11 free') and find(tip, 'Ordinary: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4, reagents only'), tip)
+    -- Loot into the Reagent Bag, then a bag event: the line follows at once (no OnUpdate tick).
+    local free = {[0] = 5, 4, [5] = 0}
+    C_Container.GetContainerNumFreeSlots = function(bag) return free[bag] or 0, 0 end
+    events('BAG_UPDATE_DELAYED')
+    assert(find(plain(f.watch:GetText()), 'Bags: 9 free'), plain(f.watch:GetText()))
+    -- A bag taken off (BAG_CONTAINER_UPDATE) too.
+    free[1] = 0; C_Container.GetContainerNumSlots = function(bag) return ({[0] = 16, [5] = 4})[bag] or 0 end
+    events('BAG_CONTAINER_UPDATE')
+    assert(find(plain(f.watch:GetText()), 'Bags: 5 free'), plain(f.watch:GetText()))
+    NgcFarmDB.bagCheck = nil
+    noBagClient()
+end)
+
 local failed = 0
 for _, name in ipairs(order) do
     fresh({}, {})
