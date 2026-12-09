@@ -1298,7 +1298,7 @@ function UI:CreateOptions()
 end
 
 -- Options -> Session -> Module shortcuts (3.4): a switch per installed module (on: its icon is in the
--- session window). Disabled modules: a dimmed switch marked Disabled, keeping the saved choice.
+-- session window's module menu, 3.7). Disabled modules: a dimmed switch marked Disabled, keeping the saved choice.
 -- Hiding an icon never turns the module off. Returns the block's height.
 UI.SHORTCUT_ROW=28
 function UI:LayoutShortcutOptions(b,width)
@@ -1320,7 +1320,7 @@ function UI:LayoutShortcutOptions(b,width)
                 local e=row.entry
                 if not e then return end
                 if e.state=='disabled' then tooltip(self,e.label,{'Disabled in the AddOns list. Your choice here is kept.'})
-                else tooltip(self,e.label..' — '..e.action,{e.builtin and 'Show this icon above Total in the session window.' or 'Show this icon above Total in the session window. Hiding it does not turn the module off.'}) end
+                else tooltip(self,e.label..' — '..e.action,{e.builtin and 'Show this icon in the module menu (NgcFarm icon in the session window).' or 'Show this icon in the module menu (NgcFarm icon in the session window). Hiding it does not turn the module off.'}) end
             end
             local function leave() GameTooltip:Hide() end
             row.switch:SetScript('OnEnter',enter);row.switch:SetScript('OnLeave',leave)

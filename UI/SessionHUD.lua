@@ -16,6 +16,8 @@ local STOP_ICON = '|TInterface\\AddOns\\NgcFarm\\Media\\stop.tga:0|t'
 HUD.RESUME_ICON = 'Interface\\Buttons\\UI-RefreshButton'
 -- Show on mouseover switch in the header (2.22).
 HUD.EYE_ICON = 'Interface\\AddOns\\NgcFarm\\Media\\eye.tga'
+-- Module menu button in the header (3.7): NgcFarm's own icon.
+HUD.MENU_ICON = 'Interface\\AddOns\\NgcFarm\\Media\\icon'
 
 local function elapsed(seconds)
     seconds = math.floor(seconds or 0)
@@ -420,7 +422,7 @@ function HUD:MeasureBar()
     -- mode tag; never narrower than the row of buttons.
     local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
         width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0, width('|cffd9a06bGP/H:|r ' .. HUD.GPH_COLLECTING) or 0,
-        width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22)
+        width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.MENU_ROOM)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     m:SetText('')
 end
@@ -493,8 +495,6 @@ function HUD:Layout()
             width = math.max(HUD.BAR_WIDTH, math.ceil(10 + (f.barLeftMin or 186) + HUD.TTL_GAP + reserve + 10))
             slot = width - 20 - HUD.TTL_GAP - reserve
         end
-        -- 3.4: the module shortcuts between the title row and the total (nothing when none is shown).
-        top = self:LayoutShortcuts(top - 2, width) + 2
         try(f.bar, 'ClearAllPoints'); f.bar:SetPoint('TOPLEFT', 10, -top)
         local h = math.floor(top + f.sizes.bar + 10 + .5)
         if f.ttlOn then
@@ -528,7 +528,6 @@ function HUD:Layout()
     put('brand', 6)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); f.rule:SetSize(width, 1); y = y + 7 end
     put('context', 4); put('state', 7)
-    y = self:LayoutShortcuts(y, width)
     y = self:LayoutStats(y, width) + 3
     if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
@@ -552,20 +551,30 @@ function HUD:AnchorHeader(y)
     for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.collapse, 54}, {f.rec, 78}}) do
         if b[1] then try(b[1], 'ClearAllPoints'); b[1]:SetPoint('TOPRIGHT', -b[2], -y) end
     end
+    -- 3.7: the module menu button, the first of the header buttons (left of R's spot) in the full
+    -- window and the horizontal bar; the vertical layout puts it at the right of the title row.
+    if f.menu and f.rec and not HUD.Vertical() then
+        try(f.menu, 'ClearAllPoints'); f.menu:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.MENU_OFFSET, 0)
+    end
 end
 
--- ---------------------------------------------------------------- module shortcuts (3.4)
--- 3.4.1: NgcFarm's own Farms icon first (main window on the farm list), then the modules; the row is
--- centred in the window and centred again whenever an icon is shown or hidden.
--- One small icon per installed module above Total in every layout (the full window: above the
--- statistics, under the mode lines), from the module registry (ns.Modules.Shortcuts): a new
--- module brings its own icon, nothing here knows one by name. Shown: modules that can be used now
--- (loaded, or load on demand: the click loads it). Disabled or uninstalled: no icon. Each icon can
--- be hidden in Options -> Session (NgcFarmDB.hud.shortcuts[id] = false); the choice is kept by id,
--- also while the module is disabled or uninstalled, and hiding one never turns a module off.
--- Icons wrap to the next row when the window is too narrow; with none shown the row and its gap go.
-HUD.SHORTCUT_GAP, HUD.SHORTCUT_ROW_GAP = 6, 4
-function HUD.ShortcutSize() return math.max(18, math.min(30, HUD.FontSize() + 9)) end
+-- ---------------------------------------------------------------- module menu (3.7; shortcuts 3.4)
+-- 3.7: the module shortcuts are no longer a row in the window. One small button with the NgcFarm
+-- icon (the right end of the title row in the vertical layout; the first header button elsewhere)
+-- opens a small menu beside it: a grid of the same icons (at most HUD.MENU_COLUMNS per row, as tall
+-- as the icons need), NgcFarm's own Farms first, then every module that can be used now (loaded, or
+-- load on demand: the click loads it), from the module registry (ns.Modules.Shortcuts): a new module
+-- brings its own icon, nothing here knows one by name. Disabled or uninstalled: no icon and no hole.
+-- Each icon can be hidden in Options -> Session (NgcFarmDB.hud.shortcuts[id] = false); the choice is
+-- kept by id, also while the module is disabled or uninstalled, and hiding one never turns a module
+-- off. With no icon left the button goes too.
+-- The menu closes on a second click on the button, a click anywhere else, Escape, choosing a module,
+-- and with the window (hidden, faded out, a fight). It opens towards the side with room and never
+-- leaves the screen; it follows the window when the window moves or is scaled.
+HUD.MENU_COLUMNS, HUD.MENU_GAP, HUD.MENU_PAD, HUD.MENU_OFFSET_Y = 4, 4, 6, 3
+function HUD.MenuIconSize() return math.max(24, math.min(36, HUD.FontSize() + 17)) end
+-- Kept for Options and older callers: the icon size of the menu.
+function HUD.ShortcutSize() return HUD.MenuIconSize() end
 function HUD.ShortcutShown(id)
     local list = settings().shortcuts
     return not (type(list) == 'table' and list[id] == false)
@@ -576,7 +585,7 @@ function HUD:SetShortcutShown(id, on)
     if on then saved.shortcuts[id] = nil else saved.shortcuts[id] = false end
     self:ShortcutsChanged()
 end
--- The icons the window shows now, in the registry's order.
+-- The icons the menu shows now, in the registry's order.
 function HUD.VisibleShortcuts()
     local out = {}
     local M = ns.Modules
@@ -586,24 +595,141 @@ function HUD.VisibleShortcuts()
     end
     return out
 end
--- The registry or a preference changed: lay out again (the window size follows).
+-- The registry or a preference changed: the button (shown or not) and an open menu follow.
 function HUD:ShortcutsChanged()
-    if self.frame then self:Layout() end
+    local f = self.frame
+    if not f then return end
+    self:PaintMenuButton()
+    self:Layout()
+    local m = self.menu
+    if m and m:IsShown() then
+        if #HUD.VisibleShortcuts() == 0 then m:Hide() else self:RenderMenu() end
+    end
 end
 
-function HUD:ShortcutButton(i)
+-- Columns, rows and the menu's size for n icons: at most HUD.MENU_COLUMNS per row.
+function HUD.MenuGrid(n, size)
+    size = size or HUD.MenuIconSize()
+    local cols = math.max(1, math.min(HUD.MENU_COLUMNS, n))
+    local rows = math.max(1, math.ceil(n / cols))
+    local pad, gap = HUD.MENU_PAD, HUD.MENU_GAP
+    return cols, rows, pad * 2 + cols * size + (cols - 1) * gap, pad * 2 + rows * size + (rows - 1) * gap
+end
+
+-- Where the menu goes (pure: tests call it). b: the button's left / right / top / bottom, w / h:
+-- the menu's size, sw / sh: the screen's, all in the same units (bottom-left origin). Below the
+-- button when it fits, else above; its right edge under the button's right edge (it grows to the
+-- left, into the window) when that fits, else its left edge under the button's left edge. Then held
+-- inside the screen. Returns the menu's left and top, and 'down' / 'up', 'left' / 'right'.
+function HUD.MenuPlacement(b, w, h, sw, sh, gap)
+    gap = gap or HUD.MENU_OFFSET_Y
+    local vdir
+    if b.bottom - gap - h >= 0 then vdir = 'down'
+    elseif b.top + gap + h <= sh then vdir = 'up'
+    else vdir = (b.bottom >= sh - b.top) and 'down' or 'up' end
+    local hdir
+    if b.right - w >= 0 then hdir = 'left'
+    elseif b.left + w <= sw then hdir = 'right'
+    else hdir = (b.right >= sw - b.left) and 'left' or 'right' end
+    local left = hdir == 'left' and (b.right - w) or b.left
+    local top = vdir == 'down' and (b.bottom - gap) or (b.top + gap + h)
+    left = math.max(0, math.min(left, sw - w))
+    top = math.max(math.min(h, sh), math.min(top, sh))
+    return left, top, vdir, hdir
+end
+
+-- The header button (NgcFarm icon). Gold border while the menu is open or under the cursor.
+function HUD:CreateMenuButton()
     local f = self.frame
-    local b = f.shortcuts[i]
-    if b then return b end
-    b = CreateFrame('Button', nil, f, 'BackdropTemplate')
-    skin(b, {.13, .13, .14, 1}, {.27, .27, .29, 1})
+    local b = flatButton(f, nil, HUD.MENU_SIZE)
+    b:SetSize(HUD.MENU_SIZE, HUD.MENU_SIZE)
+    try(b, 'SetFrameLevel', (f:GetFrameLevel() or 1) + 6)    -- above the title row's drag area
     try(b, 'RegisterForClicks', 'LeftButtonUp')
     if type(b.CreateTexture) == 'function' then
-        local pic = b:CreateTexture(nil, 'ARTWORK'); pic:SetPoint('TOPLEFT', 1, -1); pic:SetPoint('BOTTOMRIGHT', -1, 1)
-        try(pic, 'SetTexCoord', .04, .96, .04, .96)
+        local pic = b:CreateTexture(nil, 'ARTWORK'); pic:SetPoint('TOPLEFT', 2, -2); pic:SetPoint('BOTTOMRIGHT', -2, 2)
+        try(pic, 'SetTexture', HUD.MENU_ICON); try(pic, 'SetTexCoord', .06, .94, .06, .94)
+        b.icon = pic
+    end
+    local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', .85, .63, .42, .18) end
+    -- A click only opens or closes the menu: no drag is registered, so it never moves the window.
+    b:SetScript('OnClick', function() HUD:ToggleMenu() end)
+    b:SetScript('OnEnter', function(self)
+        self.hovered = true; HUD:PaintMenuButton()
+        local m = HUD.menu
+        if m and m:IsShown() then return end              -- the open menu has its own tooltips
+        HUD.Tip(self, 'Modules', {'Open the menu of NgcFarm modules.'})
+    end)
+    b:SetScript('OnLeave', function(self) self.hovered = false; HUD:PaintMenuButton(); GameTooltip:Hide() end)
+    f.menu = b
+    return b
+end
+function HUD:PaintMenuButton()
+    local f = self.frame
+    local b = f and f.menu
+    if not b then return end
+    local any = #HUD.VisibleShortcuts() > 0
+    if any then b:Show() else b:Hide() end
+    local open = self.menu and self.menu:IsShown()
+    if open or b.hovered then try(b, 'SetBackdropBorderColor', .85, .63, .42, 1)
+    else try(b, 'SetBackdropBorderColor', .27, .27, .29, 1) end
+    if open then try(b, 'SetBackdropColor', .16, .11, .08, 1) else try(b, 'SetBackdropColor', .13, .13, .14, 1) end
+end
+
+-- The menu frame: a child of the session window (its scale and fading), above it.
+function HUD:CreateMenu()
+    if self.menu then return self.menu end
+    local f = self.frame
+    local m = CreateFrame('Frame', 'NgcFarmModuleMenu', f, 'BackdropTemplate')
+    try(m, 'SetFrameStrata', 'DIALOG'); try(m, 'SetFrameLevel', (f:GetFrameLevel() or 1) + 20); try(m, 'SetToplevel', true)
+    try(m, 'SetClampedToScreen', true)
+    try(m, 'EnableMouse', true)                -- a click between the icons stays in the menu
+    skin(m, {.055, .055, .06, .97}, {.85, .63, .42, 1})
+    m.buttons = {}
+    m:Hide()
+    m:SetScript('OnShow', function(self)
+        pcall(self.RegisterEvent, self, 'GLOBAL_MOUSE_DOWN')
+        HUD:PaintMenuButton()
+    end)
+    m:SetScript('OnHide', function(self)
+        pcall(self.UnregisterEvent, self, 'GLOBAL_MOUSE_DOWN')
+        for _, b in ipairs(self.buttons) do if b.hovered then b.hovered = false; GameTooltip:Hide() end end
+        self.placed = nil
+        HUD:PaintMenuButton()
+    end)
+    -- A click anywhere else closes it (the button's own click toggles it).
+    m:SetScript('OnEvent', function(self, event)
+        if event ~= 'GLOBAL_MOUSE_DOWN' then return end
+        if HUD.Over(self) or HUD.Over(f.menu) then return end
+        self:Hide()
+    end)
+    -- Follows the button: the window moved, was scaled or laid out again.
+    m:SetScript('OnUpdate', function() HUD:PlaceMenu() end)
+    -- Escape closes it (the game closes the frames of this list first).
+    UISpecialFrames = UISpecialFrames or {}
+    table.insert(UISpecialFrames, 'NgcFarmModuleMenu')
+    self.menu = m
+    return m
+end
+function HUD.Over(frame)
+    if not frame then return false end
+    local over = try(frame, 'IsMouseOver')
+    if over == nil and type(MouseIsOver) == 'function' then over = MouseIsOver(frame) end
+    return over and true or false
+end
+
+function HUD:MenuIcon(i)
+    local m = self.menu
+    local b = m.buttons[i]
+    if b then return b end
+    b = CreateFrame('Button', nil, m, 'BackdropTemplate')
+    skin(b, {.1, .1, .11, 1}, {.27, .27, .29, 1})
+    try(b, 'RegisterForClicks', 'LeftButtonUp')
+    if type(b.CreateTexture) == 'function' then
+        local pic = b:CreateTexture(nil, 'ARTWORK'); pic:SetPoint('TOPLEFT', 2, -2); pic:SetPoint('BOTTOMRIGHT', -2, 2)
+        try(pic, 'SetTexCoord', .07, .93, .07, .93)
         b.icon = pic
         try(b, 'SetHighlightTexture', WHITE)
-        local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .1) end
+        local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', .85, .63, .42, .16) end
     end
     b:SetScript('OnClick', function(self) if self.entry then HUD:ShortcutClick(self.entry.id) end end)
     b:SetScript('OnEnter', function(self)
@@ -616,39 +742,28 @@ function HUD:ShortcutButton(i)
         try(self, 'SetBackdropBorderColor', .27, .27, .29, 1)
         GameTooltip:Hide()
     end)
-    f.shortcuts[i] = b
-    -- Faded out (Show on mouseover): no clicks, like the rest of the window.
-    f.mouseRegions = f.mouseRegions or {f}
-    f.mouseRegions[#f.mouseRegions + 1] = b
-    if f.mouseTaken == false then try(b, 'EnableMouse', false) end
+    m.buttons[i] = b
     return b
 end
 
--- Places the icons from y (the distance from the top) across width; returns the y below the row
--- and its gap, or y itself when no icon is shown.
-function HUD:LayoutShortcuts(y, width)
-    local f = self.frame
-    if not f or not f.shortcuts then return y end
+-- Fills the grid from the registry and sizes the menu to it (no empty cells: the last row is shorter).
+function HUD:RenderMenu()
+    local m = self.menu
+    if not m then return end
     local list = HUD.VisibleShortcuts()
-    for i = #list + 1, #f.shortcuts do
-        local b = f.shortcuts[i]
+    for i = #list + 1, #m.buttons do
+        local b = m.buttons[i]
         if b.hovered then b.hovered = false; GameTooltip:Hide() end
         b.entry = nil; b:Hide()
     end
-    f.shortcutRows = 0
-    if #list == 0 then return y end
-    local size, gap = HUD.ShortcutSize(), HUD.SHORTCUT_GAP
-    local perRow = math.max(1, math.floor((width - 20 + gap) / (size + gap)))
-    local rows = math.ceil(#list / perRow)
-    -- 3.4.1: each row is centred in the window (equal gaps; a hidden icon leaves no hole).
+    local size, gap, pad = HUD.MenuIconSize(), HUD.MENU_GAP, HUD.MENU_PAD
+    local cols, rows, w, h = HUD.MenuGrid(#list, size)
     for i, e in ipairs(list) do
-        local b = self:ShortcutButton(i)
-        local col, row = (i - 1) % perRow, math.floor((i - 1) / perRow)
-        local inRow = math.min(perRow, #list - row * perRow)
-        local x0 = math.floor((width - (inRow * size + (inRow - 1) * gap)) / 2 + .5)
+        local b = self:MenuIcon(i)
+        local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
         b.entry = e
         b:SetSize(size, size)
-        try(b, 'ClearAllPoints'); b:SetPoint('TOPLEFT', x0 + col * (size + gap), -(y + row * (size + HUD.SHORTCUT_ROW_GAP)))
+        try(b, 'ClearAllPoints'); b:SetPoint('TOPLEFT', pad + col * (size + gap), -(pad + row * (size + gap)))
         if b.icon then
             try(b.icon, 'SetTexture', e.icon or 'Interface\\Icons\\INV_Misc_QuestionMark')
             try(b.icon, 'SetDesaturated', e.state == 'loadable')
@@ -657,30 +772,79 @@ function HUD:LayoutShortcuts(y, width)
         b:Show()
         if b.hovered then self:ShortcutTooltip(b, e) end
     end
-    f.shortcutRows = rows
-    return y + rows * size + (rows - 1) * HUD.SHORTCUT_ROW_GAP + 7
+    m.cols, m.rows = cols, rows
+    m:SetSize(w, h)
+    m.placed = nil
+    self:PlaceMenu()
 end
 
--- "Mailer — Open mailer", then the module's own line (its context) when it has one.
+-- Places the menu beside the button (HUD.MenuPlacement) in the window's units; again only when the
+-- button, the window's scale or the menu's size changed.
+function HUD:PlaceMenu()
+    local m, f = self.menu, self.frame
+    if not (m and f and f.menu) then return end
+    local b = f.menu
+    local l, r, t, bo = try(b, 'GetLeft'), try(b, 'GetRight'), try(b, 'GetTop'), try(b, 'GetBottom')
+    local own = try(f, 'GetEffectiveScale') or 1
+    local ui = try(UIParent, 'GetEffectiveScale') or 1
+    local sw = (try(UIParent, 'GetWidth') or 0) * ui / own
+    local sh = (try(UIParent, 'GetHeight') or 0) * ui / own
+    local w, h = m:GetWidth(), m:GetHeight()
+    if not (l and r and t and bo) or sw <= 0 or sh <= 0 then
+        -- No coordinates yet (the first frame): under the button, the clamp keeps it on the screen.
+        try(m, 'ClearAllPoints'); m:SetPoint('TOPRIGHT', b, 'BOTTOMRIGHT', 0, -HUD.MENU_OFFSET_Y)
+        return
+    end
+    local key = table.concat({l, r, t, bo, sw, sh, w, h}, ',')
+    if m.placed == key then return end
+    m.placed = key
+    local left, top, vdir, hdir = HUD.MenuPlacement({left = l, right = r, top = t, bottom = bo}, w, h, sw, sh)
+    m.vdir, m.hdir = vdir, hdir
+    try(m, 'ClearAllPoints'); m:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', left, top)
+end
+
+function HUD:OpenMenu()
+    local f = self.frame
+    if not (f and f.menu and f:IsShown()) then return end
+    if #HUD.VisibleShortcuts() == 0 then return end
+    local m = self:CreateMenu()
+    GameTooltip:Hide()
+    m:Show()
+    self:RenderMenu()
+    try(m, 'Raise')
+    self:PaintMenuButton()
+end
+function HUD:CloseMenu()
+    local m = self.menu
+    if m and m:IsShown() then m:Hide() end
+end
+function HUD:ToggleMenu()
+    if self.menu and self.menu:IsShown() then self:CloseMenu() else self:OpenMenu() end
+end
+
+-- Name, then its short description, what a click does and the module's own line (its context).
 function HUD:ShortcutTooltip(owner, e)
     local lines = {}
-    if e.state == 'loadable' then lines[#lines + 1] = 'Loads the module on the first click.' end
+    if type(e.description) == 'string' and e.description ~= '' then lines[#lines + 1] = e.description end
+    lines[#lines + 1] = {'Click: ' .. e.action .. '.', note = true}
+    if e.state == 'loadable' then lines[#lines + 1] = {'Loads the module on the first click.', note = true} end
     if e.Hint then
         local ok, text = pcall(e.Hint)
         if ok and type(text) == 'string' and text ~= '' then lines[#lines + 1] = text end
     end
-    HUD.Tip(owner, e.label .. ' — ' .. e.action, lines)
+    HUD.Tip(owner, e.label, lines)
 end
--- Opens the module's window through its public interface (loading it first when it loads on
--- demand). Nothing else: no mail is sent, no item deleted. A module that cannot open now says why
--- in one short chat line instead of an error.
+-- Closes the menu, then opens the module's window through its public interface (loading it first
+-- when it loads on demand). Nothing else: no mail is sent, no item deleted. A module that cannot
+-- open now says why in one short chat line instead of an error.
 function HUD:ShortcutClick(id)
     GameTooltip:Hide()
+    self:CloseMenu()
     local M = ns.Modules
     if not (M and M.OpenShortcut) then return end
     local ok, msg = M.OpenShortcut(id)
     if not ok and msg and M.Say then M.Say(msg) end
-    self:Layout()
+    self:ShortcutsChanged()
 end
 
 -- ---------------------------------------------------------------- vertical collapsed layout (2.23)
@@ -735,14 +899,15 @@ function HUD:LayoutVertical(ttl)
     local s = f.sizes
     local width = math.max(HUD.V_MIN_WIDTH, f.vWidth or HUD.V_MIN_WIDTH)
     -- Row 1: the title with the live grade and the mode tag; the whole row drags the window.
-    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(width - 20)
+    -- 3.7: the module menu button at the right end of this row; the title stops before it.
+    local menu = f.menu and f.menu:IsShown()
+    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(width - 20 - (menu and HUD.MENU_ROOM or 0))
+    if f.menu then try(f.menu, 'ClearAllPoints'); f.menu:SetPoint('TOPRIGHT', -6, -7) end
     local y = 9 + math.max(s.brand, 14) + 6
     if f.head then f.head:SetSize(width - 2, y - 2) end
     -- Row 2: the header buttons, same order and conditions as ever.
     self:AnchorHeader(y)
     y = y + 18 + 8
-    -- 3.4: the module shortcuts, above Total (no row and no gap when none is shown).
-    y = self:LayoutShortcuts(y - 2, width) + 2
     local top = y
     local function row(line)
         try(line, 'ClearAllPoints'); line:SetPoint('TOPLEFT', 10, -y); line:SetWidth(width - 20)
@@ -789,15 +954,16 @@ end
 -- 2.22: 19 px wider than before for the eye (3 + 16 px), so R, the pictogram and the title keep
 -- their places from the left edge.
 HUD.EYE_WIDTH = 16
-HUD.WIDTH = 250 + 3 + HUD.EYE_WIDTH     -- the full window
+-- 3.7: 21 px wider again for the module menu button (3 + 18 px), left of R's spot.
+HUD.MENU_SIZE = 18
+HUD.MENU_ROOM = HUD.MENU_SIZE + 3
+HUD.WIDTH = 250 + 3 + HUD.EYE_WIDTH + HUD.MENU_ROOM     -- the full window
 HUD.BAR_WIDTH = HUD.WIDTH   -- collapsed: title + buttons, then total and kills
--- The title never runs under the header buttons (R starts at 86 px, collapsed at 114 px).
--- Without R (other modes) it may reach the resume pictogram's spot.
+-- The title never runs under the header buttons. 3.7: the module menu button starts at 86 px
+-- (collapsed at 114 px), where R used to start; it is always there, so R shown or not changes nothing.
 function HUD.BrandWidth(collapsed)
-    local f = HUD.frame
-    local r = f and f.passiveReset and f.passiveReset:IsShown()
-    if collapsed then return r and 100 or 118 end
-    return r and 74 or 100
+    if collapsed then return 100 end
+    return 74
 end
 function HUD.Collapsed() return settings().collapsed == true end
 function HUD:SetCollapsed(on)
@@ -1127,6 +1293,7 @@ HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / eye 
 -- the resume pictogram's spot left of the eye and R left of that. Each is anchored to Rec.
 HUD.RESUME_OFFSET = 3 + HUD.EYE_WIDTH + 3                     -- 22: the pictogram, left of the eye
 HUD.R_OFFSET = HUD.RESUME_OFFSET + 14 + 3                      -- 39: R, left of the pictogram's spot
+HUD.MENU_OFFSET = HUD.R_OFFSET + 16 + 3                        -- 58: the module menu (3.7), left of R's spot
 function HUD.Tip(owner, title, lines)
     GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title)
@@ -1343,6 +1510,8 @@ function HUD:Create()
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('NgcFarm'); GameTooltip:AddLine('Open the main window', 1, 1, 1); GameTooltip:Show()
     end)
     f.main:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    -- 3.7: the module menu button (NgcFarm icon); its menu is made on the first click.
+    self:CreateMenuButton()
     local ok, err = pcall(self.ApplyStyle, self)
     if not ok and DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage('|cffd9a06bNgcFarm|r session window style error: ' .. tostring(err)) end
     f:SetScript('OnDragStart', function(self) startMove(self) end)
@@ -1447,9 +1616,8 @@ function HUD:Create()
     -- Everything in the window that takes the mouse: none of it takes clicks while the window is
     -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
     f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}
-    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
+    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse', 'menu'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
     for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
-    f.shortcuts = {}            -- 3.4: module shortcut buttons (HUD:LayoutShortcuts), added to mouseRegions
     self:PaintEye()
     self:MeasureBar()
     self:Layout()
@@ -1458,7 +1626,7 @@ function HUD:Create()
     f:SetScript('OnShow', function(self)
         self.elapsedUpdate = 0
         -- Installed modules are read again when the window opens (not while it is shown).
-        if ns.Modules and ns.Modules.Invalidate then ns.Modules.Invalidate(); HUD:Layout() end
+        if ns.Modules and ns.Modules.Invalidate then ns.Modules.Invalidate(); HUD:ShortcutsChanged() end
         HUD:MarkRecContext()
         HUD:Refresh()
         self:SetScript('OnUpdate', function(frame, dt)
@@ -1471,6 +1639,7 @@ function HUD:Create()
         self:SetScript('OnUpdate', nil)
         HUD:HideStartChoice()           -- like Cancel: nothing changes
         HUD:HideResetConfirm()
+        HUD:CloseMenu()                 -- 3.7: the module menu goes with the window
         GameTooltip:Hide()
     end)
     return f
@@ -2538,8 +2707,8 @@ function HUD:CursorOver()
 end
 -- Its own pop-ups (Rec's choice, R's confirmation) keep it shown while open.
 function HUD:MenuOpen()
-    local p, c = self.choice, self.confirm
-    return (p and p:IsShown() or c and c:IsShown()) and true or false
+    local p, c, m = self.choice, self.confirm, self.menu
+    return (p and p:IsShown() or c and c:IsShown() or m and m:IsShown()) and true or false
 end
 local function mouseDown()
     if type(IsMouseButtonDown) ~= 'function' then return false end
@@ -2562,6 +2731,7 @@ function HUD:SetFadeAlpha(a)
         -- Nothing hovered is left behind on an unseen window.
         if f.barHit then f.barHit.hovered = false end
         if f.ttlHit then f.ttlHit.hovered = false end
+        self:CloseMenu()                -- 3.7: an unseen window keeps no menu open
     end
 end
 

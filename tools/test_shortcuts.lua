@@ -1,4 +1,4 @@
--- Module shortcuts in the session window (NgcFarm 3.4), on the harness of test_visibility.lua.
+-- Module shortcuts in the session window (NgcFarm 3.4; 3.7: the module menu behind the NgcFarm icon), on the harness of test_visibility.lua.
 -- Run with any Lua 5.1-compatible interpreter or via test_shortcuts.py. Mocked WoW APIs only:
 -- nothing here was run in the game client.
 ROOT = ROOT or (arg and arg[0] and arg[0]:match('^(.*)[/\\]tools[/\\][^/\\]+$')) or '.'
@@ -308,209 +308,266 @@ local function install(id, opts)
     if not opts.lod and opts.enabled ~= false then a.loaded = true; a.register() end
     return a
 end
-local function shown(f)
+-- ---------------------------------------------------------------- 3.7: the module menu
+-- Mocks for the menu: OnHide runs on Hide (as in the game), frame edges, effective scale, events off.
+local baseFresh3 = fresh
+fresh = function(...)
+    baseFresh3(...)
+    local F = getmetatable(UIParent)
+    function F:Hide() local was = self.shown; self.shown = false; if was and self.scripts.OnHide then self.scripts.OnHide(self) end end
+    function F:UnregisterEvent(k) self.events[k] = nil end
+    function F:GetRight() return self.right end
+    function F:GetBottom() return self.bottom end
+    function F:GetEffectiveScale() return self.effective or 1 end
+    function F:GetHeight() return self.height or 100 end
+    UIParent.width, UIParent.height = 1920, 1080
+    UIParent.GetEffectiveScale = function() return 1 end
+    UISpecialFrames = {}
+end
+
+local function menu() return HUD.menu end
+local function icons()
     local out = {}
-    for _, b in ipairs(f.shortcuts) do if b.shown and b.entry then out[#out + 1] = b end end
+    local m = menu()
+    if not (m and m.shown) then return out end
+    for _, b in ipairs(m.buttons) do if b.shown and b.entry then out[#out + 1] = b end end
     return out
 end
-local function ids(f)
+local function ids()
     local out = {}
-    for _, b in ipairs(shown(f)) do out[#out + 1] = b.entry.id end
+    for _, b in ipairs(icons()) do out[#out + 1] = b.entry.id end
     return table.concat(out, ',')
 end
-local function top(w) return -w.point[3] end          -- TOPLEFT, x, -y
-local function left(w) return w.point[2] end
+local function click(b) b.scripts.OnClick(b) end
+local function openMenu(f) click(f.menu); return menu() end
+-- The button's edges on the screen (bottom-left origin) as the game would report them.
+local function at(b, left, top) b.left, b.right, b.top, b.bottom = left, left + HUD.MENU_SIZE, top, top - HUD.MENU_SIZE end
 local function vertical(f) HUD:SetCollapsed(true); HUD:SetCollapsedLayout('vertical'); HUD:Refresh(); return f end
 local function horizontal(f) HUD:SetCollapsed(true); HUD:SetCollapsedLayout('horizontal'); HUD:Refresh(); return f end
-local function ty(line) return -line.point[3] end     -- font strings: TOPLEFT, x, -y
+local function ty(line) return -line.point[3] end
+local function mouseDownAnywhere(m) if m.events.GLOBAL_MOUSE_DOWN then m.scripts.OnEvent(m, 'GLOBAL_MOUSE_DOWN', 'LeftButton') end end
 
-test('three modules: icons in the full window above the statistics, sorted, Mailer / Destroyer / Finances tooltips', function()
+test('header: the NgcFarm icon at the right of the title row (vertical), the first header button elsewhere; no drag', function()
     install('mailer'); install('destroyer'); install('finances')
-    local f = open()
-    assert(ids(f) == 'destroyer,finances,mailer', ids(f))
-    local b = shown(f)
-    local size = HUD.ShortcutSize()
-    for i, x in ipairs(b) do
-        assert(x.width == size and x.height == size, 'small square icons')
-        assert(left(x) == 10 + (i - 1) * (size + HUD.SHORTCUT_GAP), 'evenly spaced')
-        assert(top(x) == top(b[1]), 'one row')
-        assert(x.icon and x.icon.texture == MODULES[x.entry.id].icon, 'the module icon')
-    end
-    assert(top(b[1]) >= ty(f.state) + f.sizes.state, 'under the mode lines')
-    local kills = f.statRows.kills.name
-    assert(ty(kills) >= top(b[1]) + size + 4, 'the statistics start below the icons')
-    assert(tipText(b[3]) == 'Mailer — Open mailer', tostring(GameTooltip.text))
-    assert(tipText(b[1]) == 'Destroyer — Open bag cleanup' and tipText(b[2]) == 'Finances — Open account finances')
+    local f = vertical(open())
+    local b = f.menu
+    assert(b and b:IsShown() and b.icon.texture == HUD.MENU_ICON and HUD.MENU_ICON:find('NgcFarm\\Media\\icon', 1, true), 'NgcFarm icon')
+    assert(b.width == HUD.MENU_SIZE and b.height == HUD.MENU_SIZE, 'small button')
+    assert(b.point[1] == 'TOPRIGHT' and b.point[2] == -6 and b.point[3] == -7, 'right end of the title row')
+    assert(f.brand.width == f.width - 20 - HUD.MENU_ROOM, 'the title stops before the button: ' .. tostring(f.brand.width))
+    assert(-f.rec.point[3] >= 7 + HUD.MENU_SIZE, 'the other header buttons stay in their own row')
+    assert(b.scripts.OnDragStart == nil and b.scripts.OnDragStop == nil, 'a click never starts moving the window')
+    click(b); assert(not f.dragging and not f.moving)
+    click(b)
+    horizontal(f)
+    assert(b.point[1] == 'RIGHT' and b.point[2] == f.rec and b.point[4] == -HUD.MENU_OFFSET, 'horizontal: first of the header buttons')
+    HUD:SetCollapsed(false); HUD:Refresh()
+    assert(b.point[1] == 'RIGHT' and b.point[2] == f.rec, 'full window: first of the header buttons')
+    assert(tipText(b) == 'Modules')
 end)
 
-test('a click opens the module window through its public Open and nothing else', function()
-    install('mailer'); install('destroyer'); install('finances')
-    local f = open()
-    for _, x in ipairs(shown(f)) do
-        assert(x.scripts.OnDragStart == nil, 'a click on an icon never moves the window')
-        x.scripts.OnClick(x)
-    end
-    assert(table.concat(opened, ',') == 'destroyer,finances,mailer' and not f.dragging, table.concat(opened, ','))
-    assert(#messages == 0, 'no message when it opens')
-end)
-
-test('no modules or every icon hidden: no row, no gap, the same height as before 3.4', function()
+test('the old row is gone: every layout as tall as with no modules, statistics move up', function()
     local f = open()
     local full = f.height
     horizontal(f); local hz = f.height
-    vertical(f); local v = f.height
-    assert(#shown(f) == 0 and f.shortcutRows == 0)
+    vertical(f); local v, vTotal = f.height, ty(f.vtotal)
     fresh({}, {})
-    install('mailer'); install('destroyer'); install('finances')
+    install('mailer'); install('destroyer'); install('finances'); for i = 1, 6 do install('mod' .. i) end
     f = open()
-    local size = HUD.ShortcutSize()
-    assert(f.height == full + size + 7, 'full window grows by one row: ' .. f.height .. ' vs ' .. full)
-    horizontal(f); assert(f.height == hz + size + 7, 'horizontal bar grows by one row')
-    vertical(f); assert(f.height == v + size + 7, 'vertical grows by one row')
-    for _, id in ipairs({'mailer', 'destroyer', 'finances'}) do HUD:SetShortcutShown(id, false) end
-    assert(#shown(f) == 0 and f.height == v, 'all hidden: the row and its gap go')
-    HUD:SetCollapsed(false); assert(f.height == full)
+    assert(f.height == full, 'full window: ' .. f.height .. ' vs ' .. full)
+    horizontal(f); assert(f.height == hz, 'horizontal bar')
+    vertical(f); assert(f.height == v and ty(f.vtotal) == vTotal, 'vertical: Total right under the header buttons')
+    assert(ty(f.vgph) == -f.rec.point[3] + 18 + 8, 'GP/H right under the buttons row')
+    assert(f.shortcuts == nil, 'no icons in the window itself')
+    for _, region in ipairs({f.vgph, f.vtotal, f.vkills}) do assert(region:IsShown()) end
 end)
 
-test('every combination of hidden icons in every layout', function()
+test('menu: a grid of at most four columns, Farms first, as tall as the icons need, no holes', function()
     install('mailer'); install('destroyer'); install('finances')
-    local f = open()
-    local list = {'destroyer', 'finances', 'mailer'}
-    for _, layout in ipairs({'full', 'horizontal', 'vertical'}) do
-        if layout == 'full' then HUD:SetCollapsed(false) elseif layout == 'horizontal' then horizontal(f) else vertical(f) end
-        local base
-        for mask = 0, 7 do
-            local want = {}
-            for i, id in ipairs(list) do
-                local on = math.floor(mask / 2 ^ (i - 1)) % 2 == 1
-                HUD:SetShortcutShown(id, on)
-                if on then want[#want + 1] = id end
-            end
-            HUD:Refresh()
-            assert(ids(f) == table.concat(want, ','), layout .. ' mask ' .. mask .. ': ' .. ids(f))
-            for i, x in ipairs(shown(f)) do assert(left(x) == 10 + (i - 1) * (HUD.ShortcutSize() + HUD.SHORTCUT_GAP), 'no holes') end
-            if mask == 0 then base = f.height else assert(f.height == base + HUD.ShortcutSize() + 7, layout .. ' height ' .. mask) end
-        end
-    end
-    -- Saved by id; on is the default (nothing stored).
-    HUD:SetShortcutShown('mailer', false); HUD:SetShortcutShown('finances', true)
-    assert(NgcFarmDB.hud.shortcuts.mailer == false and NgcFarmDB.hud.shortcuts.finances == nil)
-end)
-
-test('collapsed layouts: icons between the buttons and Total, nothing overlaps; the hover card stays on Total', function()
-    install('mailer'); install('destroyer'); install('finances')
-    local f = horizontal(open())
-    local size, b = HUD.ShortcutSize(), shown(f)
-    assert(#b == 3 and top(b[1]) >= 9 + f.sizes.brand, 'under the title row')
-    assert(top(b[1]) >= 6 + 18, 'under the header buttons')
-    assert(ty(f.bar) >= top(b[1]) + size + 4, 'Total below the icons')
-    assert(ty(f.bar) + f.sizes.bar <= f.height, 'fits')
-    vertical(f)
-    b = shown(f)
-    local rec = -f.rec.point[3]
-    assert(top(b[1]) >= rec + 18 + 4, 'under the header buttons row')
-    assert(ty(f.vtotal) >= top(b[1]) + size + 4, 'Total below the icons')
-    assert(-f.barHit.point[3] >= top(b[1]) + size, 'the hover card of Total starts below the icons')
-    for _, x in ipairs(b) do assert(left(x) + size <= f.width - 10, 'inside the window') end
-end)
-
-test('too narrow: icons wrap to the next row without covering Total', function()
-    for i = 1, 9 do install('mod' .. i) end
     local f = vertical(open())
-    local size, gap = HUD.ShortcutSize(), HUD.SHORTCUT_GAP
-    local b = shown(f)
-    assert(#b == 9 and f.shortcutRows >= 2, 'wrapped: ' .. tostring(f.shortcutRows))
-    local perRow = math.floor((f.width - 20 + gap) / (size + gap))
-    local last = 0
-    for i, x in ipairs(b) do
-        assert(left(x) + size <= f.width - 10, 'inside the window: ' .. i)
-        assert(left(x) == 10 + ((i - 1) % perRow) * (size + gap), 'columns')
-        last = math.max(last, top(x) + size)
+    local m = openMenu(f)
+    assert(m and m:IsShown() and ids() == 'farms,destroyer,finances,mailer', ids())
+    local size, gap, pad = HUD.MenuIconSize(), HUD.MENU_GAP, HUD.MENU_PAD
+    assert(m.cols == 4 and m.rows == 1 and m.width == pad * 2 + 4 * size + 3 * gap and m.height == pad * 2 + size, 'one row of 4')
+    for i, b in ipairs(icons()) do
+        assert(b.width == size and b.height == size and b.point[2] == pad + (i - 1) * (size + gap) and b.point[3] == -pad, 'cell ' .. i)
+        assert(b.icon.texture == (i == 1 and ns.Modules.FARMS.icon or MODULES[b.entry.id].icon), 'its own icon')
     end
-    assert(ty(f.vtotal) >= last + 4, 'Total below the last row')
-    -- The full window is wider: fewer rows.
-    HUD:SetCollapsed(false)
-    local rows = f.shortcutRows
-    assert(rows >= 1 and rows <= 2 and ty(f.statRows.kills.name) >= top(shown(f)[#shown(f)]) + size)
+    click(f.menu)
+    install('mod1'); install('mod2')        -- six icons: two rows, the second one with two
+    m = openMenu(f)
+    assert(#icons() == 6 and m.cols == 4 and m.rows == 2 and m.height == pad * 2 + 2 * size + gap, 'two rows')
+    local b = icons()
+    assert(b[5].point[2] == pad and b[5].point[3] == -(pad + size + gap) and b[6].point[2] == pad + size + gap, 'second row from the left')
+    click(f.menu); HUD:SetShortcutShown('mod1', false); HUD:SetShortcutShown('destroyer', false)
+    m = openMenu(f)
+    assert(ids() == 'farms,finances,mailer,mod2' and m.rows == 1, 'hidden icons leave no hole: ' .. ids())
+    click(f.menu); HUD:SetShortcutShown('mod2', false); HUD:SetShortcutShown('mailer', false)
+    m = openMenu(f)
+    assert(m.cols == 2 and m.width == pad * 2 + 2 * size + gap, 'fewer icons: a narrower menu')
 end)
 
-test('load on demand: shown, loaded by the first click, then opened; installed is not loaded', function()
-    install('mailer'); install('finances', {lod = true})
-    local f = open()
-    assert(ids(f) == 'finances,mailer', ids(f))
-    local fin = shown(f)[1]
-    assert(fin.entry.state == 'loadable' and fin.icon.desaturated == true and fin.icon.texture == MODULES.finances.icon, 'icon from its TOC')
-    tipText(fin)
-    assert(GameTooltip.text == 'Finances — Open account finances' and find(table.concat(GameTooltip.lines or {}, '|'), 'Loads the module'))
-    assert(not NgcFarmAPI or not ns.Modules.Get('finances'), 'not loaded before the click')
-    fin.scripts.OnClick(fin)
-    assert(loads[1] == 'NgcFinances' and #loads == 1 and ns.Modules.Get('finances'), 'loaded by the click')
-    assert(opened[1] == 'finances', 'then opened')
-    fin = shown(f)[1]
-    assert(fin.entry.state == 'ready' and fin.icon.desaturated == false)
-    fin.scripts.OnClick(fin)
-    assert(#loads == 1 and opened[2] == 'finances', 'loaded once')
-end)
-
-test('disabled or uninstalled: no icon; Options keep the choice; hiding never turns a module off', function()
+test('menu: only modules that are available; disabled or missing addons leave no empty place', function()
     install('mailer'); install('destroyer', {enabled = false}); install('finances', {lod = true, enabled = false})
     local f = open()
-    assert(ids(f) == 'mailer', ids(f))
-    local states = {}
-    for _, e in ipairs(ns.Modules.Shortcuts()) do states[#states + 1] = e.id .. '=' .. e.state end
-    assert(table.concat(states, ',') == 'destroyer=disabled,finances=disabled,mailer=ready', table.concat(states, ','))
-    HUD:SetShortcutShown('mailer', false)
-    assert(ids(f) == '' and ns.Modules.Get('mailer'), 'module still loaded')
-    -- Uninstalled after a /reload: the choice is kept for when it comes back.
-    local db = NgcFarmDB
-    fresh(db, {}); install('destroyer')
-    f = open()
-    assert(ids(f) == 'destroyer' and NgcFarmDB.hud.shortcuts.mailer == false)
-    fresh(db, {}); install('mailer'); install('destroyer')
-    f = open()
-    assert(ids(f) == 'destroyer', 'Mailer back, still hidden: ' .. ids(f))
-    -- An old module version without the TOC field: only what registers counts.
-    fresh({}, {}); install('mailer', {noMeta = true}); install('finances', {lod = true, noMeta = true})
-    f = open()
-    assert(ids(f) == 'mailer')
+    openMenu(f)
+    assert(ids() == 'farms,mailer', ids())
+    click(f.menu)
+    for _, id in ipairs({'farms', 'mailer'}) do HUD:SetShortcutShown(id, false) end
+    assert(not f.menu:IsShown(), 'nothing to show: no button')
+    vertical(f); assert(f.brand.width == f.width - 20, 'the title takes the whole row')
+    click(f.menu); assert(not (menu() and menu():IsShown()), 'a hidden button opens nothing')
+    HUD:SetShortcutShown('mailer', true); assert(f.menu:IsShown())
 end)
 
-test('context: a module that cannot open now says why in one chat line, never an error', function()
-    install('mailer', {open = function() return false, 'Mailer: open a mailbox to prepare mail.' end,
-        hint = function() return 'Mailbox closed: opens recipients.' end})
+test('tooltips: name, short description and the action; the module\'s own context line', function()
+    install('mailer', {hint = function() return 'Mailbox closed: opens recipients.' end})
+    local f = open()
+    openMenu(f)
+    local farms, mailer = icons()[1], icons()[2]
+    assert(tipText(farms) == 'Farms' and GameTooltip.lines[1] == ns.Modules.FARMS.description, tostring(GameTooltip.lines and GameTooltip.lines[1]))
+    assert(find(GameTooltip.lines[2], 'Open farm list'))
+    assert(tipText(mailer) == 'Mailer', tostring(GameTooltip.text))
+    local text = table.concat(GameTooltip.lines, '|')
+    assert(find(text, 'x|') and find(text, 'Click: Open mailer.') and find(text, 'Mailbox closed'), text)
+    -- Not loaded yet (load on demand): the description comes from its TOC.
+    fresh({}, {}); local a = install('finances', {lod = true}); a.meta.Notes = 'Gold of your whole account.'
+    f = open(); openMenu(f)
+    tipText(icons()[2])
+    text = table.concat(GameTooltip.lines, '|')
+    assert(GameTooltip.text == 'Finances' and find(text, 'Gold of your whole account.') and find(text, 'Loads the module'), text)
+end)
+
+test('choosing a module opens it through its public Open, closes the menu, nothing else', function()
+    install('mailer'); install('destroyer'); install('finances')
+    local f = open()
+    openMenu(f)
+    for _, b in ipairs(icons()) do assert(b.scripts.OnDragStart == nil, 'icons never move anything') end
+    click(icons()[4])
+    assert(table.concat(opened, ',') == 'mailer' and not menu():IsShown(), 'opened, menu closed')
+    for _, id in ipairs({'destroyer', 'finances'}) do
+        openMenu(f)
+        for _, b in ipairs(icons()) do if b.entry.id == id then click(b) end end
+        assert(not menu():IsShown())
+    end
+    assert(table.concat(opened, ',') == 'mailer,destroyer,finances' and #messages == 0 and not f.dragging, table.concat(opened, ','))
+    -- Farms: the main window on the farm list.
+    local listed = 0
+    ns.UI = {OpenFarmList = function() listed = listed + 1 end}
+    openMenu(f); click(icons()[1])
+    assert(listed == 1 and not menu():IsShown())
+end)
+
+test('load on demand from the menu: loaded by the first click, then opened; a failure says why in chat', function()
+    install('mailer'); install('finances', {lod = true})
+    local f = open()
+    openMenu(f)
+    local fin = icons()[2]
+    assert(fin.entry.id == 'finances' and fin.entry.state == 'loadable' and fin.icon.desaturated == true)
+    click(fin)
+    assert(loads[1] == 'NgcFinances' and opened[1] == 'finances' and not menu():IsShown())
+    openMenu(f)
+    fin = icons()[2]
+    assert(fin.entry.state == 'ready' and fin.icon.desaturated == false)
+    click(fin); assert(#loads == 1 and opened[2] == 'finances')
+    fresh({}, {})
+    install('mailer', {open = function() return false, 'Mailer: open a mailbox to prepare mail.' end})
     install('destroyer', {open = function() error('boom') end})
-    local f = open()
-    local b = shown(f)
-    tipText(b[2])
-    assert(GameTooltip.text == 'Mailer — Open mailer' and (GameTooltip.lines or {})[1] == 'Mailbox closed: opens recipients.')
-    b[2].scripts.OnClick(b[2])
-    assert(find(messages[#messages], 'open a mailbox'), tostring(messages[#messages]))
-    b[1].scripts.OnClick(b[1])
-    assert(find(messages[#messages], 'Destroyer could not be opened'), tostring(messages[#messages]))
-    -- Loading fails: a short line too.
-    fresh({}, {}); local a = install('finances', {lod = true})
-    f = open(); a.enabled = false
-    local fin = shown(f)[1]; fin.scripts.OnClick(fin)
-    assert(find(messages[#messages], 'Finances could not be loaded'), tostring(messages[#messages]))
+    f = open(); openMenu(f)
+    click(icons()[3]); assert(find(messages[#messages], 'open a mailbox'), tostring(messages[#messages]))
+    openMenu(f); click(icons()[2]); assert(find(messages[#messages], 'Destroyer could not be opened'), tostring(messages[#messages]))
 end)
 
-test('module API: default shortcut opens the module page; shortcut = false has none; registered later appears', function()
-    install('mailer', {shortcut = false})
+test('closing: the button again, a click outside, Escape, the window hidden, faded out or hidden by a fight', function()
+    install('mailer'); install('destroyer')
     local f = open()
-    assert(ids(f) == '')
-    -- A module without a shortcut table: its name and "Open <name>".
-    NgcFarmAPI.RegisterModule({id = 'stash', name = 'Stash', icon = 'x', Build = function() end})
-    assert(ids(f) == 'stash', 'appears when it registers: ' .. ids(f))
-    local e = shown(f)[1].entry
-    assert(e.label == 'Stash' and e.action == 'Open stash')
+    local m = openMenu(f)
+    assert(m:IsShown() and m.events.GLOBAL_MOUSE_DOWN, 'listens for clicks while open')
+    click(f.menu); assert(not m:IsShown() and not m.events.GLOBAL_MOUSE_DOWN, 'second click closes; stops listening')
+    -- A click outside closes; inside the menu or on the button it does not (the button toggles itself).
+    openMenu(f)
+    hover = m; mouseDownAnywhere(m); assert(m:IsShown(), 'inside the menu')
+    hover = f.menu; mouseDownAnywhere(m); assert(m:IsShown(), 'on the button: its own click decides')
+    click(f.menu); assert(not m:IsShown())
+    openMenu(f)
+    hover = nil; mouseDownAnywhere(m); assert(not m:IsShown(), 'outside')
+    -- Escape: the game hides the frames of UISpecialFrames.
+    openMenu(f)
+    local listed = false
+    for _, name in ipairs(UISpecialFrames) do if name == 'NgcFarmModuleMenu' and _G[name] == m then listed = true; _G[name]:Hide() end end
+    assert(listed and not m:IsShown(), 'Escape')
+    -- The window closed: the menu goes and is not back when the window comes back.
+    openMenu(f)
+    HUD:SetVisible(false); assert(not f:IsShown() and not m:IsShown(), 'closed with the window')
+    HUD:SetVisible(true); assert(f:IsShown() and not m:IsShown(), 'stays closed')
+    -- Hide in combat.
+    HUD:SetHideInCombat(true); openMenu(f); combat = true; events('PLAYER_REGEN_DISABLED')
+    assert(not f:IsShown() and not m:IsShown())
+    combat = false; events('PLAYER_REGEN_ENABLED'); HUD:SetHideInCombat(false)
+    -- Show on mouseover: an open menu keeps the window shown; a faded-out window closes it.
+    HUD:SetMouseover(true); hover = f; tick(f, 1)
+    openMenu(f); hover = m; tick(f, 3)
+    assert(alpha(f) == 1 and m:IsShown(), 'the cursor on the menu keeps the window')
+    hover = nil; mouseDownAnywhere(m); tick(f, 3)
+    assert(alpha(f) == 0 and not m:IsShown() and mouseOff(f), 'faded out: closed, no clicks')
 end)
 
-test('availability is read on events only: never per frame or per refresh', function()
+test('placement: beside the button, opening where there is room, never off the screen', function()
+    local P = HUD.MenuPlacement
+    local w, h, sw, sh = 140, 72, 1920, 1080
+    local function b(left, top) return {left = left, right = left + 18, top = top, bottom = top - 18} end
+    local l, t, v, hz = P(b(900, 600), w, h, sw, sh, 3)
+    assert(v == 'down' and hz == 'left' and t == 579 and l + w == 918, 'normal: below, right edges together')
+    l, t, v = P(b(900, 60), w, h, sw, sh, 3)
+    assert(v == 'up' and t == 60 + 3 + h and t - h >= 0, 'bottom edge: above')
+    l, t, v, hz = P(b(40, 600), w, h, sw, sh, 3)
+    assert(hz == 'right' and l == 40 and l + w <= sw, 'left edge: grows to the right')
+    l, t = P(b(1910, 1080), w, h, sw, sh, 3)
+    assert(l + w <= sw and t <= sh and t - h >= 0, 'top-right corner: inside')
+    l, t = P(b(-30, 20), w, h, sw, sh, 3)
+    assert(l >= 0 and t - h >= 0 and t <= sh, 'button partly off the screen: menu inside')
+    l, t = P(b(500, 50), w, 2000, sw, sh, 3)
+    assert(t == sh, 'taller than the screen: from its top')
+    -- Every spot of the button on a coarse grid: always inside.
+    for x = -18, 1920, 97 do for y = 0, 1100, 61 do
+        l, t = P(b(x, y), w, h, sw, sh, 3)
+        assert(l >= 0 and l + w <= sw and t <= sh and t - h >= 0, 'inside at ' .. x .. ',' .. y)
+    end end
+end)
+
+test('placement in the game: follows the button when the window moves, with the window and UI scale', function()
+    install('mailer'); install('destroyer'); install('finances')
+    local f = vertical(open())
+    local m = openMenu(f)
+    local function pos() m.scripts.OnUpdate(m, .02); return m.point end
+    at(f.menu, 900, 600)
+    local p = pos()
+    assert(p[1] == 'TOPLEFT' and p[2] == UIParent and p[3] == 'BOTTOMLEFT' and p[4] + m.width == 918 and p[5] == 600 - 18 - 3 and m.vdir == 'down', 'under the button')
+    at(f.menu, 900, 40)                      -- moved to the bottom edge
+    p = pos(); assert(m.vdir == 'up' and p[5] == 40 + 3 + m.height, 'above the button')
+    at(f.menu, 10, 600)                      -- the left edge
+    p = pos(); assert(m.hdir == 'right' and p[4] == 10, 'to the right')
+    -- Window scale 2 (its own units are halved on the screen): the screen is 960 x 540 of them.
+    f.effective = 2
+    at(f.menu, 940, 530)
+    p = pos()
+    assert(p[4] >= 0 and p[4] + m.width <= 960 and p[5] <= 540 and p[5] - m.height >= 0, 'inside at scale 2')
+    -- UI scale .64: more units on the screen.
+    f.effective = .64; UIParent.GetEffectiveScale = function() return .64 end
+    at(f.menu, 1900, 1060)
+    p = pos(); assert(p[4] + m.width <= 1920 and p[5] <= 1080, 'inside at UI scale .64')
+    -- Not placed again while nothing moved.
+    local placed = m.point; m.scripts.OnUpdate(m, .02); assert(m.point == placed)
+    assert(m.parent == f, 'a child of the window: same scale, fades with it')
+end)
+
+test('availability is read on events only: never per frame, refresh or menu open', function()
     install('mailer'); install('finances', {lod = true})
     local f = open()
     local n = scans
     assert(n >= 1)
     tick(f, 5); for _ = 1, 20 do HUD:Refresh() end
+    openMenu(f); click(f.menu); openMenu(f); menu().scripts.OnUpdate(menu(), .1)
     HUD:SetCollapsed(true); HUD:SetCollapsed(false)
     assert(scans == n, 'no scan while shown: ' .. (scans - n))
     f:Hide(); f:Show()
@@ -521,41 +578,35 @@ test('availability is read on events only: never per frame or per refresh', func
     assert(scans == n + 2, 'a module addon loading: read again')
 end)
 
-test('mouseover and Hide in combat: icons keep the window shown, take no clicks while faded out', function()
-    install('mailer'); install('destroyer')
+test('a module registered later appears in the open menu; shortcut = false has none', function()
+    install('mailer', {shortcut = false})
     local f = open()
-    HUD:SetMouseover(true)
-    hover = f; tick(f, 1)                       -- the cursor over an icon is over the window
-    assert(alpha(f) == 1 and shown(f)[1].mouse ~= false)
-    hover = nil; tick(f, 1)
-    assert(alpha(f) == 0 and mouseOff(f), 'faded: no clicks on icons either')
-    -- An icon made while faded out takes no clicks either.
-    install('finances'); f.scripts.OnUpdate(f, 0)
-    for _, x in ipairs(f.shortcuts) do assert(x.mouse == false, 'new icon faded') end
-    hover = f; tick(f, 1); assert(alpha(f) == 1 and mouseOn(f))
-    HUD:SetHideInCombat(true); combat = true; events('PLAYER_REGEN_DISABLED')
-    assert(not f:IsShown())
-    combat = false; events('PLAYER_REGEN_ENABLED'); assert(f:IsShown() and #shown(f) == 3)
+    openMenu(f)
+    assert(ids() == 'farms')
+    NgcFarmAPI.RegisterModule({id = 'buff', name = 'Buff', icon = 'Interface\\AddOns\\NgcFarm_Buff\\Media\\buff', description = 'Buffs before a pull.', Build = function() end})
+    assert(ids() == 'farms,buff', 'appears while open: ' .. ids())
+    local e = icons()[2].entry
+    assert(e.label == 'Buff' and e.action == 'Open buff' and e.description == 'Buffs before a pull.')
 end)
 
-test('font sizes and window scale: icons grow with the font, nothing overlaps, scale changes no layout', function()
+test('font sizes and window scale: icons grow with the font; scale changes no layout', function()
     install('mailer'); install('destroyer'); install('finances')
     local f = open()
     local last
     for _, size in ipairs({8, 11, 16, 20}) do
         HUD:SetFontSize(size)
-        for _, layout in ipairs({'full', 'horizontal', 'vertical'}) do
-            if layout == 'full' then HUD:SetCollapsed(false) elseif layout == 'horizontal' then horizontal(f) else vertical(f) end
-            local s, b = HUD.ShortcutSize(), shown(f)
-            local below = top(b[1]) + s
-            local nextLine = layout == 'full' and ty(f.statRows.kills.name) or layout == 'horizontal' and ty(f.bar) or ty(f.vtotal)
-            assert(nextLine >= below + 4, layout .. ' ' .. size .. ': no overlap')
-            for _, x in ipairs(b) do assert(left(x) + s <= f.width - 10, layout .. ' ' .. size .. ': inside') end
-        end
-        assert(not last or HUD.ShortcutSize() >= last); last = HUD.ShortcutSize()
+        local m = openMenu(f)
+        local s = HUD.MenuIconSize()
+        assert(icons()[1].width == s and m.width == HUD.MENU_PAD * 2 + 4 * s + 3 * HUD.MENU_GAP)
+        assert(not last or s >= last); last = s
+        click(f.menu)
     end
-    local w, h = f.width, f.height
-    for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.width == w and f.height == h) end
+    for _, layout in ipairs({'full', 'horizontal', 'vertical'}) do
+        if layout == 'full' then HUD:SetCollapsed(false); HUD:Refresh() elseif layout == 'horizontal' then horizontal(f) else vertical(f) end
+        local w, h = f.width, f.height
+        for _, scale in ipairs({.6, 1.5, 2}) do HUD:SetScale(scale, true); HUD:Refresh(); assert(f.width == w and f.height == h, layout) end
+        HUD:SetScale(1, true)
+    end
 end)
 
 local failed = 0

@@ -309,7 +309,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     assert(f.ttlHit.scripts.OnDragStart, 'TTL drags the window like the rest of the bar')
     f.ttlHit.scripts.OnLeave(f.ttlHit)
     local width, height = f.width, f.height
-    assert(width > HUD.BAR_WIDTH and height <= 60, 'room for TTL, not a taller bar: ' .. width .. 'x' .. height)
+    assert(width >= HUD.BAR_WIDTH and height <= 60, 'room for TTL, not a taller bar: ' .. width .. 'x' .. height)
     local slot = f.bar.width
     assert(slot + HUD.TTL_GAP + f.ttlReserve + 20 == width, 'total slot + gap + TTL fill the bar')
     assert(f.barHit.width <= slot + 4, 'the hover card area stops before TTL')

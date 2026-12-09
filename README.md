@@ -43,8 +43,12 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 - Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; the vertical one also
   shows **GP/H** (Total / session time, idle included in Passive; *collecting data…* for the
   first minute) right above Total; Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
-- **Shortcuts** above Total, centred: **Farms** (the farm list) first, then one icon per installed
-  module (Mailer, Destroyer, Finances, ...); a click only opens the window. Each can be hidden in Settings -> Session -> Module shortcuts.
+- **Module menu**: the small NgcFarm icon in the header (right end of the title row in the vertical
+  panel, first header button elsewhere) opens a grid of up to 4 icons per row: **Farms** (the farm
+  list) first, then one icon per available module (Mailer, Destroyer, Finances, Buff, ...); a click only
+  opens the window and closes the menu. It closes on a second click, a click elsewhere, Escape or with
+  the panel, and opens towards the side of the screen with room. Each icon can be hidden in
+  Settings -> Session -> Module shortcuts.
 
 **Farms**
 - Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed them (map points;
@@ -109,7 +113,7 @@ character (Settings -> Your data). Works with Blizzard's and EllesmereUI namepla
 
 **Modules** - separate addons that add a page (sidebar -> Modules), e.g. **NgcFarm Mailer**. They
 use the global `NgcFarmAPI` (`RegisterModule`, `DB`, `Open`, `UI`, `Money`, `ItemValue`). A module
-gets an icon in the session window: `RegisterModule{..., shortcut = {label, action, Open, Hint}}`, and
+gets an icon in the session window's module menu: `RegisterModule{..., description, shortcut = {label, action, description, Open, Hint}}`, and
 `## X-NgcFarm-Module: <id>` in its TOC lets NgcFarm find it installed before it loads (load on demand).
 
 ## Updating from 2.x

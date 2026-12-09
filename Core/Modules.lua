@@ -13,11 +13,14 @@ local _, ns = ...
 --   NgcFarmAPI.UI               -> the NgcFarm look: THEME, label, button, toggle, edit, skin, tooltip, Money
 --   NgcFarmAPI.ItemValue(item, count) -> copper as NgcFarm values it (AH after the cut or vendor), or nil
 --
--- 3.4: shortcut icons in the session window (above Total). Every registered module gets one that
--- opens its page; a module may describe it instead (or pass shortcut = false for none):
+-- 3.4: shortcut icons in the session window (3.7: in its module menu, the NgcFarm icon in the
+-- header). Every registered module gets one that opens its page; a module may describe it instead
+-- (or pass shortcut = false for none):
 --   shortcut = {
 --       label = 'Mailer',              -- short name (default: the module's name)
 --       action = 'Open mailer',        -- what a click does, for the tooltip (default: 'Open <name>')
+--       description = 'one line',      -- tooltip text (default: the module's description, else the
+--                                      -- TOC's X-NgcFarm-Description or Notes)
 --       icon = 'Interface\\AddOns\\...',  -- default: the module's icon
 --       Open = function() return true end,  -- opens the module's window only; false, 'short reason'
 --                                           -- when it cannot now (default: NgcFarmAPI.Open(id))
@@ -139,7 +142,8 @@ function M.Scan()
         local id = ok and str(name) and metadata(name, 'X-NgcFarm-Module')
         if id and not id:find('[^%w_%-]') and not found[id] and reason ~= 'MISSING' then
             local e = {addon = name, title = str(title), label = metadata(name, 'X-NgcFarm-Name'),
-                action = metadata(name, 'X-NgcFarm-Action'), icon = metadata(name, 'IconTexture')}
+                action = metadata(name, 'X-NgcFarm-Action'), icon = metadata(name, 'IconTexture'),
+                notes = metadata(name, 'X-NgcFarm-Description') or metadata(name, 'Notes')}
             if flag('IsAddOnLoaded', name) then e.state = 'loaded'
             elseif flag('IsAddOnLoadOnDemand', name) and loadable ~= false and enabled(name) then e.state = 'loadable'
             else e.state = 'disabled' end
@@ -163,6 +167,7 @@ end
 -- 3.4.1: NgcFarm's own Farms icon comes first, whatever modules are installed (id 'farms'; a module
 -- may not take that id). Its click opens the main window on the farm list.
 M.FARMS = {id = 'farms', label = 'Farms', action = 'Open farm list', icon = 'Interface\\AddOns\\NgcFarm\\Media\\icon',
+    description = 'Your saved farms: mobs, loot, gold per hour and routes.',
     state = 'ready', builtin = true,
     Open = function()
         if not (ns.UI and ns.UI.OpenFarmList) then return false, 'The main window is not ready.' end
@@ -182,6 +187,7 @@ function M.Shortcuts()
             local label = str(sc.label) or e.label or m.name
             out[#out + 1] = {id = m.id, label = label, action = str(sc.action) or e.action or ('Open ' .. label:lower()),
                 icon = sc.icon or m.icon or e.icon, state = 'ready', module = m, addon = e.addon,
+                description = str(sc.description) or str(m.description) or e.notes,
                 Hint = type(sc.Hint) == 'function' and sc.Hint or nil}
         end
     end
@@ -190,7 +196,7 @@ function M.Shortcuts()
         if not seen[id] and e.state ~= 'loaded' then
             local label = e.label or e.title or id
             out[#out + 1] = {id = id, label = label, action = e.action or ('Open ' .. label:lower()), icon = e.icon,
-                state = e.state, addon = e.addon}
+                state = e.state, addon = e.addon, description = e.notes}
         end
     end
     table.sort(out, function(a, b)
