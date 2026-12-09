@@ -1,5 +1,24 @@
 # NgcFarm changelog
 
+## 3.6.1 — Reagent Bag in "Bags: X free" (2026-12-09)
+- **Fixed**: the free-slot counter (Options -> *Bag space*) counted only the backpack and bags 1-4,
+  so it showed too little room with a Reagent Bag equipped. **Bags: X free** is now the sum of the
+  free slots in the backpack, the ordinary bags and the Reagent Bag (e.g. 9 + 2 -> *Bags: 11 free*).
+- Bag ids come from the client: `Enum.BagIndex.Backpack` / `ReagentBag` and
+  `Constants.InventoryConstants.NumBagSlots` / `NumReagentBagSlots` (no fixed slot number; a client
+  without `ReagentBag` has no Reagent Bag). The bank (character / account tabs) and the keyring are
+  never counted; profession bags still are not. The Reagent Bag counts whatever bag family it reports.
+- **full in ~Y min** uses the same bags. The rate is the slots filled, corrected by bags put on or
+  taken off (from the bag sizes), so equipping a new bag no longer upsets the forecast.
+- The warning (red) also shows when the ordinary bags are full and only Reagent Bag slots are left.
+- Still one **Bags** row. Its tooltip in the full window and the collapsed hover card show the split:
+  ordinary bags + Reagent Bag (free of slots), with a note that Reagent Bag slots take only reagents.
+- Refreshed at once on `BAG_UPDATE_DELAYED` (contents) and `BAG_CONTAINER_UPDATE` (bags put on or
+  taken off), besides the window's one-second refresh.
+- Tests: three new bag tests in `tools/test_visibility.lua` (20 OK); the old bag test in
+  `test_main_window.lua` passes unchanged. `test_shortcuts.lua` 11/13 and one `test_main_window.lua`
+  case still fail exactly as before (pre-3.4.1 icon layout). Not tested in the game client.
+
 ## 3.6.0 — GP/H in the collapsed panel (2026-12-09)
 - The **vertical collapsed panel** (e.g. *NgcFarm  Passive*) has a new row **GP/H** right above
   **Total**: GP/H, Total, Kills, TTL.

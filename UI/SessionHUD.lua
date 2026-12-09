@@ -289,8 +289,16 @@ function HUD:ShowDetails(owner, r)
     local W = ns.Watch
     if W and (r.running or r.paused) then
         local b, c = W.Bags(), W.Crowd()
-        if b then row('Bags', b.free .. ' free' .. (b.minutes and string.format(', full in ~%d min', math.floor(b.minutes + .5)) or ''),
-            b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8) end
+        if b then
+            row('Bags', b.free .. ' free' .. (b.minutes and string.format(', full in ~%d min', math.floor(b.minutes + .5)) or ''),
+                b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8)
+            -- 3.6.1: the split (ordinary bags + Reagent Bag) under the one Bags row.
+            local p = b.regular
+            row('   Ordinary', p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or ''), .75, .75, .77)
+            p = b.reagent
+            row('   Reagent Bag', p.equipped and (p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') .. ', reagents only') or 'none',
+                .75, .75, .77)
+        end
         if c.players > 0 or c.tapped > 0 then row('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
             c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8) end
     end
@@ -1094,7 +1102,7 @@ end
 
 -- ---------------------------------------------------------------- tooltips
 -- Title + one or two short sentences. Colours: the title, plain text, a warning.
-HUD.TIP_TEXT, HUD.TIP_WARN = {1, 1, 1}, {1, .77, .44}
+HUD.TIP_TEXT, HUD.TIP_WARN, HUD.TIP_NOTE = {1, 1, 1}, {1, .77, .44}, {.7, .7, .72}
 HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / eye / resume / Rec buttons
 -- Header from the right: X, main window, collapse, Rec, then (2.22) the eye 3 px left of Rec,
 -- the resume pictogram's spot left of the eye and R left of that. Each is anchored to Rec.
@@ -1105,7 +1113,7 @@ function HUD.Tip(owner, title, lines)
     GameTooltip:SetText(title)
     for _, line in ipairs(lines or {}) do
         local text, color = line, HUD.TIP_TEXT
-        if type(line) == 'table' then text, color = line[1], line.warn and HUD.TIP_WARN or HUD.TIP_TEXT end
+        if type(line) == 'table' then text, color = line[1], line.warn and HUD.TIP_WARN or line.note and HUD.TIP_NOTE or HUD.TIP_TEXT end
         GameTooltip:AddLine(text, color[1], color[2], color[3], true)
     end
     GameTooltip:Show()
@@ -1158,6 +1166,14 @@ HUD.LINE_TIPS = {
         if S and S.PassiveEnabled and not S.PassiveEnabled() then
             return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Settings -> Session turns passive tracking on.'})
         end
+    end,
+    -- 3.6.1: "Bags: X free" counts the ordinary bags and the Reagent Bag; the split is here.
+    watch = function(self, r)
+        local W = ns.Watch
+        local b = W and (r.running or r.paused) and W.Bags()
+        if not b then return end
+        local title = 'Bags: ' .. b.free .. ' free' .. (b.minutes and string.format(' (full in ~%d min)', math.floor(b.minutes + .5)) or '')
+        HUD.Tip(self, title, W.BagLines(b))
     end,
     xp = function(self, r)
         local lines = {'Experience gained per hour.'}
