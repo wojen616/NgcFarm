@@ -901,7 +901,7 @@ function HUD.CompactCount(n)
     if n >= 1000000 then return string.format('%.1fM', math.floor(n / 100000) / 10) end
     return thousands(n)
 end
--- 3.8: the kills row of the vertical panel: [skull] 125 · 340 k/h. The skull is the game's own raid
+-- 3.8: the kills row of the vertical panel: Kills: [skull] 125 · 340 k/h (3.8.1: label back). The skull is the game's own raid
 -- target marker (cell 8 of the 4x4 sheet Interface\TargetingFrame\UI-RaidTargetingIcons, 256 px,
 -- 64 px cells), as tall as the row's font. k/h from Session.KillsPerHour (the same session time as
 -- GP/H): '—' for the first minute and without a session, then a whole number.
@@ -919,13 +919,14 @@ function HUD.KPHValue(r)
     return thousands(math.floor(math.max(0, kph) + .5))
 end
 HUD.KILLS_SEP = '  |cff6f6f74·|r  '
+HUD.KILLS_LABEL = '|cffd9a06bKills:|r '      -- 3.8.1: the label is back, before the skull
 function HUD.KillsRow(r, size)
-    return HUD.SkullIcon(size) .. ' ' .. HUD.CompactCount(r and r.kills) .. HUD.KILLS_SEP .. HUD.KPHValue(r) .. ' |cffd9a06bk/h|r'
+    return HUD.KILLS_LABEL .. HUD.SkullIcon(size) .. ' ' .. HUD.CompactCount(r and r.kills) .. HUD.KILLS_SEP .. HUD.KPHValue(r) .. ' |cffd9a06bk/h|r'
 end
 -- Widest kills row for MeasureBar: a six-digit kill count and a five-digit k/h (the icon is
 -- measured as its own width plus a gap, where the client leaves textures out of the width).
 function HUD.KillsRowWidth(width, size)
-    local text = width(' 888,888' .. HUD.KILLS_SEP .. '88,888 |cffd9a06bk/h|r') or 0
+    local text = width(HUD.KILLS_LABEL .. ' 888,888' .. HUD.KILLS_SEP .. '88,888 |cffd9a06bk/h|r') or 0
     return text + math.floor(tonumber(size) or 12) + 6
 end
 -- Tooltip of the kills row only (the hover card stays over GP/H and Total).
