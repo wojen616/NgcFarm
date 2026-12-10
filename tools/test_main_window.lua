@@ -1105,7 +1105,7 @@ test('real gold: coins from chat, one Loot (Skinning included once), kills and b
     assert(math.abs(s.busy - 15) < 1e-6, 'busy = fight 10 + loot 2 + cast 2 + loot 1, got ' .. s.busy)
     local r = S.GetReport()
     assert(r.coins == 37 and r.total == r.itemValue + 37 and r.itemValue == r.items and r.lootValue == r.itemValue and r.itemCount == 3)
-    assert(r.kills == 1 and r.killsPerHour > 0)
+    assert(r.kills == 1 and r.killsPerHour == 0 and r.killsPerHourReady == false, '3.8: k/h only after the first minute')
     assert(NgcFarmDB.observed == nil, 'no drop data per NPC is written')
     ev('LOOT_OPENED'); assert(s.kills == 1, 're-opening the same corpse is no new kill')
     -- Nameplate deaths of mobs you fought (as before).

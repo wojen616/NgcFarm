@@ -42,7 +42,8 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
 - **Active farm**: a new session for that farm; the window shows *This session* and *Farm total*.
 - Collapsed bar (horizontal or vertical) with the total, kills and **TTL**; the vertical one also
   shows **GP/H** (Total / session time, idle included in Passive; *collecting data…* for the
-  first minute) right above Total; Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
+  first minute) right above Total, and a kills row with the game's skull raid marker and kills per
+  hour (`[skull] 125 · 340 k/h`, the same session time as GP/H, *—* for the first minute); Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
 - **Module menu**: the small NgcFarm icon in the header (right end of the title row in the vertical
   panel, first header button elsewhere) opens a grid of up to 4 icons per row: **Farms** (the farm
   list) first, then one icon per available module (Mailer, Destroyer, Finances, Buff, ...); a click only

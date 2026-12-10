@@ -1,5 +1,21 @@
 # NgcFarm changelog
 
+## 3.8.0 — Kills per hour in the vertical panel (2026-12-10)
+- **Kills row with a skull and k/h**: the vertical collapsed panel shows `[skull] 125 · 340 k/h`
+  instead of `Kills: 125`. The skull is the game's own raid target marker (cell 8 of
+  `Interface\TargetingFrame\UI-RaidTargetingIcons`, the sheet Forever's own unit menu uses), as
+  tall as the row's font; no new graphics.
+- **k/h = kills of the current session / the same session time as GP/H** (idle included in
+  Passive, stands during an explicit pause, kept over a /reload). The first 60 seconds show
+  `— k/h`, then a whole number. It follows the time every second, not only a kill. Reset and R
+  clear the kills and k/h with the time.
+- **One calculation**: `Session.KillsPerHour(r)` (shares GP/H's per-hour rule) feeds the row, the
+  report (`killsPerHour`, new `killsPerHourReady`) and the hover card's Kills row (now `125  (340 k/h)`).
+- **Tooltip of the kills row**: "Kills this session · average kills per hour" with the kills, the
+  average and the session time. The hover card stays over GP/H and Total; the row still drags the window.
+- The panel's width is measured for a six-digit kill count and a five-digit k/h. Horizontal bar,
+  full window, other rows and buttons unchanged.
+
 ## 3.7.0 — Module menu behind the NgcFarm icon (2026-12-09)
 - **The row of module icons is gone** from the session window (every layout). The window is as tall
   as without modules again; GP/H, Total, Kills and TTL move up under the header buttons.

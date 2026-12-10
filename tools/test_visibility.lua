@@ -548,7 +548,8 @@ test('vertical layout: six rows in order, the same buttons, narrower and taller,
     assert(y(f.vtotal) >= row2 + 18 and y(f.vkills) > y(f.vtotal) + f.sizes.bar - 1 and y(f.ttl) > y(f.vkills) + f.sizes.bar - 1, 'rows in order without overlap')
     assert(y(f.ttl) + f.sizes.bar <= f.height, 'inside the window')
     assert(plain(f.vtotal:GetText()) == 'Total: ' .. plain(ns.Money(ns.Session.GetReport().total)), plain(f.vtotal:GetText()))
-    assert(plain(f.vkills:GetText()) == 'Kills: ' .. kills, plain(f.vkills:GetText()))
+    assert(plain(f.vkills:GetText()) == ' ' .. kills .. '  ·  ' .. HUD.KPHValue(ns.Session.GetReport()) .. ' k/h', plain(f.vkills:GetText()))
+    assert(f.vkills:GetText():find('UI-RaidTargetingIcons', 1, true) and not f.vkills:GetText():find('Kills:', 1, true), 'skull instead of the label')
     assert(plain(f.ttl:GetText()):match('^TTL: '), plain(f.ttl:GetText()))
     assert(not f.xp:IsShown(), 'no XP/h line')
     -- The session goes on as it was.
@@ -574,7 +575,7 @@ test('vertical layout: a kill or a new TTL never resizes it; TTL off, max level 
     for _ = 1, 30 do kill(113) end
     clock = clock + 1800; tick(f, 1.1)
     assert(f.width == w and f.height == h, 'same size after kills and time')
-    assert(plain(f.vkills:GetText()) == 'Kills: 30', plain(f.vkills:GetText()))
+    assert(plain(f.vkills:GetText()):match('^ 30  ·  %d+ k/h$'), plain(f.vkills:GetText()))
     local ttlText = plain(f.ttl:GetText())
     assert(ttlText:match('^TTL: %d') or ttlText == 'TTL: —', ttlText)
     -- TTL's tooltip: XP/h only.
@@ -603,7 +604,7 @@ test('vertical layout: no data shows TTL: —; large amounts and counts in a com
     tick(f, 1.1)
     assert(plain(f.vtotal:GetText()) == 'Total: 12,345', plain(f.vtotal:GetText()))
     assert(f.vtotal:GetText():find('GoldIcon', 1, true) and not f.vtotal:GetText():find('SilverIcon', 1, true), 'gold only')
-    assert(plain(f.vkills:GetText()) == 'Kills: 1.2M', plain(f.vkills:GetText()))
+    assert(plain(f.vkills:GetText()):match('^ 1%.2M  ·  .+ k/h$'), plain(f.vkills:GetText()))
     assert(f.width == w and f.height == h, 'no resize for large values')
     GameTooltip.text, GameTooltip.lines = nil, nil
     f.barHit.scripts.OnEnter(f.barHit)
@@ -613,7 +614,7 @@ test('vertical layout: no data shows TTL: —; large amounts and counts in a com
     -- Under 1,000 g: the usual gold, silver and copper; 999,999 kills with separators.
     total, kills = 9999999, 999999; tick(f, 1.1)
     assert(f.vtotal:GetText():find('SilverIcon', 1, true) and plain(f.vtotal:GetText()) == 'Total: 999 99 99', plain(f.vtotal:GetText()))
-    assert(plain(f.vkills:GetText()) == 'Kills: 999,999')
+    assert(plain(f.vkills:GetText()):match('^ 999,999  ·  .+ k/h$'), plain(f.vkills:GetText()))
     assert(HUD.CompactCount(1999999) == '1.9M' and HUD.CompactMoney(-123456789):find('^%-12,345'))
     S.GetReport = base
 end)
@@ -910,6 +911,86 @@ test('bags: one Bags row in the window, the split in its tooltip and the hover c
 end)
 
 local failed = 0
+-- ---------------------------------------------------------------- 3.8: kills per hour in the kills row
+local function kphText(f) return plain(f.vkills:GetText()) end
+local function kphOf(kills, seconds) return ' ' .. kills .. '  ·  ' .. math.floor(kills * 3600 / seconds + .5) .. ' k/h' end
+
+test('k/h: skull icon sized to the font, — k/h for the first minute, then the rounded whole-session average, refreshed by time', function()
+    local f = vertical(open())
+    local S = ns.Session
+    assert(kphText(f) == ' 0  ·  — k/h', kphText(f))
+    local raw = f.vkills:GetText()
+    local size = f.sizes.vkills
+    assert(raw:find('|TInterface\\TargetingFrame\\UI-RaidTargetingIcons:' .. size .. ':' .. size .. ':0:' .. HUD.SKULL_Y .. ':256:256:192:256:64:128|t', 1, true), raw)
+    for _ = 1, 3 do kill(113) end
+    clock = clock + 30; tick(f, 1.1)
+    assert(kphText(f) == ' 3  ·  — k/h', '30 s: ' .. kphText(f))
+    clock = clock + 30; tick(f, 1.1)
+    local r = S.GetReport()
+    assert(r.elapsed >= 60 and kphText(f) == kphOf(3, r.elapsed), 'one minute: ' .. kphText(f))
+    -- No kill, only time: the average falls by itself (127 s: 85.03 -> 85).
+    clock = clock + 67; tick(f, 1.1)
+    r = S.GetReport()
+    assert(r.elapsed == 127 and kphText(f) == ' 3  ·  85 k/h', kphText(f))
+    -- One function: GetReport, the hover card and the row's own tooltip.
+    assert(r.killsPerHourReady and r.killsPerHour == S.KillsPerHour(r))
+    assert(find(card(f.barHit), '3  (85 k/h)'), card(f.barHit))
+    GameTooltip.text = nil
+    local tip = card(f.killsHit)
+    assert(GameTooltip.text == 'Kills this session · average kills per hour', tostring(GameTooltip.text))
+    assert(find(tip, 'Kills: 3') and find(tip, 'Average: 85 k/h') and find(tip, '(idle included)'), tip)
+    assert(f.killsHit:IsShown() and y(f.killsHit) < y(f.vkills) and f.barHit.height <= y(f.vkills) - y(f.vgph) + 3, 'own hover area')
+    f.killsHit.scripts.OnDragStart(f.killsHit); assert(f.dragging); f.killsHit.scripts.OnDragStop(f.killsHit)
+    -- The horizontal bar and the full window are not touched.
+    HUD:SetCollapsedLayout('horizontal'); HUD:Refresh()
+    assert(not f.killsHit:IsShown() and plain(f.bar:GetText()):find('3 kills', 1, true), plain(f.bar:GetText()))
+    assert(HUD.KPHValue(nil) == '—' and HUD.KPHValue({active = false}) == '—')
+end)
+
+test('k/h: idle counts, an explicit pause stands, reset and R clear kills and k/h; /reload keeps them; large numbers fit', function()
+    local f = vertical(open())
+    local S, W = ns.Session, ns.Watch
+    for _ = 1, 10 do kill(113) end
+    for _ = 1, 120 do clock = clock + 5; W.CheckIdle(clock) end   -- 10 idle minutes
+    tick(f, 1.1)
+    assert(S.GetReport().elapsed == 600 and kphText(f) == ' 10  ·  60 k/h', 'idle included: ' .. kphText(f))
+    S.Start(true); for _ = 1, 5 do kill(113) end; clock = clock + 600; tick(f, 1.1)
+    local r = S.GetReport()
+    assert(r.kills == 5 and kphText(f) == kphOf(5, 600), kphText(f))
+    S.Pause(); clock = clock + 3600; tick(f, 1.1)
+    assert(kphText(f) == kphOf(5, 600), 'paused: ' .. kphText(f))
+    S.Start(false); clock = clock + 600; tick(f, 1.1)
+    assert(kphText(f) == kphOf(5, 1200), 'resumed: ' .. kphText(f))
+    S.Reset(); tick(f, 1.1)
+    assert(kphText(f) == ' 0  ·  — k/h', 'reset: ' .. kphText(f))
+    S.Finish(); assert(S.IsPassive())
+    local before = S.GetReport().kills                          -- the passive session goes on
+    for _ = 1, 4 do kill(113) end; clock = clock + 600; tick(f, 1.1)
+    r = S.GetReport()
+    assert(r.kills == before + 4 and kphText(f) == kphOf(r.kills, r.elapsed), kphText(f))
+    local id, kills = S.Current().id, r.kills
+    reload()
+    HUD = ns.SessionHUD; f = HUD.frame; S = ns.Session; HUD:Refresh()
+    r = S.GetReport()
+    assert(S.Current().id == id and r.kills == kills and kphText(f) == kphOf(kills, r.elapsed), '/reload: ' .. kphText(f))
+    assert(S.ResetPassive()); tick(f, 1.1)
+    assert(kphText(f) == ' 0  ·  — k/h', 'R: ' .. kphText(f))
+    -- Large numbers: the widest row still fits (width from the font only).
+    local F = getmetatable(UIParent)
+    local setFont = F.SetFont
+    function F:SetFont(_, size) self.fontSize = size end
+    function F:GetUnboundedStringWidth() return #plain(self.text) * (self.fontSize or 12) * .55 end
+    local base = S.GetReport
+    S.GetReport = function(...) local x = base(...); x.kills, x.elapsed = 999999, 3600 * 40; return x end
+    for _, size in ipairs({8, 12, 20}) do
+        HUD:SetFontSize(size); HUD:Refresh()
+        local need = f.vkills:GetUnboundedStringWidth() + f.sizes.vkills + 1
+        assert(kphText(f) == ' 999,999  ·  25,000 k/h' and need <= f.width - 20, size .. ': ' .. need .. ' > ' .. (f.width - 20))
+    end
+    S.GetReport = base
+    F.SetFont = setFont; F.GetUnboundedStringWidth = nil
+end)
+
 for _, name in ipairs(order) do
     fresh({}, {})
     serial = 0
