@@ -525,9 +525,108 @@ test('HUD pause, resume, stop and XP line', function()
     assert(f.context:GetText():find('Passive', 1, true), f.context:GetText())
     assert(messages[#messages]:find('Coins are real gold', 1, true), 'stop prints the report')
     assert(ns.SessionHUD.Thousands(1234567) == '1,234,567' and ns.SessionHUD.Thousands(12) == '12')
+    local height = f.height
     player.level = 60
     f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
-    assert(f.xp:GetText():find('max level', 1, true))
+    assert(not f.xp:IsShown() and f.height < height, '3.9: max level - no XP line, no room kept')
+end)
+
+-- 3.9: XP displays go at max level (Forever: 60) - one check, Leveling.ShowXPStats.
+local function plainText(text) return ((text or ''):gsub('|T.-|t', '@'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+local function card(f)
+    GameTooltip.lines, GameTooltip.text = nil, nil
+    f.barHit.scripts.OnEnter(f.barHit)
+    local text = table.concat(GameTooltip.lines or {}, '\n')
+    f.barHit.scripts.OnLeave(f.barHit)
+    return text
+end
+
+test('max level: the limit comes from the Forever client API, 60 only as the last resort', function()
+    local L = ns.Leveling
+    GetMaxPlayerLevel = nil
+    assert(L.MaxLevel() == 60, 'no API at all: Forever 60')
+    MAX_PLAYER_LEVEL = 70; assert(L.MaxLevel() == 70); MAX_PLAYER_LEVEL = nil
+    function GetMaxPlayerLevel() return 60 end
+    function GetMaxLevelForPlayerExpansion() return 60 end
+    player.level = 59; assert(L.ShowXPStats() and L.PlayerState() ~= nil)
+    player.level = 60; assert(not L.ShowXPStats() and L.PlayerState() == nil)
+    function GetMaxLevelForPlayerExpansion() return 70 end                  -- the client decides, not a constant
+    assert(L.ShowXPStats())
+    player.level = 59; function IsPlayerAtEffectiveMaxLevel() return true end
+    assert(not L.ShowXPStats(), 'effective max level counts too')
+    IsPlayerAtEffectiveMaxLevel, GetMaxLevelForPlayerExpansion = nil, nil
+end)
+
+test('level 59: XP line, TTL and the hover card XP/h as before', function()
+    local HUD = ns.SessionHUD
+    player.level, player.xp, player.max = 59, 1000, 200000
+    SlashCmdList.NGCFARM('hud')
+    local f = HUD.frame
+    f.startStop.scripts.OnClick()
+    xp(31000); clock = clock + 3600; f.scripts.OnUpdate(f, 1)        -- 30,000 XP/h
+    assert(f.xp:IsShown() and f.xp:GetText():find('XP/h: 30,000', 1, true), f.xp:GetText())
+    assert(card(f):find('XP/h: 30,000', 1, true))
+    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(f.ttl:IsShown() and plainText(f.ttl:GetText()):find('^TTL: %d'), plainText(f.ttl:GetText()))
+    NgcFarmDB.hud.collapsedLayout = 'vertical'; HUD:Layout(); f.scripts.OnUpdate(f, 1)
+    assert(f.ttl:IsShown(), 'vertical panel: TTL row')
+end)
+
+test('level-up 59 -> 60: every XP display goes at once, rows close up, gold/loot/kills stay', function()
+    local HUD, S = ns.SessionHUD, ns.Session
+    player.level, player.xp, player.max = 59, 1000, 200000
+    SlashCmdList.NGCFARM('hud')
+    local f = HUD.frame
+    SlashCmdList.NGCFARM('start'); SlashCmdList.NGCFARM('add 8170 1')
+    xp(31000); clock = clock + 3600; f.scripts.OnUpdate(f, 1)
+    -- Full window.
+    local fullHeight = f.height
+    -- The ding: XP to the end of 59 still counts, UnitLevel may lag behind PLAYER_LEVEL_UP.
+    player.xp, player.max = 0, 0
+    levelEvents.scripts.OnEvent(levelEvents, 'PLAYER_LEVEL_UP', 60)     -- player.level still 59 here
+    coreFrame.scripts.OnEvent(coreFrame, 'PLAYER_XP_UPDATE', 'player')
+    local r = S.GetReport()
+    assert(r.xp == 199000, 'XP up to the ding kept: ' .. tostring(r.xp))
+    assert(not ns.Leveling.ShowXPStats() and r.showXP == false and not r.leveling)
+    assert(not f.xp:IsShown() and f.height < fullHeight, 'full window: XP line gone with its room')
+    local text = card(f)
+    assert(not text:find('XP', 1, true) and not text:find('level', 1, true), text)
+    for _, want in ipairs({'GP/H', 'Total', 'Coins', 'Loot', 'Kills'}) do assert(text:find(want, 1, true), want) end
+    player.level = 60
+    -- Collapsed horizontal bar: no TTL, no room kept for it.
+    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.BAR_WIDTH, tostring(f.width))
+    assert(f.bar:IsShown() and f.bar:GetText():find('Total', 1, true))
+    -- Vertical panel: rows GP/H, Total, Kills only; height as without a TTL row.
+    NgcFarmDB.hud.collapsedLayout = 'vertical'; HUD:Layout(); f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and f.vgph:IsShown() and f.vtotal:IsShown() and f.vkills:IsShown())
+    -- Saved XP and history are untouched.
+    SlashCmdList.NGCFARM('stop')
+    assert(S.LastFinished().report.xp == 199000, 'the finished session keeps its XP')
+    local hist = ns.History and ns.History.List and ns.History.List() or NgcFarmDB.history or {}
+    local kept = false
+    for _, e in pairs(hist) do if type(e) == 'table' and e.xp == 199000 then kept = true end end
+    assert(kept, 'history keeps the XP earned before 60')
+end)
+
+test('login / reload on a level 60 character: no XP anywhere from the start', function()
+    local HUD, S = ns.SessionHUD, ns.Session
+    player.level, player.xp, player.max = 60, 0, 0
+    levelEvents.scripts.OnEvent(levelEvents, 'PLAYER_ENTERING_WORLD')
+    SlashCmdList.NGCFARM('hud')
+    local f = HUD.frame
+    f.startStop.scripts.OnClick(); clock = clock + 120; f.scripts.OnUpdate(f, 1)
+    assert(not f.xp:IsShown(), 'full window')
+    assert(not card(f):find('XP', 1, true))
+    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and HUD.TTLValue(S.GetReport()) == nil and HUD.TTLValue(nil) == nil)
+    NgcFarmDB.hud.collapsedLayout = 'vertical'; HUD:Layout(); f.scripts.OnUpdate(f, 1)
+    assert(not f.ttl:IsShown() and f.vkills:IsShown())
+    local h60 = f.height
+    -- The same panel for a level 59 character: one TTL row taller (60: that room is closed up).
+    player.level, player.max, player.xp = 59, 200000, 0
+    f.scripts.OnUpdate(f, 1)
+    assert(f.ttl:IsShown() and f.height > h60, 'below 60 the TTL row is back: ' .. f.height .. ' vs ' .. h60)
 end)
 
 test('nameplates mark the chosen or active farm\'s mobs with an X during a farm session only', function()

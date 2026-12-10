@@ -83,6 +83,11 @@ function S.UpdateXP()
         end
         session.xp = session.xp + gained
         if session.passive and gained > 0 and ns.Passive then ns.Passive.XP(session, gained) end
+    elseif before and not now and ns.Leveling.AtMaxLevel and ns.Leveling.AtMaxLevel() then
+        -- 3.9: the last level-up (to max level): the rest of the old level still counts.
+        local gained = math.max(0, before.max - before.xp)
+        session.xp = session.xp + gained
+        if session.passive and gained > 0 and ns.Passive then ns.Passive.XP(session, gained) end
     end
     session.xpSnap = now
 end
@@ -450,6 +455,8 @@ function S.GetReport()
     result.xp = session.xp or 0
     result.xpPerHour = result.xp * 3600 / math.max(elapsed, 1)
     local state = ns.Leveling and ns.Leveling.PlayerState()
+    -- 3.9: Leveling.ShowXPStats - false at max level: every XP display hides (the numbers stay).
+    result.showXP = not (ns.Leveling and ns.Leveling.ShowXPStats and not ns.Leveling.ShowXPStats())
     result.leveling = state ~= nil
     result.xpToLevel = state and state.need or nil
     result.secondsToLevel = state and result.xpPerHour > 0 and state.need * 3600 / result.xpPerHour or nil

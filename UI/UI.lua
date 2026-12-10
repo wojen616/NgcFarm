@@ -109,6 +109,11 @@ end
 -- Other until it arrives (Media.OnItemLoaded below redraws the window). Known classes are cached.
 UI.OTHER_KEY,UI.OTHER='other','Other'
 local itemClass,classNames={},{}
+-- 3.9: XP on farm cards only below max level (ns.Leveling.ShowXPStats, the one check).
+local function xpShown()
+    local L=ns.Leveling
+    return not (L and L.ShowXPStats and not L.ShowXPStats())
+end
 local function pcalled(fn,...)
     if type(fn)~='function' then return nil end
     return {pcall(fn,...)}
@@ -1589,11 +1594,11 @@ function UI:CustomDetails(row)
         string.format('%d NPC types   •   %d kills   •   %d mobs seen',#row.members,row.routeKills,row.seenCount or 0)}
     if #row.members==0 then lines[#lines+1]='|cffd9a06bNo mobs on this farm now.|r Continue recording here to add new kills.' end
     local unsure=ns.Recorder.UncertainOf and ns.Recorder.UncertainOf(f)
-    if unsure then
+    if unsure and (unsure.pieces>0 or unsure.coins>0 or xpShown()) then
         local parts={}
         if unsure.pieces>0 then parts[#parts+1]=string.format('%s item%s',thousands(unsure.pieces),unsure.pieces==1 and '' or 's') end
         if unsure.coins>0 then parts[#parts+1]=money(unsure.coins)..' coins' end
-        if unsure.xp>0 then parts[#parts+1]=thousands(unsure.xp)..' XP' end
+        if unsure.xp>0 and xpShown() then parts[#parts+1]=thousands(unsure.xp)..' XP' end
         lines[#lines+1]='|cff8f8f94Not counted: '..table.concat(parts,', ')..' of unknown source, from sessions with a removed mob.|r'
     end
     if type(f.legacy)=='table' and f.legacy.source=='import' then
@@ -1618,7 +1623,7 @@ function UI:CustomDetails(row)
     cards[1].title:SetText('GOLD / HOUR');cards[1].value:SetText(money(row.perHour)..mark)
     cards[1].caption:SetText('Coins + loot you recorded')
     cards[2].title:SetText('KILLS / HOUR');cards[2].value:SetText(string.format('%.0f',row.killsPerHour))
-    cards[2].caption:SetText((row.xpPerHour or 0)>0 and (thousands(row.xpPerHour)..' XP/h') or ((row.coinsPerHour or 0)>0 and ('coins '..money(row.coinsPerHour)..'/h') or ''))
+    cards[2].caption:SetText(xpShown() and (row.xpPerHour or 0)>0 and (thousands(row.xpPerHour)..' XP/h') or ((row.coinsPerHour or 0)>0 and ('coins '..money(row.coinsPerHour)..'/h') or ''))
     cards[3].title:SetText('SAMPLE');cards[3].value:SetText(ns.Recorder.GradeIcon(row.grade,16)..' '..row.grade.name)
     cards[3].caption:SetText(row.routeKills..' kills  •  '..math.floor((f.seconds or 0)/60)..' min')
     -- The active farm: saved + this session (added by itself when the session ends).
