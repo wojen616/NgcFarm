@@ -381,18 +381,25 @@ end
 -- Under GPH_MIN_SECONDS there is no believable average yet: nil ('collecting data'), never an
 -- extrapolation of the first seconds. No cap and no factor. Returns copper per hour or nil, seconds.
 S.GPH_MIN_SECONDS = 60
-function S.GoldPerHour(r)
+-- 3.8: the one per-hour rule of the session window: value over the report's session time
+-- (r.elapsed, see above), nil for the first GPH_MIN_SECONDS. Returns value per hour or nil, seconds.
+local function perHour(r, value)
     local seconds = tonumber(r and r.elapsed) or 0
     if seconds ~= seconds or seconds < 0 then seconds = 0 end
     if seconds < S.GPH_MIN_SECONDS then return nil, seconds end
-    return (tonumber(r.total) or 0) * 3600 / seconds, seconds
+    return (tonumber(value) or 0) * 3600 / seconds, seconds
 end
+function S.GoldPerHour(r) return perHour(r, r and r.total) end
+-- 3.8: kills per hour (k/h) of a report: the session's kills over the same session time as GP/H
+-- (idle of a passive session included, stands while paused, 0 after a reset, kept over a /reload);
+-- nil for the first minute. Used by the panel's kills row, the hover card and GetReport.
+function S.KillsPerHour(r) return perHour(r, r and r.kills) end
 
 function S.GetReport()
     if not session then
         return {active = false, running = false, elapsed = 0, minutes = 0,
             total = 0, vendor = 0, auction = 0, unknown = 0, stale = 0, perHour = 0, xp = 0, xpPerHour = 0, paused = false, finished = false,
-            coins = 0, items = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0,
+            coins = 0, items = 0, lootValue = 0, kills = 0, skins = 0, killsPerHour = 0, killsPerHourReady = false,
             itemCount = 0, itemValue = 0, pending = 0, qualities = {},
             passive = false, context = S.Context(), perHourReady = false}
     end
@@ -433,7 +440,9 @@ function S.GetReport()
     result.qualities = b and b.qualities or {}
     result.kills = ns.Tracker and ns.Tracker.SessionKills and ns.Tracker.SessionKills(session) or session.kills or 0
     result.skins = session.skins or 0
-    result.killsPerHour = result.kills * 3600 / math.max(elapsed, 1)
+    -- 3.8: from S.KillsPerHour (0 and killsPerHourReady = false for the first minute).
+    local kph = S.KillsPerHour(result)
+    result.killsPerHour, result.killsPerHourReady = kph or 0, kph ~= nil
     result.busy = ns.Tracker and session.minutes == nil and ns.Tracker.Busy() or session.busy or 0
     -- 3.6.1: from S.GoldPerHour (0 and perHourReady = false for the first minute).
     local gph = S.GoldPerHour(result)

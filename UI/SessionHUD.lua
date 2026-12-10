@@ -180,7 +180,7 @@ function HUD:Refresh()
         local vg = '|cffd9a06bGP/H:|r ' .. HUD.GPHValue(r, warning)
         if f.vgph.shownText ~= vg then f.vgph:SetText(vg); f.vgph.shownText = vg end
         local vt = '|cffd9a06bTotal:|r ' .. HUD.CompactMoney(r.total) .. (warning and ' *' or '')
-        local vk = '|cffd9a06bKills:|r ' .. HUD.CompactCount(r.kills)
+        local vk = HUD.KillsRow(r, f.sizes and f.sizes.vkills)
         if f.vtotal.shownText ~= vt then f.vtotal:SetText(vt); f.vtotal.shownText = vt end
         if f.vkills.shownText ~= vk then f.vkills:SetText(vk); f.vkills.shownText = vk end
     end
@@ -230,6 +230,7 @@ function HUD:Refresh()
     end
     if dirty or not f.laidOut then self:Layout(); f.laidOut = true end
     if f.barHit and f.barHit.hovered then self:ShowDetails(f.barHit, r) end   -- keep the hover card live
+    if f.killsHit and f.killsHit.hovered and f.killsHit:IsShown() then self:KillsTooltip(f.killsHit, r) end
     if f.ttlHit and f.ttlHit.hovered and f.ttlHit:IsShown() then self:TTLTooltip(f.ttlHit, r) end
 end
 
@@ -286,7 +287,7 @@ function HUD:ShowDetails(owner, r)
     -- The same meanings as the full window's rows: Loot is every looted item (3.0: one Loot).
     row('Coins', money(r.coins))
     row('Loot', money(r.itemValue or r.items))
-    row('Kills', string.format('%d  (%.0f/h)', r.kills or 0, r.killsPerHour or 0), .8, .9, .8)
+    row('Kills', thousands(r.kills or 0) .. '  (' .. HUD.KPHValue(r) .. ' k/h)', .8, .9, .8)     -- 3.8: Session.KillsPerHour
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if r.xp and r.xp > 0 then
         local seconds = HUD.LevelETA(r)
@@ -422,7 +423,7 @@ function HUD:MeasureBar()
     -- mode tag; never narrower than the row of buttons.
     local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
         width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0, width('|cffd9a06bGP/H:|r ' .. HUD.GPH_COLLECTING) or 0,
-        width('|cffd9a06bKills:|r 888,888') or 0, f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.MENU_ROOM)
+        HUD.KillsRowWidth(width, f.sizes.vkills or size), f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.MENU_ROOM)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     m:SetText('')
 end
@@ -462,6 +463,13 @@ function HUD:Layout()
     -- GP/H, Total and Kills lines of the vertical layout (2.23, GP/H 3.6); every other layout hides them.
     if f.vtotal then
         for _, key in ipairs({'vgph', 'vtotal', 'vkills'}) do if vertical then f[key]:Show() else f[key]:Hide() end end
+        if f.killsHit then
+            if vertical then f.killsHit:Show()
+            else
+                if f.killsHit.hovered then f.killsHit.hovered = false; GameTooltip:Hide() end
+                f.killsHit:Hide()
+            end
+        end
     end
     -- One set of header buttons for every layout: in their row at the top (the vertical layout
     -- moves them to a row of their own, LayoutVertical), the header's drag area beside them.
@@ -893,6 +901,45 @@ function HUD.CompactCount(n)
     if n >= 1000000 then return string.format('%.1fM', math.floor(n / 100000) / 10) end
     return thousands(n)
 end
+-- 3.8: the kills row of the vertical panel: [skull] 125 · 340 k/h. The skull is the game's own raid
+-- target marker (cell 8 of the 4x4 sheet Interface\TargetingFrame\UI-RaidTargetingIcons, 256 px,
+-- 64 px cells), as tall as the row's font. k/h from Session.KillsPerHour (the same session time as
+-- GP/H): '—' for the first minute and without a session, then a whole number.
+HUD.SKULL_TEXTURE = 'Interface\\TargetingFrame\\UI-RaidTargetingIcons'
+HUD.SKULL_COORDS = '256:256:192:256:64:128'
+HUD.SKULL_Y = 0             -- vertical offset of the icon against the text
+function HUD.SkullIcon(size)
+    size = math.max(8, math.floor(tonumber(size) or 12))
+    return string.format('|T%s:%d:%d:0:%d:%s|t', HUD.SKULL_TEXTURE, size, size, HUD.SKULL_Y, HUD.SKULL_COORDS)
+end
+function HUD.KPHValue(r)
+    if not (r and r.active) then return '—' end
+    local kph = ns.Session.KillsPerHour(r)
+    if not kph then return '—' end
+    return thousands(math.floor(math.max(0, kph) + .5))
+end
+HUD.KILLS_SEP = '  |cff6f6f74·|r  '
+function HUD.KillsRow(r, size)
+    return HUD.SkullIcon(size) .. ' ' .. HUD.CompactCount(r and r.kills) .. HUD.KILLS_SEP .. HUD.KPHValue(r) .. ' |cffd9a06bk/h|r'
+end
+-- Widest kills row for MeasureBar: a six-digit kill count and a five-digit k/h (the icon is
+-- measured as its own width plus a gap, where the client leaves textures out of the width).
+function HUD.KillsRowWidth(width, size)
+    local text = width(' 888,888' .. HUD.KILLS_SEP .. '88,888 |cffd9a06bk/h|r') or 0
+    return text + math.floor(tonumber(size) or 12) + 6
+end
+-- Tooltip of the kills row only (the hover card stays over GP/H and Total).
+HUD.KILLS_TIP = 'Kills this session · average kills per hour'
+function HUD:KillsTooltip(owner, r)
+    r = r or ns.Session.GetReport()
+    local kph, seconds = ns.Session.KillsPerHour(r)
+    local lines = {'Kills: ' .. thousands(r.kills or 0), 'Average: ' .. HUD.KPHValue(r) .. ' k/h'}
+    if r.active then
+        lines[#lines + 1] = {'Session time: ' .. elapsed(seconds) .. (r.passive and ' (idle included)' or ''), note = true}
+        if not kph then lines[#lines + 1] = {'The average is shown after the first minute.', note = true} end
+    end
+    HUD.Tip(owner, HUD.KILLS_TIP, lines)
+end
 
 function HUD:LayoutVertical(ttl)
     local f = self.frame
@@ -914,9 +961,16 @@ function HUD:LayoutVertical(ttl)
         y = y + s.bar + HUD.V_GAP
     end
     -- Rows 3 to 5: GP/H (3.6), Total and Kills; their hover card (exact values, Gold/h) and drag area.
-    row(f.vgph); row(f.vtotal); row(f.vkills)
+    -- 3.8: the hover card over GP/H and Total; the kills row has its own tooltip (killsHit).
+    row(f.vgph); row(f.vtotal)
     try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', 6, -(top - 3))
     f.barHit:SetSize(width - 12, y - top)
+    local killsTop = y
+    row(f.vkills)
+    if f.killsHit then
+        try(f.killsHit, 'ClearAllPoints'); f.killsHit:SetPoint('TOPLEFT', 6, -(killsTop - 3))
+        f.killsHit:SetSize(width - 12, y - killsTop)
+    end
     -- Row 6: TTL with its own tooltip (XP/h), or nothing at all.
     if f.ttlOn then
         try(f.ttl, 'ClearAllPoints'); f.ttl:SetPoint('TOPLEFT', 10, -y); try(f.ttl, 'SetJustifyH', 'LEFT')
@@ -942,6 +996,7 @@ function HUD:SetCollapsedLayout(kind)
     local left, top = try(f, 'GetLeft'), try(f, 'GetTop')
     if f.barHit then f.barHit.hovered = false end
     if f.ttlHit then f.ttlHit.hovered = false end
+    if f.killsHit then f.killsHit.hovered = false end
     GameTooltip:Hide()
     self:Layout(); self:Refresh()
     if HUD.Collapsed() and left and top then
@@ -1613,9 +1668,16 @@ function HUD:Create()
         f[key] = line
     end
     for _, key in ipairs({'ttl', 'measure', 'vgph', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
+    -- 3.8: the kills row's own hover area (tooltip: kills and k/h); it drags the window too.
+    f.killsHit = CreateFrame('Frame', nil, f)
+    f.killsHit:SetPoint('TOPLEFT', f.vkills, 'TOPLEFT', -4, 3); f.killsHit:SetSize(HUD.V_MIN_WIDTH - 12, 20)
+    HUD.Draggable(f.killsHit, f)
+    f.killsHit:SetScript('OnEnter', function(self) self.hovered = true; HUD:KillsTooltip(self) end)
+    f.killsHit:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
+    f.killsHit:Hide()
     -- Everything in the window that takes the mouse: none of it takes clicks while the window is
     -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
-    f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.grip, f.eye, f.resume}
+    f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.killsHit, f.grip, f.eye, f.resume}
     for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse', 'menu'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
     for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
     self:PaintEye()
@@ -2731,6 +2793,7 @@ function HUD:SetFadeAlpha(a)
         -- Nothing hovered is left behind on an unseen window.
         if f.barHit then f.barHit.hovered = false end
         if f.ttlHit then f.ttlHit.hovered = false end
+        if f.killsHit then f.killsHit.hovered = false end
         self:CloseMenu()                -- 3.7: an unseen window keeps no menu open
     end
 end
