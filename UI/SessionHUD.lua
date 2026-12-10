@@ -40,6 +40,12 @@ function HUD.LevelETA(r)
     local s = r and r.leveling and r.secondsToLevel
     if type(s) == 'number' and s == s and s >= 0 and s < HUD.ETA_MAX then return s end
 end
+-- 3.9: every XP / XP/h / time-to-level display asks this (ns.Leveling.ShowXPStats): false at max
+-- level, and the element goes away with its room (never 0, — or "max level").
+function HUD.XPShown()
+    local L = ns.Leveling
+    return not (L and L.ShowXPStats and not L.ShowXPStats())
+end
 -- Short form for the collapsed bar: 1h 24m, 24m, <1m.
 function HUD.ShortTime(seconds)
     if seconds < 60 then return '<1m' end
@@ -123,12 +129,17 @@ function HUD:Refresh()
         .. (ns.Recorder and ns.Recorder.IsRecording() and ('  ' .. REC_ICON .. ' |cffff5c5cREC ' .. elapsed(ns.Recorder.Current().seconds) .. '|r') or ''))
     -- Statistics rows (2.24): new texts only; rows coming or going is a layout.
     if f.statRows and not HUD.Collapsed() and self:SetStatTexts(r) then dirty = true end
-    if r.leveling then
+    -- 3.9: the XP/h line takes its room only below max level (showing or hiding it is a layout).
+    local xpOn = HUD.ShowXP() and HUD.XPShown()
+    if xpOn ~= f.xpOn then dirty = true end
+    if not xpOn then
+        set(f.xp, '')
+    elseif r.leveling then
         local seconds = HUD.LevelETA(r)
         local eta = seconds and ('  |  level in ' .. HUD.ClockTime(seconds)) or ''
         set(f.xp, 'XP/h: ' .. thousands(r.xpPerHour) .. eta)
     else
-        set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (max level or XP disabled)')
+        set(f.xp, r.xp > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'XP/h: — (XP disabled)')
     end
     local Rec = ns.Recorder
     local recButton = Rec and Rec.Enabled() and true or false
@@ -244,7 +255,7 @@ end
 -- The value after "TTL:" (1h 24m, 24m, <1m, or — without a believable estimate), nil when hidden:
 -- switched off, max level or XP turned off.
 function HUD.TTLValue(r)
-    if not HUD.ShowTTL() then return nil end
+    if not HUD.ShowTTL() or not HUD.XPShown() then return nil end
     local leveling = r and r.leveling
     if leveling == nil then leveling = ns.Leveling and ns.Leveling.PlayerState() ~= nil or false end    -- no session yet
     if not leveling then return nil end
@@ -289,7 +300,7 @@ function HUD:ShowDetails(owner, r)
     row('Loot', money(r.itemValue or r.items))
     row('Kills', thousands(r.kills or 0) .. '  (' .. HUD.KPHValue(r) .. ' k/h)', .8, .9, .8)     -- 3.8: Session.KillsPerHour
     if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
-    if r.xp and r.xp > 0 then
+    if HUD.XPShown() and r.xp and r.xp > 0 then
         local seconds = HUD.LevelETA(r)
         local eta = seconds and ('  (level in ' .. HUD.ClockTime(seconds) .. ')') or ''
         row('XP/h', thousands(r.xpPerHour) .. eta, .62, .82, 1)
@@ -537,7 +548,8 @@ function HUD:Layout()
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); f.rule:SetSize(width, 1); y = y + 7 end
     put('context', 4); put('state', 7)
     y = self:LayoutStats(y, width) + 3
-    if HUD.ShowXP() then f.xp:Show(); put('xp') else f.xp:Hide() end
+    f.xpOn = HUD.ShowXP() and HUD.XPShown()
+    if f.xpOn then f.xp:Show(); put('xp') else f.xp:Hide() end
     if f.watch and (f.watch.shownText or '') ~= '' then f.watch:Show(); put('watch') elseif f.watch then f.watch:Hide() end
     if f.farm1 then
         if f.farmShown then
@@ -1779,7 +1791,7 @@ function HUD.SummaryTexts(farm)
     end
     t.money = 'Coins ' .. money(farm.coins) .. '   •   Items ' .. money(items) .. (row.missing > 0 and ' *' or '')
         .. '\n|cffffdb87Total ' .. money(total) .. '|r   •   ' .. money(total / hours) .. '/h'
-        .. ((farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
+        .. (HUD.XPShown() and (farm.xp or 0) > 0 and ('   •   XP ' .. thousands(farm.xp)) or '')
     -- Saved / this session / after saving (continued farm only).
     if base then
         local baseRow = evaluate(base)
@@ -1840,14 +1852,14 @@ function HUD.SummaryTexts(farm)
         .. (t.scope and ('\n' .. t.scope) or '')
         .. ((function()
             local u = R.UncertainOf and R.UncertainOf(farm)
-            if not u then return '' end
+            if not u or (u.pieces <= 0 and u.coins <= 0 and not HUD.XPShown()) then return '' end
             return string.format('\nNot counted: %s of unknown source (they may be a removed mob\'s).',
                 (u.pieces > 0 and (count(u.pieces) .. ' items') or '') .. (u.pieces > 0 and u.coins > 0 and ', ' or '') .. (u.coins > 0 and (money(u.coins) .. ' coins') or '')
                 .. ((u.pieces > 0 or u.coins > 0) and '' or (u.xp .. ' XP')))
         end)())
         .. ((row.excludedCount or 0) > 0 and base and '\nRemoved items are stored with Save changes; Discard keeps the saved list.' or '')
     if passive then
-        t.note = t.note .. '\nOnly this location: its kills, corpse loot, active time and XP. Removing a mob or an item changes only this farm.'
+        t.note = t.note .. '\nOnly this location: its kills, corpse loot, active time' .. (HUD.XPShown() and ' and XP' or '') .. '. Removing a mob or an item changes only this farm.'
     end
     t.question = base and ('Add this session to "' .. base.name .. '"?') or passive and 'Save this location as a farm?' or 'Save this recording as a farm?'
     t.save = base and 'Save changes' or passive and 'Save' or 'Save farm'

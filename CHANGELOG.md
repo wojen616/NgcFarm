@@ -1,5 +1,22 @@
 # NgcFarm changelog
 
+## 3.9.0 — XP hidden at max level (2026-12-10)
+- **At max level (WoW Forever: 60) every XP display is gone**, not shown as 0, `—` or "max level":
+  the full window's XP/h line (with "level in"), TTL on the horizontal bar and the vertical panel's
+  TTL row (and its tooltip), the XP/h row of the "NgcFarm session" hover card, XP in the recording /
+  location summary and its notes, and XP/h / XP on the farm details cards. The rows close up and the
+  windows take their height (and the bar its width) as without them; GP/H, Total, coins, loot,
+  kills, k/h and bags stay.
+- **One check**: `ns.Leveling.ShowXPStats()` (via `Leveling.AtMaxLevel`). The limit comes from the
+  Forever client API (IsPlayerAtEffectiveMaxLevel / IsLevelAtEffectiveMaxLevel,
+  GetMaxLevelForPlayerExpansion, GetMaxPlayerLevel, MAX_PLAYER_LEVEL), 60 only when the client
+  gives none - never a retail constant.
+- **Detected on login, /reload and the level-up itself**: PLAYER_LEVEL_UP's new level is used at
+  once (UnitLevel can still give 59) and the window is refreshed in the same moment. The XP to the
+  end of level 59 still counts in the session.
+- Below max level nothing changes (the XP-disabled note now reads "XP/h: — (XP disabled)").
+  Saved XP, sessions and history are not touched: History still shows the XP of older sessions.
+
 ## 3.8.1 — "Kills:" label back in the kills row (2026-12-10)
 - The vertical panel's kills row is `Kills: [skull] 12 · 40 k/h` again with its label (same gold
   colour as GP/H and Total), then the skull, the count and k/h as in 3.8.0. The panel's width is
