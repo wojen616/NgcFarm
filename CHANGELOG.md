@@ -1,5 +1,10 @@
 # NgcFarm changelog
 
+## 3.8.1 — "Kills:" label back in the kills row (2026-12-10)
+- The vertical panel's kills row is `Kills: [skull] 12 · 40 k/h` again with its label (same gold
+  colour as GP/H and Total), then the skull, the count and k/h as in 3.8.0. The panel's width is
+  measured with the label, so a six-digit count and a five-digit k/h still fit.
+
 ## 3.8.0 — Kills per hour in the vertical panel (2026-12-10)
 - **Kills row with a skull and k/h**: the vertical collapsed panel shows `[skull] 125 · 340 k/h`
   instead of `Kills: 125`. The skull is the game's own raid target marker (cell 8 of
