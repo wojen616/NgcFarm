@@ -238,7 +238,7 @@ test('new farm: X removes an item from the list before saving (no Undo, no Resto
     assert(meat and rowFor(d, LEATHER), 'both items listed')
     assert(meat.remove:GetText():find('X', 1, true) and meat.remove.itemID == MEAT, 'red X on the row')
     meat.remove.scripts.OnEnter(meat.remove)
-    assert(GameTooltip.text == 'Remove' and GameTooltip.lines[1] == 'Remove permanently from this farm.', tostring(GameTooltip.text))
+    assert(GameTooltip.text == 'Remove' and GameTooltip.lines[1] == 'Removed from this farm when you save.', tostring(GameTooltip.text))
     assert(d.undo == nil and d.removedRows == nil and d.removedLabel == nil, 'no Undo and no Removed items in the window')
     local total, grade = totalLine(d), d.grade:GetText()
     local leatherDrop = rowFor(d, LEATHER).rate:GetText()

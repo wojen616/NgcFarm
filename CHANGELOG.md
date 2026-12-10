@@ -1,5 +1,21 @@
 # NgcFarm changelog
 
+## 3.10.0 — Shorter tooltips, vertical by default, resize grip when collapsed (2026-12-10)
+- **"NgcFarm session" hover card**: what you read while farming comes first (Mode, Status, GP/H,
+  Total, Kills with k/h, XP/h, missing prices, Bags, a crowded spot, the recording and its sample,
+  the active farm). Coins / Loot split, bag split, GP/H time and its note, location, lifetime
+  kills, last session, next sample grade and the Rec hint are **under Shift** (a grey
+  "Shift: details" line says so). Pressing or releasing Shift redraws the open tooltip.
+- Same Shift details in other tooltips (`{text, more = true}` in HUD.Tip and UI.Tooltip).
+  Shortened: kills row ("Kills": count · k/h), Bags (split + rate, no repeat of the title),
+  Passive, XP / hour, Gold / hour, the recording window's Decide later / Cancel / Discard /
+  Remove this mob / Remove, Remove this mob on a farm, the farm cards, Merge sessions, module
+  menu options and Top loot (price change, value, AH price, source, looted kills).
+- **Collapsed layout: Vertical is the default** (no saved choice = vertical); choosing Horizontal
+  in Options -> Session is kept as before.
+- **Resize grip in the collapsed window too** (bottom-right, 10 px in the corner padding;
+  16 px in the full window). Drag scales the window, right-click resets to 100%, as before.
+
 ## 3.9.0 — XP hidden at max level (2026-12-10)
 - **At max level (WoW Forever: 60) every XP display is gone**, not shown as 0, `—` or "max level":
   the full window's XP/h line (with "level in"), TTL on the horizontal bar and the vertical panel's

@@ -506,15 +506,21 @@ local function slider(parent,x,y,width,minValue,maxValue,step)
 end
 UI.Slider=slider
 
--- Title + short lines. A line {text, warn=true} is a warning (the only other colour).
-UI.TIP_TEXT,UI.TIP_WARN={1,1,1},{1,.77,.44}
+-- Title + short lines. A line {text, warn=true} is a warning, {text, note=true} grey; 3.10: a line
+-- {text, more=true} only while Shift is held (one grey "Shift: details" line otherwise).
+UI.TIP_TEXT,UI.TIP_WARN,UI.TIP_NOTE={1,1,1},{1,.77,.44},{.7,.7,.72}
 tooltip = function(self,title,lines)
     GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:SetText(title)
+    local shift=type(IsShiftKeyDown)=='function' and IsShiftKeyDown() and true or false
+    local hidden=false
     for _,line in ipairs(lines) do
         local text,color=line,UI.TIP_TEXT
-        if type(line)=='table' then text,color=line[1],line.warn and UI.TIP_WARN or UI.TIP_TEXT end
-        GameTooltip:AddLine(text,color[1],color[2],color[3],true)
+        if type(line)=='table' then text,color=line[1],line.warn and UI.TIP_WARN or line.note and UI.TIP_NOTE or UI.TIP_TEXT end
+        if type(line)=='table' and line.more and not shift then hidden=true
+        else GameTooltip:AddLine(text,color[1],color[2],color[3],true) end
     end
+    if hidden then GameTooltip:AddLine('Shift: details',UI.TIP_NOTE[1],UI.TIP_NOTE[2],UI.TIP_NOTE[3]) end
+    ns.lastTip=hidden and {self,function() tooltip(self,title,lines) end} or nil
     GameTooltip:Show()
 end
 UI.Tooltip=function(...) return tooltip(...) end
@@ -1219,7 +1225,7 @@ function UI:CreateOptions()
     check('hudQuality','Show loot quality breakdown','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowQuality(self:GetChecked() and true or false) end end,
         {'Item count and value per quality under Loot. Total only hides it.'})
-    -- 2.23: the collapsed window as one wide bar (default) or a narrow column; the full window stays.
+    -- 2.23: the collapsed window as one wide bar or a narrow column (default since 3.10); the full window stays.
     local layoutRow=controls(32)
     label(layoutRow,'Collapsed layout',0,-6,200,14)
     panel.layoutButtons={}
@@ -1228,8 +1234,8 @@ function UI:CreateOptions()
             if ns.SessionHUD then ns.SessionHUD:SetCollapsedLayout(entry[1]) end
             UI:RefreshOptions()
         end)
-        b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{entry[1]=='vertical' and 'Title, buttons, then Total, Kills and TTL, one per line.'
-            or 'Title and buttons, then Total, kills and TTL on one line (default).'}) end)
+        b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{entry[1]=='vertical' and 'Total, Kills and TTL one per line (default).'
+            or 'Total, kills and TTL on one line.'}) end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.layoutButtons[entry[1]]=b
     end
@@ -1325,7 +1331,7 @@ function UI:LayoutShortcutOptions(b,width)
                 local e=row.entry
                 if not e then return end
                 if e.state=='disabled' then tooltip(self,e.label,{'Disabled in the AddOns list. Your choice here is kept.'})
-                else tooltip(self,e.label..' — '..e.action,{e.builtin and 'Show this icon in the module menu (NgcFarm icon in the session window).' or 'Show this icon in the module menu (NgcFarm icon in the session window). Hiding it does not turn the module off.'}) end
+                else tooltip(self,e.label..' — '..e.action,{'Show this icon in the module menu.',not e.builtin and {'Hiding it does not turn the module off.',note=true} or nil}) end
             end
             local function leave() GameTooltip:Hide() end
             row.switch:SetScript('OnEnter',enter);row.switch:SetScript('OnLeave',leave)
@@ -1488,7 +1494,7 @@ function UI:FillMembers(row,y)
                 if self.farmID and self.key~=nil then UI.ConfirmRemoveMob(self.farmID,self.key,self.name) end
             end)
             b.remove:SetHeight(20);b.remove:Hide()
-            b.remove:SetScript('OnEnter',function(self) tooltip(self,'Remove this mob',{'Deletes its kills, loot, coins and map points from this farm.','A new kill in a later session adds it again (new numbers only).','Your K counts and other farms do not change.'}) end)
+            b.remove:SetScript('OnEnter',function(self) tooltip(self,'Remove this mob',{'Deletes its kills, loot, coins and map points from this farm.',{'A later kill adds it again (new numbers only). K counts and other farms stay.',note=true,more=true}}) end)
             b.remove:SetScript('OnLeave',function() GameTooltip:Hide() end)
             group.rows[i]=b
         end
@@ -1556,8 +1562,8 @@ end
 -- Tooltips of the three cards of a farm (values from the row and the grade table).
 function UI.CustomCardTips(row,f,live)
     local R=ns.Recorder
-    local est={'Coins + Loot you collected, per recorded hour, at current prices.',
-        'Loot is an estimate (AH or vendor price), not gold you have sold for.'}
+    local est={'Coins + Loot per recorded hour, at current prices.',
+        {'Loot is an estimate, not gold sold.',note=true}}
     if (row.excludedCount or 0)>0 then est[#est+1]='Includes items removed from the list.' end
     if (row.missing or 0)>0 then est[#est+1]={row.missing..' item'..(row.missing==1 and '' or 's')..' without a price add nothing.',warn=true} end
     local kph={'Your kills divided by the recorded time.'}
@@ -1571,8 +1577,8 @@ function UI.CustomCardTips(row,f,live)
         sample={'Next: '..nextGrade.name,string.format('Kills: %d / %d',kills,nextGrade.kills),
             string.format('Time: %d / %d min',math.floor(seconds/60),nextGrade.minutes)}
     else sample={'Highest grade reached.'} end
-    sample[#sample+1]='Only your own recorded kills and time count.'
-    if R.GradeThresholds then sample[#sample+1]='Grades (kills and minutes): '..R.GradeThresholds()..'.' end
+    sample[#sample+1]={'Only your own recorded kills and time count.',note=true,more=true}
+    if R.GradeThresholds then sample[#sample+1]={'Grades (kills and minutes): '..R.GradeThresholds()..'.',note=true,more=true} end
     return {
         function(self) tooltip(self,'Gold / hour',est) end,
         function(self) tooltip(self,'Kills / hour',kph) end,
@@ -2299,7 +2305,7 @@ function UI:CreatePanel()
         table.sort(ids)
         if #ids>=2 and ns.History.Merge(ids) then h.selected={};panel.history.selected=h.selected;UI:RefreshHistory() end
     end)
-    h.merge:SetScript('OnEnter',function(self) tooltip(self,'Merge sessions',{'Combine the ticked sessions into one record: times, loot value and XP add up; the date is the earliest one.','Use it for one farm split by breaks or relogs.'}) end)
+    h.merge:SetScript('OnEnter',function(self) tooltip(self,'Merge sessions',{'Combine the ticked sessions into one record (times, loot and XP add up).',{'For one farm split by breaks or relogs.',note=true}}) end)
     h.merge:SetScript('OnLeave',function() GameTooltip:Hide() end)
     h.clear=button(h,'Clear selection',836,0,124,function() h.selected={};panel.history.selected=h.selected;UI:RefreshHistory() end)
     -- Views: the session list, a gold/hour chart of recent sessions, and farms compared.

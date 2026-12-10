@@ -65,22 +65,21 @@ end
 function V.ChangeTip(e)
     local c = e.change
     if not e.price then return 'Price change', {'No AH price for this item.'} end
-    if not c then return 'Price change', {'No earlier price from this source yet.', 'Compared only with prices of the same source and realm.'} end
-    return 'Price change', {string.format('Previous price: %s', money(c.prev)), string.format('Since %s', when(c.at)),
-        'Same source and realm only.'}
+    if not c then return 'Price change', {'No earlier price from this source yet.'} end
+    return 'Price change', {string.format('Previous: %s (%s)', money(c.prev), when(c.at)), {'Same source and realm only.', note = true}}
 end
 function V.ValueTip(e)
     local b = e.best
     if not b then return 'Value / 100 kills', {'No mob with enough looted kills has this item.'} end
     if not e.price then return 'Value / 100 kills', {string.format('%s items / 100 %s. No AH price.', number(b.perKill * 100), b.method == 'skin' and 'skinned' or 'kills')} end
-    local lines = {string.format('%s items / 100 %s × current AH price. Estimated item value.', number(b.perKill * 100), b.method == 'skin' and 'skinned' or 'kills'),
-        'Best source only: not the mob\'s whole loot, not gold you are sure to make.'}
+    local lines = {string.format('%s items / 100 %s × AH price.', number(b.perKill * 100), b.method == 'skin' and 'skinned' or 'kills'),
+        {'Best source only; an estimate.', note = true}}
     return 'Value / 100 kills', lines
 end
 function V.PriceTip(e)
-    if not e.price then return 'AH price', {'No AH price: "—". A vendor price is never used here.'} end
+    if not e.price then return 'AH price', {'No AH price (vendor prices are not used).'} end
     local m = e.meta or {}
-    local lines = {tostring(m.source or 'AH price'), 'One piece, before the AH cut.'}
+    local lines = {tostring(m.source or 'AH price') .. ', one piece, before the AH cut'}
     if m.days then lines[#lines + 1] = string.format('%d day%s old', m.days, m.days == 1 and '' or 's')
     elseif m.age then lines[#lines + 1] = 'Updated ' .. age(m.age) .. ' ago' end
     if m.stale then lines[#lines + 1] = {'Outdated price.', warn = true} end
@@ -95,13 +94,13 @@ function V.SourceTip(s, zone)
         'Seen: ' .. ns.TopLoot.PlaceText(s.npc, zone),
     }
     if s.value then lines[#lines + 1] = 'Value / 100: ' .. money(s.value) end
-    if loot then lines[#lines + 1] = 'Skinning, kept apart from corpse loot.' end
-    lines[#lines + 1] = 'Your own loot log, not a drop table.'
+    if loot then lines[#lines + 1] = {'Skinning, kept apart from corpse loot.', note = true, more = true} end
+    lines[#lines + 1] = {'Your own loot log, not a drop table.', note = true, more = true}
     return name, lines
 end
 function V.KillsTip(s)
     if s.method == 'skin' then return 'Skinned', {'Corpses you skinned in this scope.'} end
-    return 'Looted kills', {'Kills of yours whose loot you saw alone (empty corpses too), since your loot log started.'}
+    return 'Looted kills', {'Your kills you looted alone (empty corpses too).'}
 end
 function V.PerKillTip(s)
     return 'Pieces per kill', {string.format('%s pieces / %d %s. A stack counts whole.', number(s.pieces), s.kills, s.method == 'skin' and 'skinned' or 'kills'),

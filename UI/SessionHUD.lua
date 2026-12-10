@@ -273,33 +273,32 @@ function HUD:TTLTooltip(owner, r)
     HUD.Tip(owner, 'Time to next level', {(r.xpPerHour or 0) > 0 and ('XP/h: ' .. thousands(r.xpPerHour)) or 'Not enough XP data.'})
 end
 
--- Hover card of the collapsed bar: the whole session at a glance.
+-- Hover card of the collapsed bar. 3.10: what you read while farming first (status, GP/H, Total,
+-- kills, XP, bags, warnings, the recording); the breakdowns and history under Shift.
 function HUD:ShowDetails(owner, r)
     r = r or ns.Session.GetReport()
     local tip = GameTooltip
     tip:SetOwner(owner, 'ANCHOR_BOTTOMLEFT')
     tip:SetText('NgcFarm session')
+    local shift, hidden = HUD.ShiftDown(), false
     local function row(left, right, red, green, blue)
         if type(tip.AddDoubleLine) == 'function' then tip:AddDoubleLine(left, right, .7, .7, .72, red or 1, green or 1, blue or 1)
         else tip:AddLine(left .. ': ' .. right) end
     end
-    row('Mode', (HUD.ModeText(r):gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')), .85, .63, .42)
-    if ns.Recorder and ns.Recorder.IsRecording() then
-        row('Farm', 'Recording', 1, .36, .36)                       -- no chosen farm while recording
-    end
+    local function detail(...) if shift then row(...) else hidden = true end end
+    local function plain(text) return (text:gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
+    local recording = ns.Recorder and ns.Recorder.IsRecording()
     local current = ns.Session.Current()
+    row('Mode', plain(HUD.ModeText(r)), .85, .63, .42)
     row('Status', HUD.StatusWord(r, HUD.Idle(r, current)) .. '  ' .. elapsed(r.elapsed))
     -- 3.6.1: GP/H from the same function and report as the panel's row, with the time it uses.
     local _, gphSeconds = ns.Session.GoldPerHour(r)
     row('GP/H', HUD.GPHValue(r, r.unknown > 0 or r.stale > 0, money), 1, .86, .53)
-    row('GP/H time', elapsed(gphSeconds) .. (r.passive and '  (idle included)' or ''), .8, .8, .82)
-    tip:AddLine(HUD.GPHNote(), .62, .62, .66, true)
     row('Total', money(r.total), 1, .86, .53)
     -- The same meanings as the full window's rows: Loot is every looted item (3.0: one Loot).
-    row('Coins', money(r.coins))
-    row('Loot', money(r.itemValue or r.items))
+    detail('   Coins', money(r.coins))
+    detail('   Loot', money(r.itemValue or r.items))
     row('Kills', thousands(r.kills or 0) .. '  (' .. HUD.KPHValue(r) .. ' k/h)', .8, .9, .8)     -- 3.8: Session.KillsPerHour
-    if r.passive and r.segment and ns.Passive then row('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     if HUD.XPShown() and r.xp and r.xp > 0 then
         local seconds = HUD.LevelETA(r)
         local eta = seconds and ('  (level in ' .. HUD.ClockTime(seconds) .. ')') or ''
@@ -314,43 +313,49 @@ function HUD:ShowDetails(owner, r)
                 b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8)
             -- 3.6.1: the split (ordinary bags + Reagent Bag) under the one Bags row.
             local p = b.regular
-            row('   Ordinary', p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or ''), .75, .75, .77)
+            detail('   Ordinary', p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or ''), .75, .75, .77)
             p = b.reagent
-            row('   Reagent Bag', p.equipped and (p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') .. ', reagents only') or 'none',
+            detail('   Reagent Bag', p.equipped and (p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') .. ', reagents only') or 'none',
                 .75, .75, .77)
         end
-        if c.players > 0 or c.tapped > 0 then row('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
-            c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8) end
+        if c.players > 0 or c.tapped > 0 then
+            local put = c.crowded and row or detail
+            put('Nearby', c.players .. ' players, ' .. c.tapped .. ' tapped by others',
+                c.crowded and 1 or .8, c.crowded and .77 or .8, c.crowded and .44 or .8)
+        end
+    end
+    if recording then
+        local rec = ns.Recorder.Current()
+        row('Recording', elapsed(rec.seconds), 1, .36, .36)
+        local g, kills, seconds = ns.Recorder.LiveGrade()
+        row('Sample', ns.Recorder.GradeIcon(g, 14) .. ' ' .. g.name .. string.format('  %d kills, %d min', kills, math.floor(seconds / 60)))
+        local nextGrade = ns.Recorder.NextGrade(g)
+        if nextGrade then detail('   Next', string.format('%s: %d kills and %d min', nextGrade.name, nextGrade.kills, nextGrade.minutes)) end
     end
     local okRow, fr = pcall(HUD.FarmRow)
-    local function plain(text) return (text:gsub('|T.-|t%s*', ''):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
     if okRow and fr and fr[4] == 'farm' then
         local a, b = plain(fr[1]):match('^(.-):%s*(.*)$')
         local c, d = plain(fr[2]):match('^(.-):%s*(.*)$')
         row(a or '', b or plain(fr[1]), .85, .63, .42)
-        row(c or '', d or plain(fr[2]), 1, .86, .53)
+        detail(c or '', d or plain(fr[2]), 1, .86, .53)
     elseif okRow and fr then
         row(fr[4] == 'draft' and 'Unsaved' or 'Farm', (fr[1]:gsub('|T.-|t%s*', '')), .85, .63, .42)
-        row('', (fr[2]:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')))
+        detail('', (fr[2]:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')))
     else
         local okCtx, ctx = pcall(HUD.RecContext, HUD)
-        if okCtx and ctx and ctx.available then row('Rec', HUD.ContextText(ctx), .85, .63, .42) end
+        if okCtx and ctx and ctx.available then detail('Rec', HUD.ContextText(ctx), .85, .63, .42) end
     end
-    -- The session that ended last (kept while passive tracking runs).
+    -- Under Shift: what GP/H is measured over, where you are, lifetime and the last session.
+    detail('GP/H time', elapsed(gphSeconds) .. (r.passive and '  (idle included)' or ''), .8, .8, .82)
+    if r.passive and r.segment and ns.Passive then detail('Location', ns.Passive.Label(r.segment), .62, .83, .66) end
     local last = (r.passive or not r.active) and ns.Session.LastFinished and ns.Session.LastFinished()
     local lifetime = ns.Kills and ns.Kills.Summary and ns.Kills.Summary()
-    if r.passive and lifetime and lifetime > 0 then row('Lifetime kills', thousands(lifetime), .75, .75, .77) end
+    if r.passive and lifetime and lifetime > 0 then detail('Lifetime kills', thousands(lifetime), .75, .75, .77) end
     if last and last.report then
-        row('Last session', elapsed(last.report.elapsed) .. '  ' .. money(last.report.total) .. '  (' .. money(last.report.perHour) .. '/h)', .75, .75, .77)
+        detail('Last session', elapsed(last.report.elapsed) .. '  ' .. money(last.report.total) .. '  (' .. money(last.report.perHour) .. '/h)', .75, .75, .77)
     end
-    if ns.Recorder and ns.Recorder.IsRecording() then
-        local rec = ns.Recorder.Current()
-        row('Recording', elapsed(rec.seconds), 1, .36, .36)
-        local g, kills, seconds = ns.Recorder.LiveGrade()
-        local nextGrade = ns.Recorder.NextGrade(g)
-        row('Sample', ns.Recorder.GradeIcon(g, 14) .. ' ' .. g.name .. string.format('  %d kills, %d min', kills, math.floor(seconds / 60))
-            .. (nextGrade and string.format('  (%s: %d kills and %d min)', nextGrade.name, nextGrade.kills, nextGrade.minutes) or ''))
-    end
+    if shift then tip:AddLine(HUD.GPHNote(), .62, .62, .66, true)
+    else tip:AddLine(HUD.SHIFT_HINT, .62, .62, .66) end
     tip:Show()
 end
 
@@ -457,7 +462,10 @@ end
 
 -- Stack the lines by their real height (a long line wraps instead of overlapping
 -- the next one) and size the window to fit. Runs after every text update.
-local FULL_ONLY = {'watch', 'rule', 'context', 'state', 'xp', 'startStop', 'stop', 'reset', 'grip', 'farm1', 'farm2'}
+local FULL_ONLY = {'watch', 'rule', 'context', 'state', 'xp', 'startStop', 'stop', 'reset', 'farm1', 'farm2'}
+-- 3.10: the resize grip stays in every layout; collapsed it is smaller and sits in the corner
+-- padding, clear of the last line (TTL on the bar ends 10 px from the edge).
+HUD.GRIP_FULL, HUD.GRIP_COLLAPSED = {16, 3}, {10, 1}
 function HUD:Layout()
     local f = self.frame
     if not f or not f.sizes then return end
@@ -467,6 +475,10 @@ function HUD:Layout()
         if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
     end
     if collapsed then self:HideStats() end
+    if f.grip then
+        local g = collapsed and HUD.GRIP_COLLAPSED or HUD.GRIP_FULL
+        f.grip:SetSize(g[1], g[1]); try(f.grip, 'ClearAllPoints'); f.grip:SetPoint('BOTTOMRIGHT', -g[2], g[2]); f.grip:Show()
+    end
     if f.bar then
         if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
         if collapsed then f.barHit:Show() else f.barHit:Hide() end
@@ -868,7 +880,7 @@ function HUD:ShortcutClick(id)
 end
 
 -- ---------------------------------------------------------------- vertical collapsed layout (2.23)
--- Options -> Session -> Collapsed layout: Horizontal (default, the bar above) or Vertical, six
+-- Options -> Session -> Collapsed layout: Horizontal (the bar above) or Vertical (default since 3.10), six
 -- rows: the title (the drag handle), the header buttons, GP/H (3.6), Total, Kills, TTL (only when TTL is
 -- shown: the row and its room go away otherwise). Narrower and taller than the bar; its width
 -- is measured once per font size (MeasureBar), so a kill or a new TTL never resizes it. Large
@@ -876,7 +888,8 @@ end
 -- card over Total / Kills has the exact values. The full window is not touched.
 HUD.V_MIN_WIDTH = 165       -- R, the pictogram, the eye, Rec, collapse, main window and X in one row
 HUD.COMPACT_GOLD = 10000000 -- copper: 1,000 g
-function HUD.CollapsedLayout() return settings().collapsedLayout == 'vertical' and 'vertical' or 'horizontal' end
+-- 3.10: Vertical is the default; only an explicit 'horizontal' (chosen in Options) keeps the bar.
+function HUD.CollapsedLayout() return settings().collapsedLayout == 'horizontal' and 'horizontal' or 'vertical' end
 function HUD.Vertical() return HUD.Collapsed() and HUD.CollapsedLayout() == 'vertical' end
 function HUD.CompactMoney(copper)
     local text = money(copper)
@@ -899,7 +912,7 @@ end
 function HUD.GPHNote()
     local P = ns.Prices
     local source = P and P.Source and P.SOURCE_NAMES and P.SOURCE_NAMES[P.Source()] or 'the chosen price source'
-    return 'GP/H = Total / session time. Loot is valued at ' .. source .. ' prices: an estimate, not necessarily gold earned.'
+    return 'GP/H = Total / session time. Loot at ' .. source .. ' prices: an estimate, not necessarily gold earned.'
 end
 -- Idle / auto-paused for the status word: a passive session is only marked idle (3.6.1), any
 -- other session is auto-paused.
@@ -942,14 +955,14 @@ function HUD.KillsRowWidth(width, size)
     return text + math.floor(tonumber(size) or 12) + 6
 end
 -- Tooltip of the kills row only (the hover card stays over GP/H and Total).
-HUD.KILLS_TIP = 'Kills this session · average kills per hour'
+HUD.KILLS_TIP = 'Kills'
 function HUD:KillsTooltip(owner, r)
     r = r or ns.Session.GetReport()
     local kph, seconds = ns.Session.KillsPerHour(r)
-    local lines = {'Kills: ' .. thousands(r.kills or 0), 'Average: ' .. HUD.KPHValue(r) .. ' k/h'}
+    local lines = {thousands(r.kills or 0) .. ' this session  ·  ' .. HUD.KPHValue(r) .. ' k/h'}
     if r.active then
-        lines[#lines + 1] = {'Session time: ' .. elapsed(seconds) .. (r.passive and ' (idle included)' or ''), note = true}
-        if not kph then lines[#lines + 1] = {'The average is shown after the first minute.', note = true} end
+        if not kph then lines[#lines + 1] = {'k/h after the first minute.', note = true} end
+        lines[#lines + 1] = {'Session time: ' .. elapsed(seconds) .. (r.passive and ' (idle included)' or ''), note = true, more = true}
     end
     HUD.Tip(owner, HUD.KILLS_TIP, lines)
 end
@@ -1083,7 +1096,7 @@ HUD.STAT_TIPS = {
     items = {'Items', 'Total items looted, including stack quantities.'},
     coins = {'Coins', 'Gold collected during this session.'},
     loot = {'Loot', 'Estimated value of every looted item, Skinning included.'},
-    perHour = {'Gold / hour', 'Total / session time (the same GP/H as the collapsed panel), after the first minute. Loot at the chosen price source: an estimate.'},
+    perHour = {'Gold / hour', 'Total / session time, from the second minute. Loot value is an estimate.'},
     total = {'Total', 'Coins + estimated loot value.'},
 }
 HUD.STAT_BASE = {
@@ -1362,15 +1375,33 @@ HUD.HEAD_WIDTH = 82             -- the header's hover area: left of the R / eye 
 HUD.RESUME_OFFSET = 3 + HUD.EYE_WIDTH + 3                     -- 22: the pictogram, left of the eye
 HUD.R_OFFSET = HUD.RESUME_OFFSET + 14 + 3                      -- 39: R, left of the pictogram's spot
 HUD.MENU_OFFSET = HUD.R_OFFSET + 16 + 3                        -- 58: the module menu (3.7), left of R's spot
+-- 3.10: a line {text, more = true} is a detail: shown while Shift is held, otherwise one grey
+-- "Shift: details" line stands for all of them. Pressing / releasing Shift redraws the tooltip.
+HUD.SHIFT_HINT = 'Shift: details'
+function HUD.ShiftDown() return type(IsShiftKeyDown) == 'function' and IsShiftKeyDown() and true or false end
 function HUD.Tip(owner, title, lines)
     GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title)
+    local shift, hidden = HUD.ShiftDown(), false
     for _, line in ipairs(lines or {}) do
         local text, color = line, HUD.TIP_TEXT
         if type(line) == 'table' then text, color = line[1], line.warn and HUD.TIP_WARN or line.note and HUD.TIP_NOTE or HUD.TIP_TEXT end
-        GameTooltip:AddLine(text, color[1], color[2], color[3], true)
+        if type(line) == 'table' and line.more and not shift then hidden = true
+        else GameTooltip:AddLine(text, color[1], color[2], color[3], true) end
     end
+    if hidden then GameTooltip:AddLine(HUD.SHIFT_HINT, HUD.TIP_NOTE[1], HUD.TIP_NOTE[2], HUD.TIP_NOTE[3]) end
+    ns.lastTip = hidden and {owner, function() HUD.Tip(owner, title, lines) end} or nil
     GameTooltip:Show()
+end
+-- Shift pressed or released over a tooltip with details: the same tooltip again.
+function HUD:ModifierChanged()
+    local f = self.frame
+    if f and f.barHit and f.barHit.hovered then return self:ShowDetails(f.barHit) end
+    local t = ns.lastTip
+    if t and type(GameTooltip.IsOwned) == 'function' and GameTooltip:IsOwned(t[1]) then
+        if t[1] == (f and f.killsHit) then return self:KillsTooltip(t[1]) end
+        t[2]()
+    end
 end
 local function plural(n, word) return n .. ' ' .. word .. (n == 1 and '' or 's') end
 -- Missing / outdated prices: only when there are some. 2.24: items whose item data is still
@@ -1400,7 +1431,7 @@ function HUD.HoverArea(f, line, onEnter)
     return h
 end
 local MODE_TIPS = {
-    passive = {'Passive', 'Tracks your activity in every location while no farm or recording is active.'},
+    passive = {'Passive', 'Tracks everywhere while no farm or recording is active.'},
     session = {'Session', 'Statistics of this session only. No farm is changed.'},
     farm = {'Active farm', 'Kills and loot of this farm\'s mobs are added to the farm.'},
     recording = {'Recording', 'Your kills, loot and time go into the recording until you stop it.'},
@@ -1412,13 +1443,13 @@ HUD.LINE_TIPS = {
             local lines = {t[2]}
             if r.segment and ns.Passive then lines[#lines + 1] = 'Here: ' .. ns.Passive.Label(r.segment) end
             local lifetime = ns.Kills and ns.Kills.Summary and ns.Kills.Summary()
-            if lifetime and lifetime > 0 then lines[#lines + 1] = 'Lifetime kills: ' .. thousands(lifetime) .. ' (kept by R).' end
+            if lifetime and lifetime > 0 then lines[#lines + 1] = {'Lifetime kills: ' .. thousands(lifetime) .. ' (kept by R).', note = true, more = true} end
             return HUD.Tip(self, t[1], lines)
         end
         if t then return HUD.Tip(self, t[1], {t[2]}) end
         local S = ns.Session
         if S and S.PassiveEnabled and not S.PassiveEnabled() then
-            return HUD.Tip(self, 'Passive tracking off', {'Start begins a session. Settings -> Session turns passive tracking on.'})
+            return HUD.Tip(self, 'Passive tracking off', {'Start begins a session.', {'Turn it on: Settings -> Session.', note = true}})
         end
     end,
     -- 3.6.1: "Bags: X free" counts the ordinary bags and the Reagent Bag; the split is here.
@@ -1431,7 +1462,7 @@ HUD.LINE_TIPS = {
     end,
     xp = function(self, r)
         local lines = {'Experience gained per hour.'}
-        if HUD.LevelETA(r) then lines[2] = 'Time to level: estimated at your current XP rate.' end
+        if HUD.LevelETA(r) then lines[2] = {'Time to level at this rate.', note = true} end
         HUD.Tip(self, 'XP / hour', lines)
     end,
 }
@@ -1930,7 +1961,7 @@ function HUD:SummaryFrame()
     d.later:SetScript('OnClick', function() HUD:SummaryLater() end)
     d.later:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Decide later')
-        GameTooltip:AddLine('Closes this window and keeps the recording unsaved (also over /reload). The session window can open it again.', 1, 1, 1, true)
+        GameTooltip:AddLine('Keeps the recording unsaved, also over /reload. Reopen it from the session window.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     d.later:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1940,10 +1971,10 @@ function HUD:SummaryFrame()
     d.discard:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         if d.farm and d.farm.fromPassive then
-            GameTooltip:SetText('Cancel'); GameTooltip:AddLine('Closes without saving. Your session data stay.', 1, 1, 1, true)
+            GameTooltip:SetText('Cancel'); GameTooltip:AddLine('Closes without saving. Session data stay.', 1, 1, 1, true)
         else
             GameTooltip:SetText('Discard this session')
-            GameTooltip:AddLine('Throws away what this recording collected. Saved farms are not changed. Click twice to confirm.', 1, 1, 1, true)
+            GameTooltip:AddLine('Throws away this recording. Saved farms stay. Click twice.', 1, 1, 1, true)
         end
         GameTooltip:Show()
     end)
@@ -2057,7 +2088,8 @@ local function mobRow(d, i)
     r.remove:SetScript('OnClick', function(self) HUD:SummaryRemove(self.key) end)
     r.remove:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove this mob')
-        GameTooltip:AddLine('Deletes its kills, spawn points, loot observations and its loot and coins from this session. Loot of unknown source is set aside. The time stays.', 1, 1, 1, true)
+        GameTooltip:AddLine('Deletes its kills, spawns, loot and coins from this session. The time stays.', 1, 1, 1, true)
+        if HUD.ShiftDown() then GameTooltip:AddLine('Loot of unknown source is set aside.', .7, .7, .72, true) end
         GameTooltip:Show()
     end)
     r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -2113,8 +2145,7 @@ local function lootRow(d, i)
     r.remove:SetScript('OnClick', function(self) if self.itemID then HUD:SummaryExclude(self.itemID) end end)
     r.remove:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Remove')
-        GameTooltip:AddLine('Remove permanently from this farm.', 1, 1, 1, true)
-        GameTooltip:AddLine('Applied when you save.', .8, .8, .8, true)
+        GameTooltip:AddLine('Removed from this farm when you save.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     r.remove:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -2968,7 +2999,12 @@ events:RegisterEvent('ZONE_CHANGED_NEW_AREA')
 -- Entering / leaving combat (2.22, Hide in combat).
 events:RegisterEvent('PLAYER_REGEN_DISABLED')
 events:RegisterEvent('PLAYER_REGEN_ENABLED')
-events:SetScript('OnEvent', function(_, event)
+pcall(events.RegisterEvent, events, 'MODIFIER_STATE_CHANGED')     -- 3.10: Shift details in tooltips
+events:SetScript('OnEvent', function(_, event, key)
+    if event == 'MODIFIER_STATE_CHANGED' then
+        if type(key) ~= 'string' or key:find('SHIFT') then HUD:ModifierChanged() end
+        return
+    end
     if event == 'PLAYER_REGEN_DISABLED' or event == 'PLAYER_REGEN_ENABLED' then
         HUD.combat = event == 'PLAYER_REGEN_DISABLED'
         if HUD.HideInCombat() then HUD:ApplyVisibility() end

@@ -228,12 +228,16 @@ test('session window collapses to a bar with the total and a hover card', functi
     local f = ns.SessionHUD.frame
     f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     local fullHeight = f.height
+    assert(f.grip:IsShown() and f.grip.width == 16, 'full window: the 16 px grip')
+    NgcFarmDB.hud.collapsedLayout = 'horizontal'          -- 3.10: vertical is the default; this is the bar
     f.collapse.scripts.OnClick()
     assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
     assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
-    for _, key in ipairs({'state', 'xp', 'startStop', 'stop', 'reset', 'grip'}) do
+    for _, key in ipairs({'state', 'xp', 'startStop', 'stop', 'reset'}) do
         assert(not f[key]:IsShown(), key .. ' hidden in the bar')
     end
+    -- 3.10: the resize grip stays, smaller, in the corner padding.
+    assert(f.grip:IsShown() and f.grip.width == 10 and f.grip.point[1] == 'BOTTOMRIGHT' and f.grip.point[2] == -1, 'collapsed: 10 px grip')
     for key, row in pairs(f.statRows) do assert(not row.name:IsShown() and not row.value:IsShown(), key .. ' row hidden in the bar') end
     for _, h in ipairs(f.hovers) do assert(not h:IsShown(), h.key .. ' hover area hidden in the bar') end
     assert(f.head:IsShown(), 'the header keeps its tooltip in the bar')
@@ -267,9 +271,21 @@ test('session window collapses to a bar with the total and a hover card', functi
     GameTooltip.lines = nil
     f.barHit.scripts.OnEnter(f.barHit)
     local card = table.concat(GameTooltip.lines or {}, '\n')
+    -- 3.10: the essentials at once, the breakdown under Shift.
+    for _, want in ipairs({'Status: Running', 'GP/H: collecting data…', 'Total: ', 'Kills: ', 'Shift: details'}) do
+        assert(card:find(want, 1, true), want .. ' in\n' .. card)
+    end
+    for _, gone in ipairs({'GP/H time', 'not necessarily gold earned', 'Coins: ', 'Loot: '}) do
+        assert(not card:find(gone, 1, true), gone .. ' only with Shift:\n' .. card)
+    end
+    IsShiftKeyDown = function() return true end
+    GameTooltip.lines = nil; ns.SessionHUD:ModifierChanged()
+    card = table.concat(GameTooltip.lines or {}, '\n')
     for _, want in ipairs({'Status: Running', 'GP/H: collecting data…', 'GP/H time: 0:00', 'not necessarily gold earned', 'Total: ', 'Coins: ', 'Loot: ', 'Kills: '}) do
         assert(card:find(want, 1, true), want .. ' in\n' .. card)
     end
+    assert(not card:find('Shift: details', 1, true))
+    IsShiftKeyDown = nil
     GameTooltip.lines = nil; f.scripts.OnUpdate(f, 1)
     assert(GameTooltip.lines and #GameTooltip.lines > 0, 'the card stays live while hovered')
     f.barHit.scripts.OnLeave(f.barHit)
@@ -299,6 +315,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     f.startStop.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     assert(not f.ttl:IsShown() and not f.ttlHit:IsShown(), 'the full window has no TTL')
     local fullXP = f.xp:GetText()
+    NgcFarmDB.hud.collapsedLayout = 'horizontal'
     f.collapse.scripts.OnClick()
     -- No XP yet: a dash, never 0 or infinity; the tooltip says why.
     assert(f.ttl:IsShown() and f.ttlHit:IsShown() and plain(f.ttl:GetText()) == 'TTL: —', plain(f.ttl:GetText()))
@@ -535,7 +552,9 @@ end)
 local function plainText(text) return ((text or ''):gsub('|T.-|t', '@'):gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
 local function card(f)
     GameTooltip.lines, GameTooltip.text = nil, nil
+    IsShiftKeyDown = function() return true end            -- the whole card, details included
     f.barHit.scripts.OnEnter(f.barHit)
+    IsShiftKeyDown = nil
     local text = table.concat(GameTooltip.lines or {}, '\n')
     f.barHit.scripts.OnLeave(f.barHit)
     return text
@@ -594,6 +613,7 @@ test('level-up 59 -> 60: every XP display goes at once, rows close up, gold/loot
     for _, want in ipairs({'GP/H', 'Total', 'Coins', 'Loot', 'Kills'}) do assert(text:find(want, 1, true), want) end
     player.level = 60
     -- Collapsed horizontal bar: no TTL, no room kept for it.
+    NgcFarmDB.hud.collapsedLayout = 'horizontal'
     f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
     assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.BAR_WIDTH, tostring(f.width))
     assert(f.bar:IsShown() and f.bar:GetText():find('Total', 1, true))
