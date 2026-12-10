@@ -501,10 +501,14 @@ test('Farms page: your farms in the list and the sidebar; details, rename, remov
         and GameTooltip.lines[2] == 'Kills: 2 / ' .. nextGrade.kills and GameTooltip.lines[3] == 'Time: 30 / ' .. nextGrade.minutes .. ' min',
         table.concat(GameTooltip.lines, ' | '))
     assert(nextGrade.key == 'bronze' and nextGrade.kills == 20 and nextGrade.minutes == 5)
+    assert(GameTooltip.lines[4] == 'Shift: details' and #GameTooltip.lines == 4, '3.10: the grade rules under Shift')
+    IsShiftKeyDown = function() return true end
+    GameTooltip.lines = nil; panel.cards[3].scripts.OnEnter(panel.cards[3])
+    IsShiftKeyDown = nil
     assert(GameTooltip.lines[4] == 'Only your own recorded kills and time count.')
     assert(GameTooltip.lines[#GameTooltip.lines] == 'Grades (kills and minutes): Bronze 20+ kills & 5+ min, Silver 75 & 15, Gold 200 & 30.')
     GameTooltip.lines = nil; panel.cards[1].scripts.OnEnter(panel.cards[1])
-    assert(GameTooltip.text == 'Gold / hour' and table.concat(GameTooltip.lines, '\n'):find('not gold you have sold', 1, true))
+    assert(GameTooltip.text == 'Gold / hour' and table.concat(GameTooltip.lines, '\n'):find('not gold sold', 1, true))
     assert(panel.customContinue:IsShown() and panel.customContinue.farmID == 7)
     assert(NgcFarmDB.mapSpot == 'c7' and #NgcFarmDB.routeNPCs == 2)
     -- The chosen farm marks only its own mobs.

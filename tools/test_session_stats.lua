@@ -355,7 +355,9 @@ test('statistics: qualities, stacks, coins, loot and total agree with the sessio
     assert(rows.q2.hit.scripts.OnDragStart, 'a row drags the window like the rest')
     -- The collapsed hover card uses the same meanings: Loot is every looted item.
     HUD:SetCollapsed(true); HUD:Refresh()
+    IsShiftKeyDown = function() return true end             -- 3.10: the breakdown under Shift
     GameTooltip.lines = nil; f.barHit.scripts.OnEnter(f.barHit)
+    IsShiftKeyDown = nil
     local card = table.concat(GameTooltip.lines, '\n')
     assert(card:find('Loot: ' .. ns.Money(r.itemValue), 1, true) and card:find('Total: ' .. ns.Money(r.total), 1, true), card)
     f.barHit.scripts.OnLeave(f.barHit); HUD:SetCollapsed(false)
@@ -420,7 +422,9 @@ test('statistics 3.0: one Loot - skinned items and cloth count once in Items, Lo
     for _, key in ipairs({'kills', 'items', 'coins', 'loot', 'perHour', 'total'}) do assert(rows[key].name:IsShown(), key) end
     -- The hover card and the chat report say the same: no Skins / Cloth lines.
     HUD:SetCollapsed(true); HUD:Refresh()
+    IsShiftKeyDown = function() return true end             -- 3.10: the breakdown under Shift
     GameTooltip.lines = nil; f.barHit.scripts.OnEnter(f.barHit)
+    IsShiftKeyDown = nil
     local card = table.concat(GameTooltip.lines, '\n')
     assert(not card:find('Skins', 1, true) and not card:find('Cloth', 1, true) and not card:find('Skinned', 1, true), card)
     f.barHit.scripts.OnLeave(f.barHit); HUD:SetCollapsed(false)
@@ -492,6 +496,7 @@ test('statistics: quality switch, Total only first, collapse and expand; the col
     local places = {}
     for key, row in pairs(rows) do places[key] = row.name:IsShown() and y(row.name) or false end
     local barWidth
+    HUD:SetCollapsedLayout('horizontal')                     -- 3.10: vertical is the default
     HUD:SetCollapsed(true); HUD:Refresh()
     for key, row in pairs(rows) do
         assert(not row.name:IsShown() and not row.count:IsShown() and not row.value:IsShown() and not row.mark:IsShown() and not row.hit:IsShown(), key)

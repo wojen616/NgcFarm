@@ -254,7 +254,7 @@ test('stacks: pieces per kill counts every piece; drop chance counts corpses wit
     local _, lines = V.PerKillTip(e.best)
     assert(lines[1] == '20 pieces / 20 kills. A stack counts whole.' and lines[2] == 'Drop chance: 25.0% (5 of 20 had it).', lines[2])
     local _, vlines = V.ValueTip(e)
-    assert(vlines[1] == '100 items / 100 kills × current AH price. Estimated item value.', vlines[1])
+    assert(vlines[1] == '100 items / 100 kills × AH price.', vlines[1])
 end)
 
 test('a new AH price changes the order without new kills; ties keep a stable order', function()
@@ -374,7 +374,7 @@ test('price history: a new point only for a different price, compared within one
     assert(V.ChangeText(nil):find('—', 1, true) and V.ChangeText({pct = .125}):find('arrow_up', 1, true) and V.ChangeText({pct = .125}):find('12.5%', 1, true))
     assert(V.ChangeText({pct = -.2}):find('arrow_down', 1, true) and V.ChangeText({pct = -.2}):find('ff7266', 1, true))
     local _, lines = V.ChangeTip({price = 1250, change = {prev = 1000, at = 7}})
-    assert(lines[1]:find('Previous price', 1, true) and lines[2] == 'Since D7')
+    assert(lines[1]:find('Previous: ', 1, true) and lines[1]:find('(D7)', 1, true) and lines[2][1] == 'Same source and realm only.')
 end)
 
 test('filters: zone scope (no global numbers as local), threshold and search pick the best source anew', function()
@@ -428,7 +428,7 @@ test('the page: Top loot in the sidebar, rows, change colours, value tooltip, em
     assert(r2.data.id == 900001 and r2.value:GetText() == ns.Coins(80000) and r2.price:GetText() == ns.Coins(1000))
     assert(r1.change:GetText():find('—', 1, true) and page.priceLine:GetText():find('Blackthornes TS', 1, true) and page.priceLine:GetText():find('not guaranteed', 1, true))
     GameTooltip.lines = nil; r2.valueHover.scripts.OnEnter(r2.valueHover)
-    assert(GameTooltip.text == 'Value / 100 kills' and GameTooltip.lines[1] == '80 items / 100 kills × current AH price. Estimated item value.', GameTooltip.lines[1])
+    assert(GameTooltip.text == 'Value / 100 kills' and GameTooltip.lines[1] == '80 items / 100 kills × AH price.', GameTooltip.lines[1])
     -- No gold/h anywhere on the page.
     for _, fs in ipairs({page.priceLine, page.scopeLine, page.footer}) do assert(not fs:GetText():find('/h', 1, true)) end
 end)

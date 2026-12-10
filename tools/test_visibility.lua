@@ -262,7 +262,7 @@ test('the eye: between R and Rec, off by default, tooltips, a gold border while 
     -- Every mode shows the eye: a session (no R), collapsed.
     ns.Session.Start(true); HUD:Refresh()
     assert(f.eye:IsShown() and not f.passiveReset:IsShown())
-    HUD:SetCollapsed(true); HUD:Refresh()
+    HUD:SetCollapsedLayout('horizontal'); HUD:SetCollapsed(true); HUD:Refresh()
     assert(f.eye:IsShown() and f.eye.point[2] == f.rec and f.width >= HUD.BAR_WIDTH)
     -- /reload: the choice is kept, the eye painted.
     reload()
@@ -521,10 +521,14 @@ local function vertical(f)
     return f
 end
 
-test('vertical layout: six rows in order, the same buttons, narrower and taller, saved; Horizontal is the default', function()
+test('vertical layout: six rows in order, the same buttons, narrower and taller, saved; Vertical is the default (3.10)', function()
     NgcFarmDB.recording = true
     local f = open()
-    assert(HUD.CollapsedLayout() == 'horizontal' and NgcFarmDB.hud.collapsedLayout == nil, 'horizontal by default')
+    assert(HUD.CollapsedLayout() == 'vertical' and NgcFarmDB.hud.collapsedLayout == nil, '3.10: vertical by default')
+    HUD:SetCollapsed(true); HUD:Refresh()
+    assert(HUD.Vertical() and f.vtotal:IsShown() and not f.bar:IsShown(), 'collapsing with no saved layout gives the vertical panel')
+    HUD:SetCollapsed(false); HUD:SetCollapsedLayout('horizontal')
+    assert(HUD.CollapsedLayout() == 'horizontal' and NgcFarmDB.hud.collapsedLayout == 'horizontal', 'a manual choice of Horizontal is kept')
     kill(113); kill(113); xp(400); clock = clock + 600
     HUD:SetCollapsed(true); HUD:Refresh()
     local hw, hh = f.width, f.height
@@ -638,7 +642,7 @@ end)
 
 test('vertical layout: switching keeps the top-left corner, never shows a closed or combat-hidden window; mouseover follows its size', function()
     local f = open()
-    HUD:SetCollapsed(true); HUD:Refresh()
+    HUD:SetCollapsedLayout('horizontal'); HUD:SetCollapsed(true); HUD:Refresh()
     f.left, f.top = 300, 700
     HUD:SetCollapsedLayout('vertical'); HUD:Refresh()
     assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'BOTTOMLEFT' and f.point[4] == 300 and f.point[5] == 700, 'top-left kept')
@@ -687,9 +691,11 @@ end)
 local function money(copper) coreFrame.scripts.OnEvent(coreFrame, 'CHAT_MSG_MONEY', 'You loot ' .. copper .. ' Copper') end
 local function gphText(f) return plain(f.vgph:GetText()) end
 local function gphOf(total, seconds) return 'GP/H: ' .. plain(ns.Money(math.floor(total * 3600 / seconds))) end
-local function card(owner)
+local function card(owner, short)
     GameTooltip.text, GameTooltip.lines = nil, nil
+    IsShiftKeyDown = not short and function() return true end or nil      -- 3.10: details under Shift
     owner.scripts.OnEnter(owner)
+    IsShiftKeyDown = nil
     local text = table.concat(GameTooltip.lines or {}, '\n')
     owner.scripts.OnLeave(owner)
     return text
@@ -718,7 +724,9 @@ test('GP/H: collecting data for the first minute (no 1,418g/h after 12 s), then 
     local c = card(f.barHit)
     assert(find(c, 'GP/H: ' .. ns.Money(math.floor(50206 * 3600 / r.elapsed))), c)
     assert(find(c, 'GP/H time: 10:') and find(c, '(idle included)'), c)
-    assert(find(c, 'Loot is valued at Blackthornes TS prices') and find(c, 'not necessarily gold earned'), c)
+    assert(find(c, 'Loot at Blackthornes TS prices') and find(c, 'not necessarily gold earned'), c)
+    local short = card(f.barHit, true)
+    assert(find(short, 'GP/H: ') and not find(short, 'GP/H time') and not find(short, 'not necessarily') and find(short, 'Shift: details'), short)
     assert(not find(c, 'Gold/h'), 'one GP/H row')
     HUD:SetCollapsed(false); HUD:Refresh()
     assert(f.statRows.perHour.value:GetText() == HUD.StatMoney(math.floor(50206 * 3600 / r.elapsed)), tostring(f.statRows.perHour.value:GetText()))
@@ -890,11 +898,17 @@ test('bags: one Bags row in the window, the split in its tooltip and the hover c
     hit.scripts.OnEnter(hit)
     local tip = table.concat(GameTooltip.lines, '\n')
     assert(find(GameTooltip.text, 'Bags: 11 free'), tostring(GameTooltip.text))
-    assert(find(tip, 'Ordinary bags: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4') and find(tip, 'only reagents'), tip)
-    assert(find(tip, 'Bank is not counted'), tip)
-    -- The collapsed hover card: the Bags row and its split under it.
+    assert(find(tip, 'Ordinary bags: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4 (reagents only)'), tip)
+    assert(#GameTooltip.lines <= 3, '3.10: short: ' .. tip)
+    -- The collapsed hover card: the Bags row; its split under Shift.
     GameTooltip.lines = {}
     HUD:ShowDetails(f.barHit)
+    tip = table.concat(GameTooltip.lines, '\n')
+    assert(find(tip, 'Bags: 11 free') and not find(tip, 'Ordinary: '), tip)
+    IsShiftKeyDown = function() return true end
+    GameTooltip.lines = {}
+    HUD:ShowDetails(f.barHit)
+    IsShiftKeyDown = nil
     tip = table.concat(GameTooltip.lines, '\n')
     assert(find(tip, 'Bags: 11 free') and find(tip, 'Ordinary: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4, reagents only'), tip)
     -- Loot into the Reagent Bag, then a bag event: the line follows at once (no OnUpdate tick).
@@ -937,8 +951,10 @@ test('k/h: skull icon sized to the font, — k/h for the first minute, then the 
     assert(find(card(f.barHit), '3  (85 k/h)'), card(f.barHit))
     GameTooltip.text = nil
     local tip = card(f.killsHit)
-    assert(GameTooltip.text == 'Kills this session · average kills per hour', tostring(GameTooltip.text))
-    assert(find(tip, 'Kills: 3') and find(tip, 'Average: 85 k/h') and find(tip, '(idle included)'), tip)
+    assert(GameTooltip.text == 'Kills', tostring(GameTooltip.text))
+    assert(find(tip, '3 this session  ·  85 k/h') and find(tip, '(idle included)'), tip)
+    tip = card(f.killsHit, true)
+    assert(find(tip, '3 this session') and not find(tip, 'idle included') and find(tip, 'Shift: details'), tip)
     assert(f.killsHit:IsShown() and y(f.killsHit) < y(f.vkills) and f.barHit.height <= y(f.vkills) - y(f.vgph) + 3, 'own hover area')
     f.killsHit.scripts.OnDragStart(f.killsHit); assert(f.dragging); f.killsHit.scripts.OnDragStop(f.killsHit)
     -- The horizontal bar and the full window are not touched.
