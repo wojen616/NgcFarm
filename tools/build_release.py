@@ -25,6 +25,7 @@ def main():
         z.write(ROOT / 'NgcFarm.toc', 'NgcFarm/NgcFarm.toc')
         for name in textures + files:
             z.write(ROOT / name, 'NgcFarm/' + name)
+        z.write(ROOT / 'LICENSE', 'NgcFarm/LICENSE')
     print(f'{out.relative_to(ROOT)}: {len(files)} Lua files, {len(textures)} textures')
 
 
