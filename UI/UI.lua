@@ -1145,7 +1145,7 @@ function UI:CreateOptions()
         ns.Prices.InvalidateStatus();if ns.Session then ns.Session.Invalidate() end
         UI.dirty=true;UI:RefreshOptions()
     end)
-    panel.tsmPriceButton:SetScript('OnEnter',function(self) tooltip(self,'TSM price source',{'Click to switch: DBMarket (default), DBMinBuyout, DBRecent or DBRegionMarketAvg.'}) end)
+    panel.tsmPriceButton:SetScript('OnEnter',function(self) tooltip(self,'TSM price source',{'Click for the next one: DBMarket (default), DBMinBuyout, DBRecent, DBRegionMarketAvg.'}) end)
     panel.tsmPriceButton:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.sourceNote=note(0)
     local feeRow=controls(30)
@@ -1160,19 +1160,19 @@ function UI:CreateOptions()
     panel.fee:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyFee(self) end)
     panel.fee:SetScript('OnEditFocusLost',applyFee)
     dim(label(feeRow,'Deducted from AH prices.',288,-5,600,12))
-    check('vendor','Vendor prices only','Value your farms\' items at vendor sell prices.',
+    check('vendor','Vendor prices only','Farm values use vendor sell prices, not AH prices.',
         function(self) NgcFarmDB.vendorOnly=self:GetChecked() and true or false;if ns.MapOverlay then ns.MapOverlay.row=nil end;UI.dirty=true end,
-        {'The session window always uses the chosen AH source, then the vendor price.'})
-    check('fallback','Price fallback','Use another price source when the chosen one has no price.',
+        {'The session window keeps using the AH source, then the vendor price.'})
+    check('fallback','Price fallback','No price in the chosen source: try the next one.',
         function(self) NgcFarmDB.priceFallback=self:GetChecked() and true or false;if ns.Prices.InvalidateQuotes then ns.Prices.InvalidateQuotes() end;if ns.Session then ns.Session.Invalidate() end;UI.dirty=true end,
         {'Order: TradeSkillMaster, Auctionator, Blackthornes TS, then the vendor price.'})
 
     page=panel.optionPages.map
     heading('MAP DRAWING')
-    check('map','World map / OpenMap','Shade the chosen farm\'s area on the world map.',
+    check('map','World map / OpenMap','Shades the chosen farm\'s area on the world map.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetEnabled(self:GetChecked()) end;UI:PaintSidebar() end,
-        {'Also in OpenMap\'s menu. The area comes from where you killed or saw the farm\'s mobs.'})
-    check('minimap','Minimap','Shade the same area on the minimap.',
+        {'Chosen farm: the farm you last opened on the Farms page.','The area comes from where you killed or saw its mobs. Also in OpenMap\'s menu.'})
+    check('minimap','Minimap','Shades the same area on the minimap.',
         function(self) if ns.MapOverlay then ns.MapOverlay:SetMinimapEnabled(self:GetChecked()) end end)
     local shape=controls(30)
     label(shape,'Circle radius',30,-6,170,14)
@@ -1203,9 +1203,9 @@ function UI:CreateOptions()
     panel.migrationNote=note(0)
 
     heading('NAMEPLATES')
-    check('killPlates','Show kill counts on nameplates','Show your recorded kills beside enemy nameplates.',
+    check('killPlates','Show kill counts on nameplates','K: n beside enemy nameplates: your kills of that NPC.',
         function(self) if ns.KillPlates then ns.KillPlates:SetEnabled(self:GetChecked()) else NgcFarmDB.killPlates=self:GetChecked() and true or false end;UI:RefreshOptions() end,
-        {'K: your recorded kills of this NPC.','Counts are saved per character. Turning this off does not stop counting.'})
+        {'Saved per character. Off only hides the labels: counting goes on.'})
     panel.killNote=note(50)
 
     page=panel.optionPages.session
@@ -1232,19 +1232,23 @@ function UI:CreateOptions()
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetShowXP(self:GetChecked() and true or false) end
     end)
     label(look,'Show XP/h',676,-2,110,14)
+    panel.hudXP:SetScript('OnEnter',function(self) tooltip(self,'Show XP/h',{'The XP/h line in the full session window. Hidden at max level.'}) end)
+    panel.hudXP:SetScript('OnLeave',function() GameTooltip:Hide() end)
     panel.hudTotal=toggle(look,788,0)
     panel.hudTotal:SetScript('OnClick',function(self)
         self:Paint();if ns.SessionHUD then ns.SessionHUD:SetTotalOnly(self:GetChecked() and true or false) end
     end)
     label(look,'Total only',836,-2,120,14)
+    panel.hudTotal:SetScript('OnEnter',function(self) tooltip(self,'Total only',{'Full window: Kills and Total only. Items, Coins, Loot and the quality rows are hidden.'}) end)
+    panel.hudTotal:SetScript('OnLeave',function() GameTooltip:Hide() end)
     -- 2.21: time to level on the collapsed bar (on by default, independent of Show XP/h).
-    check('hudTTL','Show time to level when collapsed','',
+    check('hudTTL','Show TTL in small layouts','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowTTL(self:GetChecked() and true or false) end end,
-        {'Show TTL on the collapsed session bar.'})
+        {'Time to level at your XP/h, in the Vertical and Horizontal layouts. Hidden at max level.'})
     -- 2.24: Poor ... Legendary rows under Loot in the full session window (on by default).
     check('hudQuality','Show loot quality breakdown','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowQuality(self:GetChecked() and true or false) end end,
-        {'Item count and value per quality under Loot. Total only hides it.'})
+        {'Full window: pieces and value per quality (Poor ... Legendary) under Loot. Total only hides it.'})
     -- 3.12: the arrow in the session window steps Full window -> Vertical -> Horizontal -> Micro (right-click:
     -- back); each layout can be left out of that cycle (at least one stays). The full window always stays.
     local layoutRow=controls(32)
@@ -1265,13 +1269,13 @@ function UI:CreateOptions()
     -- 2.22: the same setting as the eye in the session window's header (both stay in step).
     check('hudMouseover','Show session window on mouseover','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetMouseover(self:GetChecked() and true or false) end end,
-        {'Hidden until you point at it. The eye in its header does the same.'})
+        {'Hidden until you point at it. Same as the eye in its header.'})
     check('hudCombat','Hide in combat','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetHideInCombat(self:GetChecked() and true or false) end end,
-        {'Hide the session window during combat.'})
+        {'It comes back when combat ends. Tracking goes on.'})
     -- 3.4: one switch per installed module for its icon in the session window (above Total). The
     -- rows come from the module registry when the page is laid out (UI:LayoutShortcutOptions).
-    heading('MODULE SHORTCUTS')
+    heading('MODULE MENU')
     local shortcuts
     shortcuts=block(function(width) return UI:LayoutShortcutOptions(shortcuts,width) end)
     shortcuts.rows={}
@@ -1291,29 +1295,29 @@ function UI:CreateOptions()
     end
     panel.autoPauseMinutes:SetScript('OnEnterPressed',function(self) self:ClearFocus();applyIdle(self) end)
     panel.autoPauseMinutes:SetScript('OnEditFocusLost',applyIdle)
-    check('autoStart','Auto-start in the chosen farm','Start a session when you fight in the selected farm.',
+    check('autoStart','Auto-start in the chosen farm','Starts a session when you fight inside the farm chosen for the map.',
         function(self) NgcFarmDB.autoStart=self:GetChecked() and true or false end)
-    check('bagCheck','Bag space','Show free bag slots and a full-bag warning.',
+    check('bagCheck','Bag space','Free bag slots in the session window, and a full-bags warning.',
         function(self) NgcFarmDB.bagCheck=self:GetChecked() and true or false
             if not NgcFarmDB.bagCheck and ns.Watch then ns.Watch.ResetBags() end
             refreshHUD() end,
-        {'Also estimates when your bags will be full at the current loot rate.'})
-    check('crowdCheck','Players nearby','Show nearby activity and crowding.',
+        {'Backpack, regular bags and the Reagent Bag; never the bank.','Also estimates when your bags will be full at the current loot rate.'})
+    check('crowdCheck','Players nearby','Other players near you, and a warning when the farm is crowded.',
         function(self) NgcFarmDB.crowdCheck=self:GetChecked() and true or false
             if not NgcFarmDB.crowdCheck and ns.Watch then ns.Watch.ResetCrowd() end
             refreshHUD() end,
-        {'Counts other players and mobs tapped by others. When the farm is crowded, it suggests another one.'})
-    check('sampleToast','Show sample grade-up notice','Show a brief notice when your sample reaches a higher grade.',
+        {'Counts other players and mobs tagged by others.'})
+    check('sampleToast','Show sample grade-up notice','A short notice when a farm\'s sample reaches a higher grade.',
         function(self) if ns.SampleToast then ns.SampleToast:SetEnabled(self:GetChecked()) else NgcFarmDB.sampleToast=self:GetChecked() and true or false end end,
         {'While recording or farming a saved farm. No sound.',
             ns.Recorder and ns.Recorder.GradeThresholds and ('Grades (kills and minutes): '..ns.Recorder.GradeThresholds()..'.') or nil})
     -- 2.17: passive tracking (on by default). Off ends only the passive session: a farm session,
     -- a recording and the kill counts on nameplates go on.
-    check('passive','Passive tracking','Track activity in every location when no farm or recording runs.',
+    check('passive','Passive tracking','Counts kills, loot and time everywhere when no farm or recording runs.',
         function(self) if ns.Session and ns.Session.SetPassiveEnabled then ns.Session.SetPassiveEnabled(self:GetChecked() and true or false)
             else NgcFarmDB.passive=self:GetChecked() and true or false end
             refreshHUD() end,
-        {'Turning it off ends only the passive session. Farm sessions and recordings go on.'})
+        {'Off ends only the passive session. Farm sessions and recordings go on.'})
 
     panel.vendor:SetChecked(NgcFarmDB.vendorOnly==true)
     panel.fallback:SetChecked(NgcFarmDB.priceFallback~=false)
@@ -1354,7 +1358,7 @@ function UI:LayoutShortcutOptions(b,width)
                 local e=row.entry
                 if not e then return end
                 if e.state=='disabled' then tooltip(self,e.label,{'Disabled in the AddOns list. Your choice here is kept.'})
-                else tooltip(self,e.label..' — '..e.action,{'Show this icon in the module menu.',not e.builtin and {'Hiding it does not turn the module off.',note=true} or nil}) end
+                else tooltip(self,e.label..' — '..e.action,{'Shows this icon in the module menu.',not e.builtin and {'Hiding it does not turn the module off.',note=true} or nil}) end
             end
             local function leave() GameTooltip:Hide() end
             row.switch:SetScript('OnEnter',enter);row.switch:SetScript('OnLeave',leave)
@@ -2077,7 +2081,7 @@ function UI:CreatePanel()
         UI:PaintSidebar()
     end)
     panel.sessionButton:SetHeight(26)
-    local scaleLabel=label(panel,'Window Scale',948,-28,110,12);scaleLabel:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
+    local scaleLabel=label(panel,'Window scale',948,-28,110,12);scaleLabel:SetTextColor(THEME.dim[1],THEME.dim[2],THEME.dim[3])
     local slider=slider(panel,1046,-31,120,UI.MIN_SCALE,UI.MAX_SCALE,.05)
     -- While the thumb is dragged only the percentage changes; the window is
     -- rescaled on release (rescaling under the cursor made it jump to the max).

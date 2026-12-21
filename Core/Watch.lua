@@ -144,7 +144,7 @@ end
 function W.BagLines(b)
     if not b then return {} end
     local function count(p) return p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') end
-    local lines = {'Ordinary bags: ' .. count(b.regular)}
+    local lines = {'Regular bags: ' .. count(b.regular)}
     if b.reagent.equipped then
         lines[#lines + 1] = 'Reagent Bag: ' .. count(b.reagent) .. ' (reagents only)'
     else
@@ -154,7 +154,7 @@ function W.BagLines(b)
         lines[#lines + 1] = {string.format('%.1f slots/min.', b.perMinute), note = true}
     end
     if b.reagent.equipped and b.regular.free == 0 then
-        lines[#lines + 1] = {'Ordinary bags are full: most loot cannot be picked up.', warn = true}
+        lines[#lines + 1] = {'Regular bags are full: most loot cannot be picked up.', warn = true}
     end
     return lines
 end

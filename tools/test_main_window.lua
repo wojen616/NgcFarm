@@ -879,11 +879,11 @@ test('settings pages: short descriptions, no removed options, no empty rows', fu
     end
     -- Nameplate kill counts: short description, tooltip on the switch, summary as its own line.
     local hasDesc = false
-    for _, f in ipairs(made) do if onPage(f, pages.data) and f.text == 'Show your recorded kills beside enemy nameplates.' then hasDesc = true end end
+    for _, f in ipairs(made) do if onPage(f, pages.data) and f.text == 'K: n beside enemy nameplates: your kills of that NPC.' then hasDesc = true end end
     assert(hasDesc, 'short description of the nameplate switch')
     GameTooltip.lines = nil
     panel.killPlates.scripts.OnEnter(panel.killPlates)
-    assert(GameTooltip.text == 'Show kill counts on nameplates' and #GameTooltip.lines == 2 and GameTooltip.lines[1] == 'K: your recorded kills of this NPC.')
+    assert(GameTooltip.text == 'Show kill counts on nameplates' and #GameTooltip.lines == 1 and GameTooltip.lines[1] == 'Saved per character. Off only hides the labels: counting goes on.')
     local killRow = panel.killPlates.row
     local noteBlock = panel.killNote.parent
     assert(noteBlock.y == killRow.y + killRow.h, 'summary right under the switch')

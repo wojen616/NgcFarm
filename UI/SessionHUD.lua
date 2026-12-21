@@ -321,7 +321,7 @@ function HUD:ShowDetails(owner, r)
                 b.warn and 1 or .8, b.warn and .54 or .8, b.warn and .48 or .8)
             -- 3.6.1: the split (ordinary bags + Reagent Bag) under the one Bags row.
             local p = b.regular
-            detail('   Ordinary', p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or ''), .75, .75, .77)
+            detail('   Regular', p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or ''), .75, .75, .77)
             p = b.reagent
             detail('   Reagent Bag', p.equipped and (p.free .. ' free' .. (p.slots and (' of ' .. p.slots) or '') .. ', reagents only') or 'none',
                 .75, .75, .77)

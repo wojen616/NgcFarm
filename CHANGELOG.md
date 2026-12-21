@@ -1,5 +1,13 @@
 # NgcFarm changelog
 
+## 3.12.2 — Clearer settings texts (2026-12-21)
+- **Settings**: shorter, clearer descriptions and tooltips (prices, map, nameplates, session window,
+  while you farm); *Show XP/h* and *Total only* got tooltips; *Show time to level when collapsed* is
+  now *Show TTL in small layouts*; the heading *Module shortcuts* is now *Module menu*, where those
+  icons live since 3.7.0; *Window scale* in sentence case.
+- **Bags**: "Ordinary bags" is now "Regular bags" (the same word as NgcFarm Destroyer).
+- TOC note shortened. No behaviour changes.
+
 ## 3.12.1 — Micro: R works again (2026-12-21)
 - **Micro: R (Reset) did nothing in 3.12.0**: the hover area of GP/H and the time reached over R
   and X and took their clicks. It now ends before R again (as in 3.11.0).

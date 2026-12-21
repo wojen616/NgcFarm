@@ -45,7 +45,7 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   first minute) right above Total, and a kills row with the game's skull raid marker and kills per
   hour (`Kills: [skull] 125 · 340 k/h`, the same session time as GP/H, *—* for the first minute). Its hover card shows the essentials; hold **Shift** for the details (also in other tooltips with a *Shift: details* line); Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
 - **The arrow** (left edge of the title row) cycles the window: Full -> Vertical -> Horizontal ->
-  Micro -> Full; right-click goes back. Options -> Session -> *Arrow cycles through* leaves sizes out.
+  Micro -> Full; right-click goes back. Settings -> Session -> *Arrow cycles through* leaves layouts out.
   The other header buttons are the same everywhere: module menu, R, eye, Rec, main window, X.
 - **Micro**: one small line: the arrow, **GP/H** (the same number; gold and silver, `—` for the
   first minute), the session time, **R** (Reset: a passive session asks first) and **X**.
@@ -55,7 +55,7 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   list) first, then one icon per available module (Mailer, Destroyer, Finances, Buff, ...); a click only
   opens the window and closes the menu. It closes on a second click, a click elsewhere, Escape or with
   the panel, and opens towards the side of the screen with room. Each icon can be hidden in
-  Settings -> Session -> Module shortcuts.
+  Settings -> Session -> Module menu.
 
 **Farms**
 - Each farm: zone, time recorded, kills per mob (by NPC id), the places you killed them (map points;

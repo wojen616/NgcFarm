@@ -881,7 +881,7 @@ test('bags: "full in ~Y min" from the same bags; putting on a bag does not upset
     local text = {}
     for _, line in ipairs(W.BagLines(b)) do text[#text + 1] = type(line) == 'table' and line[1] or line end
     text = table.concat(text, '\n')
-    assert(find(text, 'Ordinary bags are full'), text)
+    assert(find(text, 'Regular bags are full'), text)
     NgcFarmDB.bagCheck = nil
     noBagClient()
 end)
@@ -901,19 +901,19 @@ test('bags: one Bags row in the window, the split in its tooltip and the hover c
     hit.scripts.OnEnter(hit)
     local tip = table.concat(GameTooltip.lines, '\n')
     assert(find(GameTooltip.text, 'Bags: 11 free'), tostring(GameTooltip.text))
-    assert(find(tip, 'Ordinary bags: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4 (reagents only)'), tip)
+    assert(find(tip, 'Regular bags: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4 (reagents only)'), tip)
     assert(#GameTooltip.lines <= 3, '3.10: short: ' .. tip)
     -- The collapsed hover card: the Bags row; its split under Shift.
     GameTooltip.lines = {}
     HUD:ShowDetails(f.barHit)
     tip = table.concat(GameTooltip.lines, '\n')
-    assert(find(tip, 'Bags: 11 free') and not find(tip, 'Ordinary: '), tip)
+    assert(find(tip, 'Bags: 11 free') and not find(tip, 'Regular: '), tip)
     IsShiftKeyDown = function() return true end
     GameTooltip.lines = {}
     HUD:ShowDetails(f.barHit)
     IsShiftKeyDown = nil
     tip = table.concat(GameTooltip.lines, '\n')
-    assert(find(tip, 'Bags: 11 free') and find(tip, 'Ordinary: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4, reagents only'), tip)
+    assert(find(tip, 'Bags: 11 free') and find(tip, 'Regular: 9 free of 26') and find(tip, 'Reagent Bag: 2 free of 4, reagents only'), tip)
     -- Loot into the Reagent Bag, then a bag event: the line follows at once (no OnUpdate tick).
     local free = {[0] = 5, 4, [5] = 0}
     C_Container.GetContainerNumFreeSlots = function(bag) return free[bag] or 0, 0 end
