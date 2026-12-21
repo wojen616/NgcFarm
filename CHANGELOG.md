@@ -1,5 +1,22 @@
 # NgcFarm changelog
 
+## 3.11.0 — Micro layout (2026-12-21)
+- **Options -> Session -> Collapsed layout: Micro** (next to Horizontal and Vertical; saved in
+  `NgcFarmDB.hud.collapsedLayout = 'micro'`, kept over /reload). Collapsed, the session window is
+  one line: `[arrow]  GP/H 1,234g 56s   1:23:45  [R]`.
+  - **Arrow**: the existing collapse button; switches Micro <-> full window, the session and its
+    counters are not touched.
+  - **GP/H**: `Session.GoldPerHour` (the GP/H row / Gold / h number); gold and silver, copper
+    only under 1 g, gold only from 1,000 g; `—` without a session and for the first minute.
+  - **Session time**: `r.elapsed` of the session report (the full window's status clock).
+  - **R**: the full window's Reset (`HUD.ResetClick`): a passive session asks first, another
+    session starts again at once (same kind).
+  - Title, the other header buttons, statistics, TTL, warnings: hidden. Hovering GP/H or the
+    time shows the session hover card; the whole line drags the window; the small grip scales it.
+  - Widths measured once per font size (GP/H at 999g 99s *, clock 88:88:88; coin icons added
+    when the client leaves them out of the width): values never move or overlap anything.
+- The full window, Horizontal and Vertical are unchanged.
+
 ## 3.10.0 — Shorter tooltips, vertical by default, resize grip when collapsed (2026-12-10)
 - **"NgcFarm session" hover card**: what you read while farming comes first (Mode, Status, GP/H,
   Total, Kills with k/h, XP/h, missing prices, Bags, a crowded spot, the recording and its sample,

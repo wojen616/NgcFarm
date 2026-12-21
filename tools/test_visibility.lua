@@ -1007,6 +1007,127 @@ test('k/h: idle counts, an explicit pause stands, reset and R clear kills and k/
     F.SetFont = setFont; F.GetUnboundedStringWidth = nil
 end)
 
+-- ---------------------------------------------------------------- 3.11: Micro
+local function micro(f)
+    HUD:SetCollapsedLayout('micro'); HUD:SetCollapsed(true); HUD:Refresh()
+    return f
+end
+local function px(o) return o.point[2] end
+local MICRO_HIDDEN = {'brand', 'close', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'vgph', 'vtotal', 'vkills',
+    'ttl', 'xp', 'context', 'state', 'watch', 'startStop', 'stop', 'reset', 'farm1', 'farm2'}
+
+test('Micro: one line - arrow, GP/H, session time, R; everything else hidden; saved over /reload', function()
+    NgcFarmDB.recording = true
+    local f = micro(open())
+    assert(HUD.Micro() and HUD.CollapsedLayout() == 'micro' and NgcFarmDB.hud.collapsedLayout == 'micro')
+    for _, key in ipairs({'collapse', 'microGPH', 'microTime', 'microReset'}) do assert(f[key]:IsShown(), key .. ' shown') end
+    for _, key in ipairs(MICRO_HIDDEN) do assert(not (f[key] and f[key]:IsShown()), key .. ' hidden') end
+    for _, row in pairs(f.statRows or {}) do assert(not (row.name and row.name:IsShown()), 'no statistics') end
+    -- One line, left to right, nothing overlapping, inside the window (the grip has its corner).
+    assert(px(f.collapse) + 20 <= px(f.microGPH) and px(f.microGPH) + f.microGPHWidth <= px(f.microTime)
+        and px(f.microTime) + f.microTimeWidth <= px(f.microReset) and px(f.microReset) + HUD.MICRO_BUTTON <= f.width - HUD.GRIP_COLLAPSED[1] - 1, 'order and gaps')
+    for _, o in ipairs({f.collapse, f.microReset}) do assert(y(o) >= 0 and y(o) + 18 <= f.height, 'button inside') end
+    for _, o in ipairs({f.microGPH, f.microTime}) do assert(y(o) >= 0 and y(o) + f.sizes.microGPH <= f.height, 'text inside') end
+    assert(f.height <= 30 and f.width < HUD.WIDTH, 'small: ' .. f.width .. 'x' .. f.height)
+    assert(plain(f.microReset:GetText()) == 'R')
+    assert(plain(f.microGPH:GetText()) == 'GP/H —' and plain(f.microTime:GetText()):match('^%d+:%d%d$'), plain(f.microGPH:GetText()))
+    reload()
+    f = ns.SessionHUD.frame; HUD = ns.SessionHUD; HUD:Refresh()
+    assert(HUD.Micro() and f.microGPH:IsShown() and not f.brand:IsShown(), 'Micro after /reload')
+end)
+
+test('Micro: the arrow switches Micro <-> full window without touching the session; other layouts unchanged', function()
+    NgcFarmDB.recording = true
+    local f = open()
+    HUD:SetCollapsedLayout('vertical'); HUD:SetCollapsed(true); HUD:Refresh()
+    local vw, vh = f.width, f.height
+    HUD:SetCollapsed(false); HUD:Refresh()
+    local fw, fh = f.width, f.height
+    HUD:SetCollapsedLayout('micro')
+    kill(113); kill(113); clock = clock + 120; tick(f, 1.1)
+    local id, kills, elapsed = ns.Session.Current().id, ns.Session.GetReport().kills, ns.Session.GetReport().elapsed
+    f.collapse.scripts.OnClick(); HUD:Refresh()
+    assert(HUD.Micro() and f.microGPH:IsShown() and not f.xp:IsShown())
+    f.collapse.scripts.OnClick(); HUD:Refresh()
+    assert(not HUD.Collapsed() and f.width == fw and f.height == fh, 'full window as before: ' .. f.width .. 'x' .. f.height)
+    assert(f.brand:IsShown() and f.close:IsShown() and f.main:IsShown() and f.eye:IsShown() and f.rec:IsShown() and f.reset:IsShown() and f.startStop:IsShown())
+    assert(y(f.rec) == 6 and y(f.collapse) == 6 and not f.microGPH:IsShown() and not f.microTime:IsShown() and not f.microReset:IsShown())
+    local r = ns.Session.GetReport()
+    assert(ns.Session.Current().id == id and r.kills == kills and r.elapsed >= elapsed, 'same session, nothing reset')
+    -- The vertical layout comes back exactly as it was.
+    HUD:SetCollapsedLayout('vertical'); HUD:SetCollapsed(true); HUD:Refresh()
+    assert(f.width == vw and f.height == vh and f.brand:IsShown() and f.vtotal:IsShown() and not f.microGPH:IsShown())
+    -- Collapse button tooltip names Micro.
+    HUD:SetCollapsed(false); HUD:SetCollapsedLayout('micro')
+    GameTooltip.lines = nil; f.collapse.scripts.OnEnter(f.collapse)
+    assert(table.concat(GameTooltip.lines or {}, ' '):find('GP/H, session time and Reset', 1, true))
+end)
+
+test('Micro: GP/H is Session.GoldPerHour (gold and silver), the time is the session clock; values never resize it', function()
+    local f = micro(open())
+    local w, h = f.width, f.height
+    money(30000); clock = clock + 30; tick(f, 1.1)
+    assert(plain(f.microGPH:GetText()) == 'GP/H —', 'first minute: ' .. plain(f.microGPH:GetText()))
+    clock = clock + 600; tick(f, 1.1)
+    local r = ns.Session.GetReport()
+    local perHour = ns.Session.GoldPerHour(r)
+    assert(perHour and perHour >= 10000)
+    assert(plain(f.microGPH:GetText()) == 'GP/H ' .. plain(HUD.MicroMoney(perHour)), plain(f.microGPH:GetText()))
+    assert(f.microGPH:GetText():find('SilverIcon', 1, true) and not f.microGPH:GetText():find('CopperIcon', 1, true), 'gold and silver, no copper')
+    local e = math.floor(r.elapsed)
+    assert(plain(f.microTime:GetText()) == string.format('%d:%02d', math.floor(e / 60), e % 60), plain(f.microTime:GetText()))
+    assert(plain(HUD.MicroMoney(1234567)) == '123 45' and plain(HUD.MicroMoney(4321)) == '43 21', 'copper only under 1 g')
+    assert(plain(HUD.MicroMoney(12345678)) == '1,234' and not HUD.MicroMoney(12345678):find('SilverIcon', 1, true), 'gold only from 1,000 g')
+    clock = clock + 3 * 3600; tick(f, 1.1)
+    assert(plain(f.microTime:GetText()):match('^%d+:%d%d:%d%d$'), plain(f.microTime:GetText()))
+    assert(f.width == w and f.height == h, 'no resize')
+    -- Hover card over GP/H and the time.
+    GameTooltip.text = nil; f.barHit.scripts.OnEnter(f.barHit); assert(GameTooltip.text ~= nil and f.barHit:IsShown()); f.barHit.scripts.OnLeave(f.barHit)
+end)
+
+test('Micro: R is the full window Reset - a passive session asks first, another session resets at once', function()
+    local f = micro(open())
+    kill(113); clock = clock + 120; tick(f, 1.1)
+    local id = ns.Session.Current().id
+    f.microReset.scripts.OnClick(f.microReset)
+    assert(HUD.confirm and HUD.confirm:IsShown() and ns.Session.Current().id == id, 'passive: asks first')
+    assert(HUD:ConfirmResetPassive() and ns.Session.Current().id ~= id and ns.Session.GetReport().kills == 0, 'reset after the confirmation')
+    assert(HUD.Micro(), 'still Micro')
+    ns.Session.Start(true); HUD:Refresh()
+    kill(113); clock = clock + 120; tick(f, 1.1)
+    id = ns.Session.Current().id
+    assert(ns.Session.GetReport().kills == 1)
+    f.microReset.scripts.OnClick(f.microReset)
+    local r = ns.Session.GetReport()
+    assert(ns.Session.Current().id ~= id and r.kills == 0 and not r.passive and HUD.Micro(), 'session reset, same kind')
+    GameTooltip.text = nil; f.microReset.scripts.OnEnter(f.microReset); assert(GameTooltip.text == 'Reset'); f.microReset.scripts.OnLeave(f.microReset)
+end)
+
+test('Micro: font sizes - nothing overlaps, typical values fit, width only from the font', function()
+    local F = getmetatable(UIParent)
+    local setFont = F.SetFont
+    function F:SetFont(_, size) self.fontSize = size end
+    function F:GetUnboundedStringWidth() return #plain(self.text) * (self.fontSize or 12) * .55 end
+    local f = micro(open())
+    local S = ns.Session
+    local base = S.GetReport
+    local secs = 3600 * 88 + 59 * 60 + 59
+    S.GetReport = function(...) local x = base(...); x.active, x.unknown, x.total, x.elapsed = true, 1, 9999999 * secs / 3600, secs; return x end
+    local widths = {}
+    for _, size in ipairs({8, 11, 16, 20}) do
+        HUD:SetFontSize(size); HUD:Refresh()
+        widths[#widths + 1] = f.width
+        assert(plain(f.microGPH:GetText()) == 'GP/H 999 99 *', plain(f.microGPH:GetText()))
+        assert(f.microGPH:GetUnboundedStringWidth() + 2 * (size + 1) <= f.microGPHWidth, 'GP/H and its coins fit at ' .. size)
+        assert(f.microTime:GetUnboundedStringWidth() <= f.microTimeWidth, 'time fits at ' .. size)
+        assert(px(f.microGPH) + f.microGPHWidth <= px(f.microTime) and px(f.microTime) + f.microTimeWidth <= px(f.microReset), 'no overlap at ' .. size)
+        assert(y(f.microGPH) + f.sizes.microGPH <= f.height, 'inside at ' .. size)
+    end
+    assert(widths[1] < widths[4], 'grows with the font')
+    S.GetReport = base
+    F.SetFont = setFont; F.GetUnboundedStringWidth = nil
+end)
+
 for _, name in ipairs(order) do
     fresh({}, {})
     serial = 0

@@ -196,8 +196,16 @@ function HUD:Refresh()
         if f.vkills.shownText ~= vk then f.vkills:SetText(vk); f.vkills.shownText = vk end
     end
     -- Time to level on the collapsed bar: its text alone changes nothing else; showing or hiding it is a layout.
-    local ttl = HUD.Collapsed() and HUD.TTLValue(r) or nil
+    local ttl = HUD.Collapsed() and not HUD.Micro() and HUD.TTLValue(r) or nil
     if (ttl ~= nil) ~= (f.ttlOn == true) then dirty = true elseif ttl then self:SetTTLText(ttl) end
+    -- 3.11: Micro's one line: GP/H (Session.GoldPerHour, like every GP/H) and the session time
+    -- (r.elapsed, the clock of the full window's status line). Fixed widths: no layout.
+    if HUD.Micro() and f.microGPH then
+        local mg = HUD.MICRO_GPH_LABEL .. HUD.MicroGPH(r, warning)
+        local mt = elapsed(r.elapsed)
+        if f.microGPH.shownText ~= mg then f.microGPH:SetText(mg); f.microGPH.shownText = mg end
+        if f.microTime.shownText ~= mt then f.microTime:SetText(mt); f.microTime.shownText = mt end
+    end
     -- Passive tracking is not paused or stopped by hand: Start begins a session of its own.
     f.startStop:SetText(r.passive and 'Start' or r.running and 'Pause' or r.paused and 'Resume' or 'Start')
     if f.rec then
@@ -230,6 +238,10 @@ function HUD:Refresh()
     local confirm = self.confirm
     if confirm and confirm:IsShown() and not (r.context == 'passive' and r.id == confirm.sessionID) then self:HideResetConfirm() end
     f.stop:SetEnabled((r.running or r.paused) and not r.passive and true or false)
+    -- 3.11: Micro shows none of the header buttons but the arrow (R / Rec / resume follow the mode above).
+    if HUD.Micro() then
+        for _, key in ipairs({'rec', 'resume', 'passiveReset'}) do if f[key] then f[key]:Hide() end end
+    end
     -- Recording status (new farm / continued farm) or an unsaved recording: two fixed lines (no wrapping).
     if f.farm1 then
         local okRow, fr = pcall(HUD.FarmRow)
@@ -407,11 +419,12 @@ function HUD:ApplyStyle()
     local font = STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF'
     f.sizes = {brand = base + 1, context = base, state = base, xp = base, bar = base + 1, watch = math.max(8, base - 1),
         farm1 = base, farm2 = math.max(8, base - 1), ttl = base + 1, measure = base + 1, vgph = base + 1, vtotal = base + 1, vkills = base + 1,
-        stat = base, statTotal = base + 1}
+        stat = base, statTotal = base + 1, microGPH = base + 1, microTime = base + 1}
     for key, size in pairs(f.sizes) do try(f[key], 'SetFont', font, size) end
     try(f.context, 'SetWordWrap', false); try(f.brand, 'SetWordWrap', false)
     try(f.farm1, 'SetWordWrap', false); try(f.farm2, 'SetWordWrap', false); try(f.ttl, 'SetWordWrap', false)
     try(f.vgph, 'SetWordWrap', false); try(f.vtotal, 'SetWordWrap', false); try(f.vkills, 'SetWordWrap', false)
+    try(f.microGPH, 'SetWordWrap', false); try(f.microTime, 'SetWordWrap', false)
     for _, row in pairs(f.statRows or {}) do self:StyleStatRow(row) end
     self:MeasureBar()
     self:MeasureStats()
@@ -441,6 +454,15 @@ function HUD:MeasureBar()
         width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0, width('|cffd9a06bGP/H:|r ' .. HUD.GPH_COLLECTING) or 0,
         HUD.KillsRowWidth(width, f.sizes.vkills or size), f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.MENU_ROOM)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
+    -- 3.11 Micro: GP/H at its widest (999 g 99 s with the * of missing prices: from 1,000 g it is
+    -- gold only, never wider) and a clock of 88:88:88; measured here only, so a changing value
+    -- never moves the line. A client that leaves the coin textures out of the width gets their
+    -- room added (two icons as tall as the font, plus a pixel each).
+    local gph = width(HUD.MICRO_GPH_LABEL .. HUD.MicroMoney(9999999) .. ' *')
+    local bare = width(HUD.MICRO_GPH_LABEL .. '999 99 *')
+    if gph and bare and gph - bare < size then gph = gph + 2 * (size + 1) end
+    f.microGPHWidth = math.ceil(math.max(gph or size * 8, width(HUD.MICRO_GPH_LABEL .. '—') or 0) + 2)
+    f.microTimeWidth = math.ceil((width('88:88:88') or size * 4) + 2)
     m:SetText('')
 end
 -- The longest bar text that fits the slot; the shortest one (clipped) when none does.
@@ -471,6 +493,7 @@ function HUD:Layout()
     if not f or not f.sizes then return end
     local collapsed = HUD.Collapsed()
     local vertical = collapsed and HUD.Vertical()
+    local micro = collapsed and HUD.Micro()
     for _, key in ipairs(FULL_ONLY) do
         if f[key] then if collapsed then f[key]:Hide() else f[key]:Show() end end
     end
@@ -480,7 +503,7 @@ function HUD:Layout()
         f.grip:SetSize(g[1], g[1]); try(f.grip, 'ClearAllPoints'); f.grip:SetPoint('BOTTOMRIGHT', -g[2], g[2]); f.grip:Show()
     end
     if f.bar then
-        if collapsed and not vertical then f.bar:Show() else f.bar:Hide() end
+        if collapsed and not vertical and not micro then f.bar:Show() else f.bar:Hide() end
         if collapsed then f.barHit:Show() else f.barHit:Hide() end
     end
     -- GP/H, Total and Kills lines of the vertical layout (2.23, GP/H 3.6); every other layout hides them.
@@ -503,17 +526,20 @@ function HUD:Layout()
         if f.ttl then try(f.ttl, 'SetJustifyH', 'RIGHT') end
     end
     if collapsed then for _, h in ipairs(f.hovers or {}) do h:Hide() end end
+    -- 3.11: what Micro hides comes back in every other layout (R, Rec and the pictogram: Refresh).
+    if not micro then self:LeaveMicro() end
     if f.collapse and f.collapse.icon then
         try(f.collapse.icon, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\' .. (collapsed and 'expand' or 'collapse') .. '.tga')
     end
     -- TTL (collapsed only): right end of the total's line, under the header buttons.
-    local ttl = collapsed and f.bar and f.ttl and HUD.TTLValue(f.report) or nil
+    local ttl = collapsed and not micro and f.bar and f.ttl and HUD.TTLValue(f.report) or nil
     f.ttlOn = ttl ~= nil
     if f.ttl and not f.ttlOn then
         if f.ttlHit.hovered then f.ttlHit.hovered = false; GameTooltip:Hide() end
         f.ttl:Hide(); f.ttlHit:Hide()
     end
     if vertical and f.vtotal then return self:LayoutVertical(ttl) end
+    if micro and f.microGPH then return self:LayoutMicro() end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
         try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
@@ -700,7 +726,7 @@ function HUD:PaintMenuButton()
     local b = f and f.menu
     if not b then return end
     local any = #HUD.VisibleShortcuts() > 0
-    if any then b:Show() else b:Hide() end
+    if any and not HUD.Micro() then b:Show() else b:Hide() end
     local open = self.menu and self.menu:IsShown()
     if open or b.hovered then try(b, 'SetBackdropBorderColor', .85, .63, .42, 1)
     else try(b, 'SetBackdropBorderColor', .27, .27, .29, 1) end
@@ -889,7 +915,11 @@ end
 HUD.V_MIN_WIDTH = 165       -- R, the pictogram, the eye, Rec, collapse, main window and X in one row
 HUD.COMPACT_GOLD = 10000000 -- copper: 1,000 g
 -- 3.10: Vertical is the default; only an explicit 'horizontal' (chosen in Options) keeps the bar.
-function HUD.CollapsedLayout() return settings().collapsedLayout == 'horizontal' and 'horizontal' or 'vertical' end
+-- 3.11: or Micro (one line: arrow, GP/H, session time, R), only when chosen in Options.
+function HUD.CollapsedLayout()
+    local kind = settings().collapsedLayout
+    return (kind == 'horizontal' or kind == 'micro') and kind or 'vertical'
+end
 function HUD.Vertical() return HUD.Collapsed() and HUD.CollapsedLayout() == 'vertical' end
 function HUD.CompactMoney(copper)
     local text = money(copper)
@@ -1009,11 +1039,91 @@ function HUD:LayoutVertical(ttl)
 end
 HUD.V_GAP = 5               -- between the value rows
 
+-- ---------------------------------------------------------------- Micro (3.11)
+-- Options -> Session -> Collapsed layout: Micro. The collapsed window is one line:
+--   [arrow]  GP/H 1,234g 56s   1:23:45  [R]
+-- the arrow (the collapse button: full window <-> Micro, the session is not touched), GP/H
+-- (Session.GoldPerHour, the same number as the GP/H row and Gold / h; gold and silver, copper
+-- only under 1 g, gold only from 1,000 g; '—' without a session and for the first minute), the session time (r.elapsed,
+-- as on the full window's status line) and R (the full window's Reset: a passive session asks
+-- first). The title, the other header buttons, every other statistic and the warnings are hidden;
+-- the full window and the other layouts are not touched. Widths are measured once per font size
+-- (MeasureBar), so nothing moves or overlaps when a value changes. Hovering GP/H or the time shows
+-- the session hover card; the whole line drags the window; the small grip scales it.
+HUD.MICRO_GPH_LABEL = '|cffd9a06bGP/H|r '
+HUD.MICRO_PAD, HUD.MICRO_GAP, HUD.MICRO_RIGHT, HUD.MICRO_BUTTON = 6, 10, 12, 18
+HUD.MICRO_HIDDEN = {'brand', 'head', 'close', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'ttl', 'ttlHit',
+    'vgph', 'vtotal', 'vkills', 'killsHit'}
+function HUD.Micro() return HUD.Collapsed() and HUD.CollapsedLayout() == 'micro' end
+-- Gold and silver from 1 g (no copper), gold only from 1,000 g (as CompactMoney), the usual form below 1 g.
+function HUD.MicroMoney(copper)
+    if type(copper) == 'number' and copper == copper and math.abs(copper) >= HUD.COMPACT_GOLD then return HUD.CompactMoney(copper) end
+    if type(copper) == 'number' and copper == copper and math.abs(copper) >= 10000 then
+        local text = money(copper < 0 and -math.floor(-copper / 100) * 100 or math.floor(copper / 100) * 100)
+        return text:match('^(%S+ %S+)') or text
+    end
+    return money(copper)
+end
+function HUD.MicroGPH(r, warning)
+    local perHour = r and r.active and ns.Session.GoldPerHour(r)
+    if not perHour then return '—' end
+    return HUD.MicroMoney(perHour) .. (warning and ' *' or '')
+end
+function HUD:LayoutMicro()
+    local f = self.frame
+    local s = f.sizes
+    f.microActive = true
+    for _, key in ipairs(HUD.MICRO_HIDDEN) do
+        local o = f[key]
+        if o then
+            if o.hovered then o.hovered = false; GameTooltip:Hide() end
+            o:Hide()
+        end
+    end
+    if self.menu and self.menu:IsShown() then self:CloseMenu() end
+    local b = HUD.MICRO_BUTTON
+    local size = math.max(s.microGPH, s.microTime)
+    local h = math.max(b, size) + 10
+    local bt = -math.floor((h - b) / 2 + .5)
+    local tt = -math.floor((h - size) / 2 + .5)
+    local x = HUD.MICRO_PAD
+    try(f.collapse, 'ClearAllPoints'); f.collapse:SetPoint('TOPLEFT', x, bt); f.collapse:SetSize(20, b); f.collapse:Show()
+    x = x + 20 + 8
+    local gphX, gphW, timeW = x, f.microGPHWidth or 110, f.microTimeWidth or 50
+    try(f.microGPH, 'ClearAllPoints'); f.microGPH:SetPoint('TOPLEFT', x, tt); f.microGPH:SetWidth(gphW); f.microGPH:Show()
+    x = x + gphW + HUD.MICRO_GAP
+    try(f.microTime, 'ClearAllPoints'); f.microTime:SetPoint('TOPLEFT', x, tt); f.microTime:SetWidth(timeW); f.microTime:Show()
+    x = x + timeW + HUD.MICRO_GAP
+    try(f.microReset, 'ClearAllPoints'); f.microReset:SetPoint('TOPLEFT', x, bt); f.microReset:SetSize(b, b); f.microReset:Show()
+    local width = x + b + HUD.MICRO_RIGHT
+    -- The hover card over GP/H and the time (dragging there moves the window too).
+    try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', gphX - 4, -3)
+    f.barHit:SetSize(x - HUD.MICRO_GAP + 4 - (gphX - 4), h - 6); f.barHit:Show()
+    f:SetSize(width, h)
+    if f.accent then f.accent:SetSize(width - 2, 2) end
+end
+-- Back from Micro (any other layout): its own elements go, the hidden ones come back.
+function HUD:LeaveMicro()
+    local f = self.frame
+    if not f.microActive then return end
+    f.microActive = nil
+    for _, key in ipairs({'microGPH', 'microTime', 'microReset'}) do
+        local o = f[key]
+        if o then
+            if o.hovered then o.hovered = false; GameTooltip:Hide() end
+            o:Hide()
+        end
+    end
+    for _, key in ipairs({'brand', 'head', 'close', 'main', 'eye'}) do if f[key] then f[key]:Show() end end
+    if f.collapse then f.collapse:SetSize(20, 18); f.collapse:Show() end
+    if f.menu then self:PaintMenuButton() end
+end
+
 -- Switching keeps the top-left corner (within the screen: the window is clamped to it), the
 -- buttons and their handlers, the session and its statistics. Changes nothing else: a window
 -- closed or hidden by a fight stays as it is.
 function HUD:SetCollapsedLayout(kind)
-    kind = kind == 'vertical' and 'vertical' or 'horizontal'
+    kind = (kind == 'vertical' or kind == 'micro') and kind or 'horizontal'
     local saved = settings()
     local changed = HUD.CollapsedLayout() ~= kind
     saved.collapsedLayout = kind
@@ -1023,6 +1133,7 @@ function HUD:SetCollapsedLayout(kind)
     if f.barHit then f.barHit.hovered = false end
     if f.ttlHit then f.ttlHit.hovered = false end
     if f.killsHit then f.killsHit.hovered = false end
+    if f.microReset then f.microReset.hovered = false end
     GameTooltip:Hide()
     self:Layout(); self:Refresh()
     if HUD.Collapsed() and left and top then
@@ -1484,6 +1595,12 @@ HUD.BUTTON_TIPS = {
     end,
 }
 
+-- Reset in the full window and R in Micro (3.11): a passive session asks first.
+function HUD.ResetClick()
+    if ns.Session.IsPassive() then HUD:PassiveResetClick() else ns.Session.Reset() end
+    HUD:Refresh()
+end
+
 function HUD:Create()
     if self.frame then return self.frame end
     local f = CreateFrame('Frame', 'NgcFarmSessionHUD', UIParent, 'BackdropTemplate')
@@ -1540,11 +1657,8 @@ function HUD:Create()
     end)
     f.reset = flatButton(f, 'Reset', 74)
     f.reset:SetPoint('BOTTOMLEFT', 166, 9)
-    -- Passive: the same as R (asks first).
-    f.reset:SetScript('OnClick', function()
-        if ns.Session.IsPassive() then HUD:PassiveResetClick() else ns.Session.Reset() end
-        HUD:Refresh()
-    end)
+    -- Passive: the same as R (asks first). 3.11: Micro's R does the same (HUD.ResetClick).
+    f.reset:SetScript('OnClick', HUD.ResetClick)
     f.close = flatButton(f, 'X', 20)
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
@@ -1678,7 +1792,8 @@ function HUD:Create()
     f.collapse:SetScript('OnEnter', function(self)
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetText(HUD.Collapsed() and 'Expand' or 'Collapse')
-        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.' or 'Show only the total and kills.', 1, 1, 1, true)
+        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.'
+            or HUD.CollapsedLayout() == 'micro' and 'Show only GP/H, session time and Reset.' or 'Show only the total and kills.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1711,6 +1826,20 @@ function HUD:Create()
         line:SetJustifyH('LEFT'); try(line, 'SetWordWrap', false); line:SetTextColor(.96, .96, .96); line:Hide()
         f[key] = line
     end
+    -- 3.11 Micro: GP/H and the session time (one line each, never wrapped) and R, the full
+    -- window's Reset (same handler and tooltip: a passive session asks first).
+    for _, key in ipairs({'microGPH', 'microTime'}) do
+        local line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormal')
+        line:SetJustifyH('LEFT'); try(line, 'SetWordWrap', false); line:SetTextColor(.96, .96, .96); line:Hide()
+        f[key] = line
+    end
+    f.microReset = flatButton(f, 'R', HUD.MICRO_BUTTON)
+    f.microReset:SetSize(HUD.MICRO_BUTTON, HUD.MICRO_BUTTON)
+    f.microReset:SetScript('OnClick', HUD.ResetClick)
+    f.microReset:SetScript('OnEnter', function(self) self.hovered = true; HUD.BUTTON_TIPS.reset(self, ns.Session.GetReport()) end)
+    f.microReset:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
+    f.microReset:Hide()
+    for _, key in ipairs({'microGPH', 'microTime'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
     for _, key in ipairs({'ttl', 'measure', 'vgph', 'vtotal', 'vkills'}) do try(f[key], 'SetFont', STANDARD_TEXT_FONT or 'Fonts\\FRIZQT__.TTF', f.sizes and f.sizes[key] or 12) end
     -- 3.8: the kills row's own hover area (tooltip: kills and k/h); it drags the window too.
     f.killsHit = CreateFrame('Frame', nil, f)
@@ -1722,7 +1851,7 @@ function HUD:Create()
     -- Everything in the window that takes the mouse: none of it takes clicks while the window is
     -- faded out (Show on mouseover), so an unseen window never blocks the game under it.
     f.mouseRegions = {f, f.head, f.barHit, f.ttlHit, f.killsHit, f.grip, f.eye, f.resume}
-    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse', 'menu'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
+    for _, key in ipairs({'startStop', 'stop', 'reset', 'close', 'rec', 'passiveReset', 'main', 'collapse', 'menu', 'microReset'}) do f.mouseRegions[#f.mouseRegions + 1] = f[key] end
     for _, h in ipairs(f.hovers) do f.mouseRegions[#f.mouseRegions + 1] = h end
     self:PaintEye()
     self:MeasureBar()

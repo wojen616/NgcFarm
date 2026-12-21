@@ -1225,16 +1225,18 @@ function UI:CreateOptions()
     check('hudQuality','Show loot quality breakdown','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowQuality(self:GetChecked() and true or false) end end,
         {'Item count and value per quality under Loot. Total only hides it.'})
-    -- 2.23: the collapsed window as one wide bar or a narrow column (default since 3.10); the full window stays.
+    -- 2.23: the collapsed window as one wide bar or a narrow column (default since 3.10); 3.11: or Micro
+    -- (one line: arrow, GP/H, session time, Reset). The full window stays.
     local layoutRow=controls(32)
     label(layoutRow,'Collapsed layout',0,-6,200,14)
     panel.layoutButtons={}
-    for i,entry in ipairs({{'horizontal','Horizontal'},{'vertical','Vertical'}}) do
+    for i,entry in ipairs({{'horizontal','Horizontal'},{'vertical','Vertical'},{'micro','Micro'}}) do
         local b=button(layoutRow,entry[2],208+(i-1)*130,0,122,function()
             if ns.SessionHUD then ns.SessionHUD:SetCollapsedLayout(entry[1]) end
             UI:RefreshOptions()
         end)
         b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{entry[1]=='vertical' and 'Total, Kills and TTL one per line (default).'
+            or entry[1]=='micro' and 'One small line: GP/H, session time and Reset.'
             or 'Total, kills and TTL on one line.'}) end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.layoutButtons[entry[1]]=b
@@ -1423,7 +1425,7 @@ function UI:RefreshOptions()
         if panel.layoutButtons and H.CollapsedLayout then
             local layout=H.CollapsedLayout()
             for key,b in pairs(panel.layoutButtons) do
-                local name=key=='vertical' and 'Vertical' or 'Horizontal'
+                local name=key=='vertical' and 'Vertical' or key=='micro' and 'Micro' or 'Horizontal'
                 b:SetText((key==layout and '|cffd9a06b» ' or '|cffd0d0d0')..name..(key==layout and ' «' or '')..'|r')
             end
         end
