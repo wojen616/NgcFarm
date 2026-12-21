@@ -1029,6 +1029,8 @@ test('Micro: one line - arrow, GP/H, session time, R; everything else hidden; sa
     -- One line, left to right, nothing overlapping, inside the window (the grip has its corner).
     assert(px(f.collapse) + 20 <= px(f.microGPH) and px(f.microGPH) + f.microGPHWidth <= px(f.microTime)
         and px(f.microTime) + f.microTimeWidth <= px(f.microReset) and px(f.microReset) + HUD.MICRO_BUTTON < px(f.close) and px(f.close) + 20 <= f.width - HUD.GRIP_COLLAPSED[1] - 1, 'order and gaps')
+    -- 3.12.1: the hover area (barHit) ends before R: in 3.12.0 it covered R and X and took their clicks.
+    assert(f.barHit.point[2] + f.barHit.width < px(f.microReset), 'barHit clear of R: ' .. (f.barHit.point[2] + f.barHit.width) .. ' >= ' .. px(f.microReset))
     f.close.scripts.OnClick(); assert(not f:IsShown(), '3.12: X hides the window'); HUD:SetVisible(true); HUD:Refresh()
     for _, o in ipairs({f.collapse, f.microReset}) do assert(y(o) >= 0 and y(o) + 18 <= f.height, 'button inside') end
     for _, o in ipairs({f.microGPH, f.microTime}) do assert(y(o) >= 0 and y(o) + f.sizes.microGPH <= f.height, 'text inside') end

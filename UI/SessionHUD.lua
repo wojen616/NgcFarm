@@ -1104,13 +1104,15 @@ function HUD:LayoutMicro()
     try(f.microTime, 'ClearAllPoints'); f.microTime:SetPoint('TOPLEFT', x, tt); f.microTime:SetWidth(timeW); f.microTime:Show()
     x = x + timeW + HUD.MICRO_GAP
     try(f.microReset, 'ClearAllPoints'); f.microReset:SetPoint('TOPLEFT', x, bt); f.microReset:SetSize(b, b); f.microReset:Show()
+    local resetX = x
     -- 3.12: X (hide the window, as everywhere) right of R.
     x = x + b + 3
     try(f.close, 'ClearAllPoints'); f.close:SetPoint('TOPLEFT', x, bt); f.close:SetSize(20, b); f.close:Show()
     local width = x + 20 + HUD.MICRO_RIGHT
-    -- The hover card over GP/H and the time (dragging there moves the window too).
+    -- The hover card over GP/H and the time (dragging there moves the window too). 3.12.1: it ends
+    -- before R - it covered R and X in 3.12.0, so a click on R never reached the button.
     try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', gphX - 4, -3)
-    f.barHit:SetSize(x - HUD.MICRO_GAP + 4 - (gphX - 4), h - 6); f.barHit:Show()
+    f.barHit:SetSize(resetX - HUD.MICRO_GAP + 4 - (gphX - 4), h - 6); f.barHit:Show()
     f:SetSize(width, h)
     if f.accent then f.accent:SetSize(width - 2, 2) end
 end

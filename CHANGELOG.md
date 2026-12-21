@@ -1,5 +1,9 @@
 # NgcFarm changelog
 
+## 3.12.1 — Micro: R works again (2026-12-21)
+- **Micro: R (Reset) did nothing in 3.12.0**: the hover area of GP/H and the time reached over R
+  and X and took their clicks. It now ends before R again (as in 3.11.0).
+
 ## 3.12.0 — One header for every size, the arrow cycles, Settings scroll (2026-12-21)
 - **Session window header, the same in every layout**: the arrow at the left edge of the title
   row (Micro: of its line), then the title; on the right the module menu, R, the eye, Rec, main
