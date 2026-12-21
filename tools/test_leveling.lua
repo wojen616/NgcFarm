@@ -230,7 +230,7 @@ test('session window collapses to a bar with the total and a hover card', functi
     local fullHeight = f.height
     assert(f.grip:IsShown() and f.grip.width == 16, 'full window: the 16 px grip')
     NgcFarmDB.hud.collapsedLayout = 'horizontal'          -- 3.10: vertical is the default; this is the bar
-    f.collapse.scripts.OnClick()
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed())
     assert(NgcFarmDB.hud.collapsed == true and ns.SessionHUD.Collapsed())
     assert(f.bar:IsShown() and f.barHit:IsShown() and f.bar:GetText():find('Total', 1, true), tostring(f.bar:GetText()))
     for _, key in ipairs({'state', 'xp', 'startStop', 'stop', 'reset'}) do
@@ -292,7 +292,7 @@ test('session window collapses to a bar with the total and a hover card', functi
     -- Collapsed state survives a reload; expanding brings everything back.
     ns.SessionHUD.frame = nil; SlashCmdList.NGCFARM('hud'); f = ns.SessionHUD.frame
     assert(f.bar:IsShown() and not f.statRows.total.value:IsShown())
-    f.collapse.scripts.OnClick()
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed())
     assert(NgcFarmDB.hud.collapsed == false and not f.bar:IsShown() and f.statRows.total.value:IsShown() and f.startStop:IsShown())
     assert(f.height > 32)
     SlashCmdList.NGCFARM('stop')
@@ -316,7 +316,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     assert(not f.ttl:IsShown() and not f.ttlHit:IsShown(), 'the full window has no TTL')
     local fullXP = f.xp:GetText()
     NgcFarmDB.hud.collapsedLayout = 'horizontal'
-    f.collapse.scripts.OnClick()
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed())
     -- No XP yet: a dash, never 0 or infinity; the tooltip says why.
     assert(f.ttl:IsShown() and f.ttlHit:IsShown() and plain(f.ttl:GetText()) == 'TTL: —', plain(f.ttl:GetText()))
     assert(f.ttl.point[1] == 'TOPRIGHT' and f.ttl.point[2] == -10 and f.ttl.point[3] == f.bar.point[3], 'right end of the total line')
@@ -405,7 +405,7 @@ test('collapsed bar: time to level, its tooltip, the option and the room kept fo
     -- No timer of its own: refreshed by the session window's one-second update.
     assert(f.ttlHit.scripts.OnUpdate == nil and f.ttl.scripts.OnUpdate == nil)
     -- Expanded: no TTL, the full window as before.
-    f.collapse.scripts.OnClick()
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed())
     assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.WIDTH and f.xp:IsShown())
     assert(f.xp:GetText():find('^XP/h: '), f.xp:GetText())
     SlashCmdList.NGCFARM('stop')
@@ -585,7 +585,7 @@ test('level 59: XP line, TTL and the hover card XP/h as before', function()
     xp(31000); clock = clock + 3600; f.scripts.OnUpdate(f, 1)        -- 30,000 XP/h
     assert(f.xp:IsShown() and f.xp:GetText():find('XP/h: 30,000', 1, true), f.xp:GetText())
     assert(card(f):find('XP/h: 30,000', 1, true))
-    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed()); f.scripts.OnUpdate(f, 1)
     assert(f.ttl:IsShown() and plainText(f.ttl:GetText()):find('^TTL: %d'), plainText(f.ttl:GetText()))
     NgcFarmDB.hud.collapsedLayout = 'vertical'; HUD:Layout(); f.scripts.OnUpdate(f, 1)
     assert(f.ttl:IsShown(), 'vertical panel: TTL row')
@@ -614,7 +614,7 @@ test('level-up 59 -> 60: every XP display goes at once, rows close up, gold/loot
     player.level = 60
     -- Collapsed horizontal bar: no TTL, no room kept for it.
     NgcFarmDB.hud.collapsedLayout = 'horizontal'
-    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed()); f.scripts.OnUpdate(f, 1)
     assert(not f.ttl:IsShown() and not f.ttlHit:IsShown() and f.width == HUD.BAR_WIDTH, tostring(f.width))
     assert(f.bar:IsShown() and f.bar:GetText():find('Total', 1, true))
     -- Vertical panel: rows GP/H, Total, Kills only; height as without a TTL row.
@@ -638,7 +638,7 @@ test('login / reload on a level 60 character: no XP anywhere from the start', fu
     f.startStop.scripts.OnClick(); clock = clock + 120; f.scripts.OnUpdate(f, 1)
     assert(not f.xp:IsShown(), 'full window')
     assert(not card(f):find('XP', 1, true))
-    f.collapse.scripts.OnClick(); f.scripts.OnUpdate(f, 1)
+    ns.SessionHUD:SetCollapsed(not ns.SessionHUD.Collapsed()); f.scripts.OnUpdate(f, 1)
     assert(not f.ttl:IsShown() and HUD.TTLValue(S.GetReport()) == nil and HUD.TTLValue(nil) == nil)
     NgcFarmDB.hud.collapsedLayout = 'vertical'; HUD:Layout(); f.scripts.OnUpdate(f, 1)
     assert(not f.ttl:IsShown() and f.vkills:IsShown())
@@ -788,12 +788,12 @@ test('recording: Rec button, kills once, spawn points, loot and a graded sample 
     -- 3.0: Rec is always there (recording is how farms are made).
     SlashCmdList.NGCFARM('hud')
     local f = ns.SessionHUD.frame
-    assert(f.rec:IsShown() and f.rec:GetText():find('Rec', 1, true) and not S.IsRecording())
+    assert(f.rec:IsShown() and f.rec:GetText():find('rec.tga', 1, true) and not S.IsRecording())
     S.Start(true); SlashCmdList.NGCFARM('add 2589 3')          -- loot before Rec is not part of the farm
     NgcFarmDB.mapSpot, NgcFarmDB.routeNPCs = 'c99', {113}; S.Current().spot = 'Stonetusk Boar'
     assert(ns.MobMarkers:IsMarked(113), 'the chosen farm marks its mobs')
     f.rec.scripts.OnClick()
-    assert(S.IsRecording() and f.rec:GetText():find('Stop', 1, true))
+    assert(S.IsRecording() and f.rec:GetText():find('stop.tga', 1, true))
     -- While recording no chosen farm applies: no markers, the session is a custom farm,
     -- the map shows the recording itself.
     assert(not ns.MobMarkers:IsMarked(113) and S.Current().spot == nil and S.Current().mode == 'custom')

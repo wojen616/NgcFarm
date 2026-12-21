@@ -1,5 +1,21 @@
 # NgcFarm changelog
 
+## 3.12.0 — One header for every size, the arrow cycles, Settings scroll (2026-12-21)
+- **Session window header, the same in every layout**: the arrow at the left edge of the title
+  row (Micro: of its line), then the title; on the right the module menu, R, the eye, Rec, main
+  window and X, in this order everywhere (the vertical panel has them in their own row under
+  the title). Rec is a pictogram in every layout (the tooltip says Rec / Stop).
+- **The arrow cycles through the sizes**: Full window -> Vertical -> Horizontal -> Micro -> Full
+  window; right-click goes one step back. Tooltip: the current size and where a click and a
+  right-click go. A step keeps the window's top-left corner; the session is never touched.
+- **Options -> Session -> Arrow cycles through: Vertical / Horizontal / Micro** (all in by
+  default; at least one stays). Replaces "Collapsed layout".
+- **Micro has X** (hides the window, as everywhere), right of R.
+- **Settings scroll**: the sub-pages (Session is the long one) scroll with the mouse wheel or
+  the scroll bar above the footer; nothing runs under Reload UI / Close any more.
+- **Modules by their short name** in the sidebar (and its order): "Buff", not "NgcFarm Buff"
+  (`Modules.Label`: shortcut label, else the TOC's X-NgcFarm-Name, else the registered name).
+
 ## 3.11.0 — Micro layout (2026-12-21)
 - **Options -> Session -> Collapsed layout: Micro** (next to Horizontal and Vertical; saved in
   `NgcFarmDB.hud.collapsedLayout = 'micro'`, kept over /reload). Collapsed, the session window is

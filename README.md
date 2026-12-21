@@ -44,9 +44,11 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   shows **GP/H** (Total / session time, idle included in Passive; *collecting data…* for the
   first minute) right above Total, and a kills row with the game's skull raid marker and kills per
   hour (`Kills: [skull] 125 · 340 k/h`, the same session time as GP/H, *—* for the first minute). Its hover card shows the essentials; hold **Shift** for the details (also in other tooltips with a *Shift: details* line); Show on mouseover; Hide in combat; auto-pause when idle; auto-start in the chosen farm (off by default).
-- **Micro** (Options -> Session -> Collapsed layout: Micro): the collapsed window is one small line:
-  the arrow (full window <-> Micro, the session goes on), **GP/H** (the same number; gold and silver,
-  `—` for the first minute), the session time and **R** (Reset: a passive session asks first).
+- **The arrow** (left edge of the title row) cycles the window: Full -> Vertical -> Horizontal ->
+  Micro -> Full; right-click goes back. Options -> Session -> *Arrow cycles through* leaves sizes out.
+  The other header buttons are the same everywhere: module menu, R, eye, Rec, main window, X.
+- **Micro**: one small line: the arrow, **GP/H** (the same number; gold and silver, `—` for the
+  first minute), the session time, **R** (Reset: a passive session asks first) and **X**.
   Hover GP/H or the time for the hover card; drag the line to move it; the grip scales it.
 - **Module menu**: the small NgcFarm icon in the header (right end of the title row in the vertical
   panel, first header button elsewhere) opens a grid of up to 4 icons per row: **Farms** (the farm

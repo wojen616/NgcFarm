@@ -867,13 +867,13 @@ function UI:LayoutSidebar()
             b=UI.NavButton(side,'',y,function(self) if self.moduleID then UI:SelectTab('module:'..self.moduleID) end end)
             b:SetScript('OnEnter',function(self)
                 local mod=self.moduleID and ns.Modules.Get(self.moduleID)
-                if mod then tooltip(self,mod.name,{mod.description or 'NgcFarm module'}) end
+                if mod then tooltip(self,ns.Modules.Label(mod),{mod.description or 'NgcFarm module'}) end
             end)
             b:SetScript('OnLeave',function() GameTooltip:Hide() end)
             panel.moduleButtons[i]=b
         end
         b.moduleID=m.id
-        b:SetText((m.icon and ('|T'..m.icon..':16:16:0:0|t  ') or '')..m.name)
+        b:SetText((m.icon and ('|T'..m.icon..':16:16:0:0|t  ') or '')..ns.Modules.Label(m))
         place(b,0,-y);b:Show()
         y=y-34
     end
@@ -996,9 +996,12 @@ local function textHeight(fs,width)
 end
 UI.TextHeight=textHeight
 
+-- 3.12: the sub-pages scroll (mouse wheel or the scroll bar) inside the area between the page
+-- buttons and the footer, so a long page (Session) never runs under Reload UI / Close.
+UI.OPTIONS_TOP,UI.OPTIONS_SCROLL_W=44,996
 function UI:LayoutOptions()
     if not panel or not panel.optionPages then return end
-    local width=math.max(320,(try(panel.options,'GetWidth') or 1024)-44)
+    local width=math.max(320,(panel.optionScroll and UI.OPTIONS_SCROLL_W or (try(panel.options,'GetWidth') or 1024))-44)
     for _,page in pairs(panel.optionPages) do
         local y=14
         for i,b in ipairs(page.blocks) do
@@ -1011,6 +1014,17 @@ function UI:LayoutOptions()
         page:SetHeight(y+8)                 -- the page is as tall as its content
         page.contentHeight=y
     end
+    -- The scroll child is as tall as the page shown; the position stays within the new range.
+    local scroll,canvas=panel.optionScroll,panel.optionCanvas
+    if scroll and canvas then
+        local page=panel.optionPages[NgcFarmDB and NgcFarmDB.optionsPage or 'prices'] or panel.optionPages.prices
+        local h=math.max(1,(page and page.contentHeight or 0)+8)
+        canvas:SetHeight(h)
+        local view=try(scroll,'GetHeight') or 0
+        local max=math.max(0,h-view)
+        local at=try(scroll,'GetVerticalScroll') or 0
+        if at>max then try(scroll,'SetVerticalScroll',max) end
+    end
 end
 
 function UI:CreateOptions()
@@ -1021,9 +1035,15 @@ function UI:CreateOptions()
     -- Sub-pages: Prices, Map, Session, Your data, right under the page buttons.
     local root=o
     panel.optionPages,panel.optionTabs={},{}
+    -- 3.12: the pages live in one scroll frame under the page buttons (to the footer rule).
+    local scroll=CreateFrame('ScrollFrame',nil,root,'UIPanelScrollFrameTemplate')
+    scroll:SetPoint('TOPLEFT',root,'TOPLEFT',0,-UI.OPTIONS_TOP);scroll:SetSize(UI.OPTIONS_SCROLL_W,662-UI.OPTIONS_TOP-4)
+    local canvas=CreateFrame('Frame',nil,scroll);canvas:SetSize(UI.OPTIONS_SCROLL_W,600)
+    scroll:SetScrollChild(canvas)
+    panel.optionScroll,panel.optionCanvas=scroll,canvas
     for i,entry in ipairs({{'prices','Prices'},{'map','Map'},{'session','Session'},{'data','Your data'}}) do
-        local page=CreateFrame('Frame',nil,root);page:SetSize(1024,600);page.blocks={}
-        page:SetPoint('TOPLEFT',root,'TOPLEFT',0,-44)
+        local page=CreateFrame('Frame',nil,canvas);page:SetSize(UI.OPTIONS_SCROLL_W,600);page.blocks={}
+        page:SetPoint('TOPLEFT',canvas,'TOPLEFT',0,0)
         panel.optionPages[entry[1]]=page
         panel.optionTabs[entry[1]]=button(root,entry[2],22+(i-1)*150,-8,144,function() UI:ShowOptionsPage(entry[1]) end)
     end
@@ -1225,19 +1245,20 @@ function UI:CreateOptions()
     check('hudQuality','Show loot quality breakdown','',
         function(self) if ns.SessionHUD then ns.SessionHUD:SetShowQuality(self:GetChecked() and true or false) end end,
         {'Item count and value per quality under Loot. Total only hides it.'})
-    -- 2.23: the collapsed window as one wide bar or a narrow column (default since 3.10); 3.11: or Micro
-    -- (one line: arrow, GP/H, session time, Reset). The full window stays.
+    -- 3.12: the arrow in the session window steps Full window -> Vertical -> Horizontal -> Micro (right-click:
+    -- back); each layout can be left out of that cycle (at least one stays). The full window always stays.
     local layoutRow=controls(32)
-    label(layoutRow,'Collapsed layout',0,-6,200,14)
+    label(layoutRow,'Arrow cycles through',0,-6,200,14)
     panel.layoutButtons={}
-    for i,entry in ipairs({{'horizontal','Horizontal'},{'vertical','Vertical'},{'micro','Micro'}}) do
+    local layoutTips={vertical='GP/H, Total, Kills and TTL one per line.',horizontal='Total, kills and TTL on one line.',
+        micro='One small line: GP/H, session time and Reset.'}
+    for i,entry in ipairs({{'vertical','Vertical'},{'horizontal','Horizontal'},{'micro','Micro'}}) do
         local b=button(layoutRow,entry[2],208+(i-1)*130,0,122,function()
-            if ns.SessionHUD then ns.SessionHUD:SetCollapsedLayout(entry[1]) end
+            local H=ns.SessionHUD
+            if H and H.SetCycleOn then H:SetCycleOn(entry[1],not H.CycleOn(entry[1])) end
             UI:RefreshOptions()
         end)
-        b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{entry[1]=='vertical' and 'Total, Kills and TTL one per line (default).'
-            or entry[1]=='micro' and 'One small line: GP/H, session time and Reset.'
-            or 'Total, kills and TTL on one line.'}) end)
+        b:SetScript('OnEnter',function(self) tooltip(self,entry[2],{layoutTips[entry[1]],'Click: in or out of the arrow\'s cycle.'}) end)
         b:SetScript('OnLeave',function() GameTooltip:Hide() end)
         panel.layoutButtons[entry[1]]=b
     end
@@ -1362,8 +1383,10 @@ end
 -- Options sub-page (remembered).
 function UI:ShowOptionsPage(key)
     if not panel.optionPages or not panel.optionPages[key] then key='prices' end
+    local changed=NgcFarmDB.optionsPage~=key
     NgcFarmDB.optionsPage=key
     for k,page in pairs(panel.optionPages) do if k==key then page:Show() else page:Hide() end end
+    if changed and panel.optionScroll then try(panel.optionScroll,'SetVerticalScroll',0) end      -- another page starts at its top
     self:LayoutOptions()
     for k,b in pairs(panel.optionTabs) do
         b:SetText((k==key and '|cffd9a06b' or '|cffd0d0d0')..({prices='Prices',map='Map',session='Session',data='Your data'})[k]..'|r')
@@ -1422,11 +1445,11 @@ function UI:RefreshOptions()
         if panel.hudQuality and H.ShowQuality then panel.hudQuality:SetChecked(H.ShowQuality()) end
         if panel.hudMouseover and H.Mouseover then panel.hudMouseover:SetChecked(H.Mouseover()) end
         if panel.hudCombat and H.HideInCombat then panel.hudCombat:SetChecked(H.HideInCombat()) end
-        if panel.layoutButtons and H.CollapsedLayout then
-            local layout=H.CollapsedLayout()
+        if panel.layoutButtons and H.CycleOn then
             for key,b in pairs(panel.layoutButtons) do
                 local name=key=='vertical' and 'Vertical' or key=='micro' and 'Micro' or 'Horizontal'
-                b:SetText((key==layout and '|cffd9a06b» ' or '|cffd0d0d0')..name..(key==layout and ' «' or '')..'|r')
+                local on=H.CycleOn(key)
+                b:SetText((on and '|cffd9a06b» ' or '|cff8a8a8e')..name..(on and ' «' or '')..'|r')
             end
         end
         if panel.passive then panel.passive:SetChecked(NgcFarmDB.passive~=false) end

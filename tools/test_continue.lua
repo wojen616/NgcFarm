@@ -597,7 +597,7 @@ test('Rec without a saved farm starts at once; while recording Rec stops as befo
     assert(Rec.IsRecording() and Rec.Current().continues == nil and not (choice() and choice():IsShown()), 'no question')
     corpse(113); corpse(113)
     HUD:Refresh()
-    assert(f.rec:GetText():find('Stop', 1, true) and not f.resume:IsShown() and find(f.farm1:GetText(), 'New farm'))
+    assert(f.rec:GetText():find('stop.tga', 1, true) and not f.resume:IsShown() and find(f.farm1:GetText(), 'New farm'))
     f.rec.scripts.OnClick()
     assert(not Rec.IsRecording() and HUD.summary:IsShown() and not (choice() and choice():IsShown()), 'Stop asks to save, as before')
     HUD.summary.save.scripts.OnClick()

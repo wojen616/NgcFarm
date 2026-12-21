@@ -211,12 +211,8 @@ function HUD:Refresh()
     if f.rec then
         if recButton then
             f.rec:Show()
-            -- The bar has room only for the pictogram.
-            if HUD.Collapsed() then
-                f.rec:SetText(recording and STOP_ICON or REC_ICON); f.rec:SetSize(22, 18)
-            else
-                f.rec:SetText(recording and (STOP_ICON .. ' Stop') or (REC_ICON .. ' Rec')); f.rec:SetSize(50, 18)
-            end
+            -- 3.12: the pictogram only, in every layout (the tooltip says Rec / Stop).
+            f.rec:SetText(recording and STOP_ICON or REC_ICON); f.rec:SetSize(HUD.REC_W, 18)
         else f.rec:Hide() end
     end
     -- Resume pictogram beside Rec: a saved farm can be continued here (Rec then asks).
@@ -452,7 +448,7 @@ function HUD:MeasureBar()
     -- mode tag; never narrower than the row of buttons.
     local widest = math.max(width('|cffd9a06bTotal:|r ' .. money(9999999) .. ' *') or size * 11.5,
         width('|cffd9a06bGP/H:|r ' .. money(9999999) .. ' *') or 0, width('|cffd9a06bGP/H:|r ' .. HUD.GPH_COLLECTING) or 0,
-        HUD.KillsRowWidth(width, f.sizes.vkills or size), f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.MENU_ROOM)
+        HUD.KillsRowWidth(width, f.sizes.vkills or size), f.ttlReserve, (width('NgcFarm  Passive') or size * 8) + 22 + HUD.BRAND_X - 10)
     f.vWidth = math.max(HUD.V_MIN_WIDTH, math.ceil(widest + 20))
     -- 3.11 Micro: GP/H at its widest (999 g 99 s with the * of missing prices: from 1,000 g it is
     -- gold only, never wider) and a clock of 88:88:88; measured here only, so a changing value
@@ -521,7 +517,8 @@ function HUD:Layout()
     -- moves them to a row of their own, LayoutVertical), the header's drag area beside them.
     if not vertical then
         self:AnchorHeader(6)
-        if f.head then f.head:SetSize(HUD.HEAD_WIDTH, 24) end
+        self:AnchorArrow()
+        if f.head then try(f.head, 'ClearAllPoints'); f.head:SetPoint('TOPLEFT', HUD.BRAND_X - 4, -1); f.head:SetSize(HUD.HEAD_WIDTH, 24) end
         if f.barHit and f.bar then try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('LEFT', f.bar, 'LEFT', -4, 0) end
         if f.ttl then try(f.ttl, 'SetJustifyH', 'RIGHT') end
     end
@@ -542,7 +539,7 @@ function HUD:Layout()
     if micro and f.microGPH then return self:LayoutMicro() end
     if collapsed and f.bar then
         -- Two lines: the title (with the live sample grade) beside the buttons, then total gold and kills.
-        try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(HUD.BrandWidth(true))
+        try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', HUD.BRAND_X, -9); f.brand:SetWidth(HUD.BrandWidth(true))
         local top = 9 + math.max(f.sizes.brand, 14) + 7
         -- With TTL the bar is wide enough for a typical total beside TTL's widest text (font size
         -- only); a longer total uses a shorter text (FitBar), never a smaller font.
@@ -583,6 +580,7 @@ function HUD:Layout()
         y = y + h + (gap or 4)
     end
     put('brand', 6)
+    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', HUD.BRAND_X, -8)
     if f.rule then try(f.rule, 'ClearAllPoints'); f.rule:SetPoint('TOPLEFT', 0, -y); f.rule:SetSize(width, 1); y = y + 7 end
     put('context', 4); put('state', 7)
     y = self:LayoutStats(y, width) + 3
@@ -602,18 +600,29 @@ function HUD:Layout()
     f:SetSize(width, math.floor(y + 42 + .5))
 end
 
--- Header buttons from the right: X, main window, collapse, Rec (the eye, the resume pictogram and R
--- hang on Rec). y: their row's distance from the top. Old anchors are cleared first.
+-- Header buttons from the right: X, main window, Rec (the eye, the resume pictogram, R and the
+-- module menu hang on Rec). y: their row's distance from the top. Old anchors are cleared first.
+-- 3.12: one order in every layout: menu, R, eye, Rec, main window, X; the arrow (collapse) is
+-- not in this row but at the left edge of the title row (HUD:AnchorArrow).
+HUD.REC_RIGHT, HUD.REC_W = 54, 22
 function HUD:AnchorHeader(y)
     local f = self.frame
-    for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.collapse, 54}, {f.rec, 78}}) do
+    for _, b in ipairs({{f.close, 6}, {f.main, 30}, {f.rec, HUD.REC_RIGHT}}) do
         if b[1] then try(b[1], 'ClearAllPoints'); b[1]:SetPoint('TOPRIGHT', -b[2], -y) end
     end
-    -- 3.7: the module menu button, the first of the header buttons (left of R's spot) in the full
-    -- window and the horizontal bar; the vertical layout puts it at the right of the title row.
-    if f.menu and f.rec and not HUD.Vertical() then
+    if f.menu and f.rec then
         try(f.menu, 'ClearAllPoints'); f.menu:SetPoint('RIGHT', f.rec, 'LEFT', -HUD.MENU_OFFSET, 0)
     end
+end
+-- 3.12: the arrow at the left edge of the title row in every layout (Micro: of its one line); the
+-- title starts right of it (HUD.BRAND_X).
+HUD.ARROW_X, HUD.ARROW_Y, HUD.ARROW_W = 6, 6, 20
+HUD.BRAND_X = HUD.ARROW_X + HUD.ARROW_W + 6
+function HUD:AnchorArrow(y)
+    local f = self.frame
+    if not f.collapse then return end
+    try(f.collapse, 'ClearAllPoints'); f.collapse:SetPoint('TOPLEFT', HUD.ARROW_X, -(y or HUD.ARROW_Y))
+    f.collapse:SetSize(HUD.ARROW_W, 18)
 end
 
 -- ---------------------------------------------------------------- module menu (3.7; shortcuts 3.4)
@@ -912,7 +921,7 @@ end
 -- is measured once per font size (MeasureBar), so a kill or a new TTL never resizes it. Large
 -- amounts use a compact form (gold only from 1,000 g, kills as 1.2M from a million); the hover
 -- card over Total / Kills has the exact values. The full window is not touched.
-HUD.V_MIN_WIDTH = 165       -- R, the pictogram, the eye, Rec, collapse, main window and X in one row
+HUD.V_MIN_WIDTH = 165       -- 3.12: the menu, R, the pictogram, the eye, Rec, main window and X in one row
 HUD.COMPACT_GOLD = 10000000 -- copper: 1,000 g
 -- 3.10: Vertical is the default; only an explicit 'horizontal' (chosen in Options) keeps the bar.
 -- 3.11: or Micro (one line: arrow, GP/H, session time, R), only when chosen in Options.
@@ -1002,12 +1011,12 @@ function HUD:LayoutVertical(ttl)
     local s = f.sizes
     local width = math.max(HUD.V_MIN_WIDTH, f.vWidth or HUD.V_MIN_WIDTH)
     -- Row 1: the title with the live grade and the mode tag; the whole row drags the window.
-    -- 3.7: the module menu button at the right end of this row; the title stops before it.
-    local menu = f.menu and f.menu:IsShown()
-    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', 10, -9); f.brand:SetWidth(width - 20 - (menu and HUD.MENU_ROOM or 0))
-    if f.menu then try(f.menu, 'ClearAllPoints'); f.menu:SetPoint('TOPRIGHT', -6, -7) end
+    -- 3.12: the arrow at the left of this row (as in every layout); the module menu button is the
+    -- first of the header buttons in row 2.
+    self:AnchorArrow()
+    try(f.brand, 'ClearAllPoints'); f.brand:SetPoint('TOPLEFT', HUD.BRAND_X, -9); f.brand:SetWidth(width - HUD.BRAND_X - 10)
     local y = 9 + math.max(s.brand, 14) + 6
-    if f.head then f.head:SetSize(width - 2, y - 2) end
+    if f.head then try(f.head, 'ClearAllPoints'); f.head:SetPoint('TOPLEFT', HUD.BRAND_X - 4, -1); f.head:SetSize(width - HUD.BRAND_X + 2, y - 2) end
     -- Row 2: the header buttons, same order and conditions as ever.
     self:AnchorHeader(y)
     y = y + 18 + 8
@@ -1052,7 +1061,7 @@ HUD.V_GAP = 5               -- between the value rows
 -- the session hover card; the whole line drags the window; the small grip scales it.
 HUD.MICRO_GPH_LABEL = '|cffd9a06bGP/H|r '
 HUD.MICRO_PAD, HUD.MICRO_GAP, HUD.MICRO_RIGHT, HUD.MICRO_BUTTON = 6, 10, 12, 18
-HUD.MICRO_HIDDEN = {'brand', 'head', 'close', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'ttl', 'ttlHit',
+HUD.MICRO_HIDDEN = {'brand', 'head', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'ttl', 'ttlHit',
     'vgph', 'vtotal', 'vkills', 'killsHit'}
 function HUD.Micro() return HUD.Collapsed() and HUD.CollapsedLayout() == 'micro' end
 -- Gold and silver from 1 g (no copper), gold only from 1,000 g (as CompactMoney), the usual form below 1 g.
@@ -1086,16 +1095,19 @@ function HUD:LayoutMicro()
     local h = math.max(b, size) + 10
     local bt = -math.floor((h - b) / 2 + .5)
     local tt = -math.floor((h - size) / 2 + .5)
-    local x = HUD.MICRO_PAD
-    try(f.collapse, 'ClearAllPoints'); f.collapse:SetPoint('TOPLEFT', x, bt); f.collapse:SetSize(20, b); f.collapse:Show()
-    x = x + 20 + 8
+    local x = HUD.ARROW_X
+    self:AnchorArrow(-bt); f.collapse:Show()
+    x = HUD.BRAND_X + 2
     local gphX, gphW, timeW = x, f.microGPHWidth or 110, f.microTimeWidth or 50
     try(f.microGPH, 'ClearAllPoints'); f.microGPH:SetPoint('TOPLEFT', x, tt); f.microGPH:SetWidth(gphW); f.microGPH:Show()
     x = x + gphW + HUD.MICRO_GAP
     try(f.microTime, 'ClearAllPoints'); f.microTime:SetPoint('TOPLEFT', x, tt); f.microTime:SetWidth(timeW); f.microTime:Show()
     x = x + timeW + HUD.MICRO_GAP
     try(f.microReset, 'ClearAllPoints'); f.microReset:SetPoint('TOPLEFT', x, bt); f.microReset:SetSize(b, b); f.microReset:Show()
-    local width = x + b + HUD.MICRO_RIGHT
+    -- 3.12: X (hide the window, as everywhere) right of R.
+    x = x + b + 3
+    try(f.close, 'ClearAllPoints'); f.close:SetPoint('TOPLEFT', x, bt); f.close:SetSize(20, b); f.close:Show()
+    local width = x + 20 + HUD.MICRO_RIGHT
     -- The hover card over GP/H and the time (dragging there moves the window too).
     try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', gphX - 4, -3)
     f.barHit:SetSize(x - HUD.MICRO_GAP + 4 - (gphX - 4), h - 6); f.barHit:Show()
@@ -1115,7 +1127,8 @@ function HUD:LeaveMicro()
         end
     end
     for _, key in ipairs({'brand', 'head', 'close', 'main', 'eye'}) do if f[key] then f[key]:Show() end end
-    if f.collapse then f.collapse:SetSize(20, 18); f.collapse:Show() end
+    if f.collapse then f.collapse:Show() end
+    if f.close then f.close:SetSize(20, 18) end
     if f.menu then self:PaintMenuButton() end
 end
 
@@ -1158,6 +1171,70 @@ function HUD.BrandWidth(collapsed)
     return 74
 end
 function HUD.Collapsed() return settings().collapsed == true end
+
+-- ---------------------------------------------------------------- the arrow's cycle (3.12)
+-- The arrow steps through the window's sizes: Full window -> Vertical -> Horizontal -> Micro ->
+-- Full window (click), right-click goes one step back. Options -> Session -> "Arrow cycles through"
+-- leaves layouts out (NgcFarmDB.hud.cycle[kind] = false; all in by default, at least one stays).
+-- A step keeps the window's top-left corner and touches neither the session nor its statistics.
+HUD.CYCLE_ORDER = {'vertical', 'horizontal', 'micro'}
+HUD.VIEW_NAMES = {full = 'Full window', vertical = 'Vertical', horizontal = 'Horizontal', micro = 'Micro'}
+function HUD.CycleOn(kind)
+    local c = settings().cycle
+    return not (type(c) == 'table' and c[kind] == false)
+end
+function HUD.CycleList()
+    local out = {'full'}
+    for _, kind in ipairs(HUD.CYCLE_ORDER) do if HUD.CycleOn(kind) then out[#out + 1] = kind end end
+    return out
+end
+-- Leaving out the last layout is refused (the arrow would have nowhere to go). Returns ok.
+function HUD:SetCycleOn(kind, on)
+    local known = false
+    for _, k in ipairs(HUD.CYCLE_ORDER) do if k == kind then known = true end end
+    if not known then return false end
+    local saved = settings()
+    if not on and #HUD.CycleList() <= 2 and HUD.CycleOn(kind) then return false end
+    if type(saved.cycle) ~= 'table' then saved.cycle = {} end
+    if on then saved.cycle[kind] = nil else saved.cycle[kind] = false end
+    if not next(saved.cycle) then saved.cycle = nil end
+    return true
+end
+function HUD.View() return HUD.Collapsed() and HUD.CollapsedLayout() or 'full' end
+-- The next (dir 1) or previous (dir -1) view from the current one, by the fixed order; a current
+-- layout that was left out still steps to its neighbours.
+function HUD.NextView(dir)
+    dir = dir == -1 and -1 or 1
+    local all = {'full', 'vertical', 'horizontal', 'micro'}
+    local at = 1
+    for i, v in ipairs(all) do if v == HUD.View() then at = i end end
+    for step = 1, #all do
+        local v = all[((at - 1 + dir * step) % #all) + 1]
+        if v == 'full' or HUD.CycleOn(v) then return v end
+    end
+    return 'full'
+end
+function HUD:StepView(dir)
+    local view = HUD.NextView(dir)
+    local saved = settings()
+    local f = self.frame
+    local left, top = f and try(f, 'GetLeft'), f and try(f, 'GetTop')
+    if view == 'full' then saved.collapsed = false else saved.collapsedLayout = view; saved.collapsed = true end
+    if f then
+        for _, key in ipairs({'barHit', 'ttlHit', 'killsHit', 'microReset'}) do if f[key] then f[key].hovered = false end end
+        GameTooltip:Hide()
+        self:Layout(); self:Refresh()
+        if left and top then
+            try(f, 'ClearAllPoints'); f:SetPoint('TOPLEFT', UIParent, 'BOTTOMLEFT', left, top)
+            savePosition(f)
+        end
+    end
+    return view
+end
+function HUD:ArrowTooltip(owner)
+    HUD.Tip(owner, HUD.VIEW_NAMES[HUD.View()], {'Click: ' .. HUD.VIEW_NAMES[HUD.NextView(1)] .. '.',
+        'Right-click: ' .. HUD.VIEW_NAMES[HUD.NextView(-1)] .. '.'})
+end
 function HUD:SetCollapsed(on)
     settings().collapsed = on and true or false
     GameTooltip:Hide()
@@ -1663,8 +1740,8 @@ function HUD:Create()
     f.close:SetPoint('TOPRIGHT', -6, -6); f.close:SetSize(20, 18)
     f.close:SetScript('OnClick', function() HUD:SetVisible(false) end)
     -- Experimental recording: Rec / Stop (shown when Options -> Experimental is on).
-    f.rec = flatButton(f, REC_ICON .. ' Rec', 50)
-    f.rec:SetPoint('TOPRIGHT', -78, -6); f.rec:SetSize(50, 18)
+    f.rec = flatButton(f, REC_ICON, HUD.REC_W)
+    f.rec:SetPoint('TOPRIGHT', -HUD.REC_RIGHT, -6); f.rec:SetSize(HUD.REC_W, 18)
     f.rec:SetScript('OnClick', function() HUD:RecClick() end)
     f.rec:SetScript('OnEnter', function(self) HUD:RecTooltip(self) end)
     f.rec:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1764,7 +1841,7 @@ function HUD:Create()
     -- Tooltips belong to the element they explain: the header (move / hide), each statistic
     -- and each button. The panel itself has none.
     f.head = CreateFrame('Frame', nil, f)
-    f.head:SetPoint('TOPLEFT', 1, -1); f.head:SetSize(HUD.HEAD_WIDTH, 24)
+    f.head:SetPoint('TOPLEFT', HUD.BRAND_X - 4, -1); f.head:SetSize(HUD.HEAD_WIDTH, 24)
     HUD.Draggable(f.head, f)
     f.head:SetScript('OnEnter', function(self) HUD.Tip(self, 'Session', {'Drag to move. Hiding this window does not stop tracking.'}) end)
     f.head:SetScript('OnLeave', function() GameTooltip:Hide() end)
@@ -1782,21 +1859,20 @@ function HUD:Create()
     end
     -- Collapse / expand (chevron pictogram) and the collapsed bar with its hover card.
     f.collapse = flatButton(f, nil, 20)
-    f.collapse:SetPoint('TOPRIGHT', -54, -6); f.collapse:SetSize(20, 18)
+    f.collapse:SetPoint('TOPLEFT', HUD.ARROW_X, -HUD.ARROW_Y); f.collapse:SetSize(HUD.ARROW_W, 18)
     if type(f.collapse.CreateTexture) == 'function' then
         local pic = f.collapse:CreateTexture(nil, 'ARTWORK'); pic:SetSize(12, 12); pic:SetPoint('CENTER')
         try(pic, 'SetTexture', 'Interface\\AddOns\\NgcFarm\\Media\\collapse.tga'); try(pic, 'SetVertexColor', .9, .9, .9, 1)
         f.collapse.icon = pic
     end
-    f.collapse:SetScript('OnClick', function() HUD:SetCollapsed(not HUD.Collapsed()) end)
-    f.collapse:SetScript('OnEnter', function(self)
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
-        GameTooltip:SetText(HUD.Collapsed() and 'Expand' or 'Collapse')
-        GameTooltip:AddLine(HUD.Collapsed() and 'Show the full session window.'
-            or HUD.CollapsedLayout() == 'micro' and 'Show only GP/H, session time and Reset.' or 'Show only the total and kills.', 1, 1, 1, true)
-        GameTooltip:Show()
+    -- 3.12: the arrow steps through the sizes (click: next, right-click: back), HUD:StepView.
+    try(f.collapse, 'RegisterForClicks', 'LeftButtonUp', 'RightButtonUp')
+    f.collapse:SetScript('OnClick', function(self, button)
+        HUD:StepView(button == 'RightButton' and -1 or 1)
+        if self and self.hovered then HUD:ArrowTooltip(self) end
     end)
-    f.collapse:SetScript('OnLeave', function() GameTooltip:Hide() end)
+    f.collapse:SetScript('OnEnter', function(self) self.hovered = true; HUD:ArrowTooltip(self) end)
+    f.collapse:SetScript('OnLeave', function(self) self.hovered = false; GameTooltip:Hide() end)
     f.bar = label(f, '', -8, 12); f.bar:SetWidth(HUD.BAR_WIDTH - 20); try(f.bar, 'SetWordWrap', false)
     f.bar:SetTextColor(.96, .96, .96); f.bar:Hide()
     -- Mouse area over the total: hover card; dragging it still moves the window.

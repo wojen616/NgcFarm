@@ -541,11 +541,13 @@ test('vertical layout: six rows in order, the same buttons, narrower and taller,
     -- Row 2: the header buttons below the title, same objects and handlers, same order.
     assert(f.rec == rec and f.rec.scripts.OnClick == recClick and f.eye == eye, 'nothing created again')
     local row2 = y(f.rec)
-    for _, b in ipairs({f.close, f.main, f.collapse}) do assert(y(b) == row2, 'one row of buttons') end
+    for _, b in ipairs({f.close, f.main}) do assert(y(b) == row2, 'one row of buttons') end
+    assert(f.menu.point[2] == f.rec, 'the menu button in the same row (hangs on Rec)')
+    assert(f.collapse.point[1] == 'TOPLEFT' and f.collapse.point[2] == HUD.ARROW_X and y(f.collapse) < row2, '3.12: the arrow at the left of the title row')
     assert(row2 > y(f.brand) + f.sizes.brand, 'below the title')
     assert(f.passiveReset:IsShown() and f.eye:IsShown() and f.passiveReset.point[2] == f.rec and f.eye.point[2] == f.rec)
-    assert(-f.close.point[2] < -f.main.point[2] and -f.main.point[2] < -f.collapse.point[2] and -f.collapse.point[2] < -f.rec.point[2], 'R, eye, Rec, collapse, main window, X')
-    assert(f.width - 78 - f.rec.width - HUD.R_OFFSET - f.passiveReset.width >= 10, 'R fits inside the narrow window')
+    assert(-f.close.point[2] < -f.main.point[2] and -f.main.point[2] < -f.rec.point[2], 'menu, R, eye, Rec, main window, X')
+    assert(f.width - HUD.REC_RIGHT - f.rec.width - HUD.MENU_OFFSET - HUD.MENU_SIZE >= 10, 'the menu button fits inside the narrow window')
     -- Rows 3 to 6: GP/H (3.6), Total, Kills, TTL, each on its own line below the buttons.
     assert(f.vgph:IsShown() and f.vtotal:IsShown() and f.vkills:IsShown() and f.ttl:IsShown() and not f.bar:IsShown())
     assert(y(f.vgph) >= row2 + 18 and y(f.vtotal) > y(f.vgph) + f.sizes.bar - 1, 'GP/H right above Total')
@@ -559,7 +561,8 @@ test('vertical layout: six rows in order, the same buttons, narrower and taller,
     -- The session goes on as it was.
     assert(ns.Session.Current().id == sessionID and ns.Session.GetReport().kills == kills)
     -- The first row drags the window across its whole width.
-    assert(f.head.width == f.width - 2 and f.head.height <= row2)
+    -- The first row (after the arrow, 3.12) drags the window across the rest of its width.
+    assert(f.head.width == f.width - HUD.BRAND_X + 2 and f.head.point[2] == HUD.BRAND_X - 4 and f.head.height <= row2)
     f.head.scripts.OnDragStart(f.head); assert(f.dragging); f.head.scripts.OnDragStop(f.head)
     -- Back to Horizontal: exactly as before, buttons back in the title row.
     HUD:SetCollapsedLayout('horizontal'); HUD:Refresh()
@@ -1013,19 +1016,20 @@ local function micro(f)
     return f
 end
 local function px(o) return o.point[2] end
-local MICRO_HIDDEN = {'brand', 'close', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'vgph', 'vtotal', 'vkills',
+local MICRO_HIDDEN = {'brand', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'vgph', 'vtotal', 'vkills',
     'ttl', 'xp', 'context', 'state', 'watch', 'startStop', 'stop', 'reset', 'farm1', 'farm2'}
 
 test('Micro: one line - arrow, GP/H, session time, R; everything else hidden; saved over /reload', function()
     NgcFarmDB.recording = true
     local f = micro(open())
     assert(HUD.Micro() and HUD.CollapsedLayout() == 'micro' and NgcFarmDB.hud.collapsedLayout == 'micro')
-    for _, key in ipairs({'collapse', 'microGPH', 'microTime', 'microReset'}) do assert(f[key]:IsShown(), key .. ' shown') end
+    for _, key in ipairs({'collapse', 'microGPH', 'microTime', 'microReset', 'close'}) do assert(f[key]:IsShown(), key .. ' shown') end
     for _, key in ipairs(MICRO_HIDDEN) do assert(not (f[key] and f[key]:IsShown()), key .. ' hidden') end
     for _, row in pairs(f.statRows or {}) do assert(not (row.name and row.name:IsShown()), 'no statistics') end
     -- One line, left to right, nothing overlapping, inside the window (the grip has its corner).
     assert(px(f.collapse) + 20 <= px(f.microGPH) and px(f.microGPH) + f.microGPHWidth <= px(f.microTime)
-        and px(f.microTime) + f.microTimeWidth <= px(f.microReset) and px(f.microReset) + HUD.MICRO_BUTTON <= f.width - HUD.GRIP_COLLAPSED[1] - 1, 'order and gaps')
+        and px(f.microTime) + f.microTimeWidth <= px(f.microReset) and px(f.microReset) + HUD.MICRO_BUTTON < px(f.close) and px(f.close) + 20 <= f.width - HUD.GRIP_COLLAPSED[1] - 1, 'order and gaps')
+    f.close.scripts.OnClick(); assert(not f:IsShown(), '3.12: X hides the window'); HUD:SetVisible(true); HUD:Refresh()
     for _, o in ipairs({f.collapse, f.microReset}) do assert(y(o) >= 0 and y(o) + 18 <= f.height, 'button inside') end
     for _, o in ipairs({f.microGPH, f.microTime}) do assert(y(o) >= 0 and y(o) + f.sizes.microGPH <= f.height, 'text inside') end
     assert(f.height <= 30 and f.width < HUD.WIDTH, 'small: ' .. f.width .. 'x' .. f.height)
@@ -1036,31 +1040,47 @@ test('Micro: one line - arrow, GP/H, session time, R; everything else hidden; sa
     assert(HUD.Micro() and f.microGPH:IsShown() and not f.brand:IsShown(), 'Micro after /reload')
 end)
 
-test('Micro: the arrow switches Micro <-> full window without touching the session; other layouts unchanged', function()
+test('3.12 arrow: Full -> Vertical -> Horizontal -> Micro -> Full, right-click back; session, corner and layouts kept', function()
     NgcFarmDB.recording = true
     local f = open()
-    HUD:SetCollapsedLayout('vertical'); HUD:SetCollapsed(true); HUD:Refresh()
-    local vw, vh = f.width, f.height
-    HUD:SetCollapsed(false); HUD:Refresh()
+    assert(HUD.View() == 'full')
     local fw, fh = f.width, f.height
-    HUD:SetCollapsedLayout('micro')
     kill(113); kill(113); clock = clock + 120; tick(f, 1.1)
-    local id, kills, elapsed = ns.Session.Current().id, ns.Session.GetReport().kills, ns.Session.GetReport().elapsed
-    f.collapse.scripts.OnClick(); HUD:Refresh()
-    assert(HUD.Micro() and f.microGPH:IsShown() and not f.xp:IsShown())
-    f.collapse.scripts.OnClick(); HUD:Refresh()
-    assert(not HUD.Collapsed() and f.width == fw and f.height == fh, 'full window as before: ' .. f.width .. 'x' .. f.height)
-    assert(f.brand:IsShown() and f.close:IsShown() and f.main:IsShown() and f.eye:IsShown() and f.rec:IsShown() and f.reset:IsShown() and f.startStop:IsShown())
-    assert(y(f.rec) == 6 and y(f.collapse) == 6 and not f.microGPH:IsShown() and not f.microTime:IsShown() and not f.microReset:IsShown())
+    local id, kills = ns.Session.Current().id, ns.Session.GetReport().kills
+    f.left, f.top = 300, 700
+    local seen, sizes = {}, {}
+    for _ = 1, 4 do
+        f.collapse.scripts.OnClick(f.collapse, 'LeftButton'); HUD:Refresh()
+        seen[#seen + 1] = HUD.View(); sizes[HUD.View()] = f.width .. 'x' .. f.height
+        assert(f.point[1] == 'TOPLEFT' and f.point[4] == 300 and f.point[5] == 700, 'top-left corner kept')
+        assert(f.collapse:IsShown() and f.collapse.point[1] == 'TOPLEFT' and f.collapse.point[2] == HUD.ARROW_X, 'the arrow at the left edge in ' .. HUD.View())
+        if HUD.View() ~= 'micro' then assert(f.brand.point[2] == HUD.BRAND_X and f.close:IsShown() and f.main:IsShown() and f.rec:IsShown() and f.eye:IsShown()) end
+    end
+    assert(table.concat(seen, ',') == 'vertical,horizontal,micro,full', table.concat(seen, ','))
+    assert(f.width == fw and f.height == fh and f.startStop:IsShown() and not f.microGPH:IsShown(), 'full window as before')
+    assert(sizes.vertical ~= sizes.horizontal and sizes.horizontal ~= sizes.micro, 'three different sizes')
+    -- Right-click: one step back.
+    f.collapse.scripts.OnClick(f.collapse, 'RightButton'); assert(HUD.View() == 'micro')
+    f.collapse.scripts.OnClick(f.collapse, 'RightButton'); assert(HUD.View() == 'horizontal')
     local r = ns.Session.GetReport()
-    assert(ns.Session.Current().id == id and r.kills == kills and r.elapsed >= elapsed, 'same session, nothing reset')
-    -- The vertical layout comes back exactly as it was.
-    HUD:SetCollapsedLayout('vertical'); HUD:SetCollapsed(true); HUD:Refresh()
-    assert(f.width == vw and f.height == vh and f.brand:IsShown() and f.vtotal:IsShown() and not f.microGPH:IsShown())
-    -- Collapse button tooltip names Micro.
-    HUD:SetCollapsed(false); HUD:SetCollapsedLayout('micro')
-    GameTooltip.lines = nil; f.collapse.scripts.OnEnter(f.collapse)
-    assert(table.concat(GameTooltip.lines or {}, ' '):find('GP/H, session time and Reset', 1, true))
+    assert(ns.Session.Current().id == id and r.kills == kills, 'same session, nothing reset')
+    -- Tooltip: where you are, where a click and a right-click go.
+    GameTooltip.text, GameTooltip.lines = nil, nil; f.collapse.scripts.OnEnter(f.collapse)
+    local tip = table.concat(GameTooltip.lines or {}, ' ')
+    assert(GameTooltip.text == 'Horizontal' and tip:find('Click: Micro.', 1, true) and tip:find('Right-click: Vertical.', 1, true), tostring(GameTooltip.text) .. ' ' .. tip)
+    f.collapse.scripts.OnLeave(f.collapse)
+    -- Options: Horizontal and Vertical left out; at least one layout stays.
+    assert(HUD:SetCycleOn('horizontal', false) and HUD:SetCycleOn('vertical', false))
+    assert(not HUD:SetCycleOn('micro', false) and HUD.CycleOn('micro'), 'the last one stays')
+    assert(NgcFarmDB.hud.cycle.horizontal == false and NgcFarmDB.hud.cycle.vertical == false)
+    f.collapse.scripts.OnClick(f.collapse, 'LeftButton'); assert(HUD.View() == 'micro', 'from a left-out layout to the next one in')
+    f.collapse.scripts.OnClick(f.collapse, 'LeftButton'); assert(HUD.View() == 'full')
+    f.collapse.scripts.OnClick(f.collapse, 'LeftButton'); assert(HUD.View() == 'micro', 'only Micro left: Full <-> Micro')
+    HUD:SetCycleOn('horizontal', true); HUD:SetCycleOn('vertical', true)
+    assert(NgcFarmDB.hud.cycle == nil, 'all in: nothing saved')
+    reload()
+    f = ns.SessionHUD.frame; HUD = ns.SessionHUD; HUD:Refresh()
+    assert(HUD.View() == 'micro', 'the view survives /reload')
 end)
 
 test('Micro: GP/H is Session.GoldPerHour (gold and silver), the time is the session clock; values never resize it', function()

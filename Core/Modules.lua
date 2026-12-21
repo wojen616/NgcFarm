@@ -40,10 +40,24 @@ local API = type(_G.NgcFarmAPI) == 'table' and _G.NgcFarmAPI or {}
 _G.NgcFarmAPI = API
 API.VERSION = 3
 
+-- 3.12: the short name a module is shown by everywhere (sidebar, menu, Options): its shortcut
+-- label, else X-NgcFarm-Name from its TOC, else its registered name ("Buff", not "NgcFarm Buff").
+function M.Label(m)
+    if type(m) ~= 'table' then return '' end
+    local function str(v) return type(v) == 'string' and v ~= '' and v or nil end
+    local sc = type(m.shortcut) == 'table' and m.shortcut or {}
+    if not M.scanned then pcall(M.Scan) end
+    local e = M.installed and M.installed[m.id] or {}
+    return str(sc.label) or e.label or str(m.name) or tostring(m.id)
+end
 function M.List()
     local out = {}
     for _, m in ipairs(M.list) do out[#out + 1] = m end
-    table.sort(out, function(a, b) return a.name < b.name end)
+    table.sort(out, function(a, b)
+        local x, y = M.Label(a):lower(), M.Label(b):lower()
+        if x ~= y then return x < y end
+        return tostring(a.id) < tostring(b.id)
+    end)
     return out
 end
 function M.Get(id) return M.byId[id] end

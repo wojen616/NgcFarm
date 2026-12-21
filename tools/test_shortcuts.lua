@@ -347,15 +347,15 @@ local function horizontal(f) HUD:SetCollapsed(true); HUD:SetCollapsedLayout('hor
 local function ty(line) return -line.point[3] end
 local function mouseDownAnywhere(m) if m.events.GLOBAL_MOUSE_DOWN then m.scripts.OnEvent(m, 'GLOBAL_MOUSE_DOWN', 'LeftButton') end end
 
-test('header: the NgcFarm icon at the right of the title row (vertical), the first header button elsewhere; no drag', function()
+test('header: the NgcFarm icon is the first header button in every layout (3.12); no drag', function()
     install('mailer'); install('destroyer'); install('finances')
     local f = vertical(open())
     local b = f.menu
     assert(b and b:IsShown() and b.icon.texture == HUD.MENU_ICON and HUD.MENU_ICON:find('NgcFarm\\Media\\icon', 1, true), 'NgcFarm icon')
     assert(b.width == HUD.MENU_SIZE and b.height == HUD.MENU_SIZE, 'small button')
-    assert(b.point[1] == 'TOPRIGHT' and b.point[2] == -6 and b.point[3] == -7, 'right end of the title row')
-    assert(f.brand.width == f.width - 20 - HUD.MENU_ROOM, 'the title stops before the button: ' .. tostring(f.brand.width))
-    assert(-f.rec.point[3] >= 7 + HUD.MENU_SIZE, 'the other header buttons stay in their own row')
+    assert(b.point[1] == 'RIGHT' and b.point[2] == f.rec and b.point[4] == -HUD.MENU_OFFSET, 'vertical: first of the header buttons, in their row')
+    assert(f.brand.width == f.width - HUD.BRAND_X - 10, 'the title takes its row after the arrow: ' .. tostring(f.brand.width))
+    assert(-f.rec.point[3] >= 7 + HUD.MENU_SIZE, 'the header buttons have their own row')
     assert(b.scripts.OnDragStart == nil and b.scripts.OnDragStop == nil, 'a click never starts moving the window')
     click(b); assert(not f.dragging and not f.moving)
     click(b)
@@ -415,7 +415,7 @@ test('menu: only modules that are available; disabled or missing addons leave no
     click(f.menu)
     for _, id in ipairs({'farms', 'mailer'}) do HUD:SetShortcutShown(id, false) end
     assert(not f.menu:IsShown(), 'nothing to show: no button')
-    vertical(f); assert(f.brand.width == f.width - 20, 'the title takes the whole row')
+    vertical(f); assert(f.brand.width == f.width - HUD.BRAND_X - 10, 'the title takes its row after the arrow')
     click(f.menu); assert(not (menu() and menu():IsShown()), 'a hidden button opens nothing')
     HUD:SetShortcutShown('mailer', true); assert(f.menu:IsShown())
 end)
@@ -610,6 +610,16 @@ test('font sizes and window scale: icons grow with the font; scale changes no la
 end)
 
 local failed = 0
+test('3.12: modules are listed by their short name (Buff, not NgcFarm Buff) and sorted by it', function()
+    MODULES.buff = {addon = 'NgcFarm_Buff', name = 'NgcFarm Buff', label = 'Buff', action = 'Open buff options', icon = 'Interface\\AddOns\\NgcFarm_Buff\\Media\\buff'}
+    install('mailer'); install('buff'); install('destroyer')
+    local M = ns.Modules
+    local names = {}
+    for _, m in ipairs(M.List()) do names[#names + 1] = M.Label(m) end
+    assert(table.concat(names, ',') == 'Buff,Destroyer,Mailer', table.concat(names, ','))
+    MODULES.buff = nil
+end)
+
 for _, name in ipairs(order) do
     fresh({}, {})
     serial = 0

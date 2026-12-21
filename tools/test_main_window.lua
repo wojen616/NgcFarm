@@ -1475,6 +1475,23 @@ test('3.1 mob rows: a portrait per mob (its own NPC id), name beside it, no [cop
 end)
 
 local failed = 0
+test('3.12: Settings pages scroll inside the area above the footer; switching pages starts at the top', function()
+    assert(loadchunk(read('UI.lua'), '@UI.lua'))('NgcFarm', ns)
+    ns.UI:Toggle()
+    local panel = ns.UI.panel
+    panel.tabs.options.scripts.OnClick()
+    local scroll, canvas = panel.optionScroll, panel.optionCanvas
+    assert(scroll and canvas and scroll.child == canvas, 'a scroll frame')
+    ns.UI:ShowOptionsPage('session')
+    local page = panel.optionPages.session
+    assert(page:GetParent() == canvas, 'the page is inside the scroll frame')
+    assert(canvas.height == page.contentHeight + 8, 'scroll child as tall as the page: ' .. tostring(canvas.height))
+    local top = 30 + 76 + ns.UI.OPTIONS_TOP
+    assert(top + scroll.height <= 768, 'the view ends above the footer rule: ' .. (top + scroll.height))
+    ns.UI:ShowOptionsPage('prices')
+    assert(canvas.height == panel.optionPages.prices.contentHeight + 8)
+end)
+
 for _, name in ipairs(order) do
     fresh()
     local ok, err = pcall(tests[name])
