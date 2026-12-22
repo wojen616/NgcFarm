@@ -1016,7 +1016,7 @@ local function micro(f)
     return f
 end
 local function px(o) return o.point[2] end
-local MICRO_HIDDEN = {'brand', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'vgph', 'vtotal', 'vkills',
+local MICRO_HIDDEN = {'brand', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'bar', 'vgph', 'vtotal', 'vkills',
     'ttl', 'xp', 'context', 'state', 'watch', 'startStop', 'stop', 'reset', 'farm1', 'farm2'}
 
 test('Micro: one line - arrow, GP/H, session time, R; everything else hidden; saved over /reload', function()

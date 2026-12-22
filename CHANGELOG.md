@@ -1,5 +1,10 @@
 # NgcFarm changelog
 
+## 3.13.0 — Module menu button in Micro (2026-12-22)
+- **Micro: the module menu button** (the small NgcFarm icon) on the right, first of the buttons,
+  as in every layout: `[arrow]  GP/H …  1:23:45  [icon] [R] [X]`. It opens the same menu. No
+  icon to show (all hidden in Options): no button and no room kept.
+
 ## 3.12.2 — Clearer settings texts (2026-12-21)
 - **Settings**: shorter, clearer descriptions and tooltips (prices, map, nameplates, session window,
   while you farm); *Show XP/h* and *Total only* got tooltips; *Show time to level when collapsed* is

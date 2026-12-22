@@ -735,7 +735,7 @@ function HUD:PaintMenuButton()
     local b = f and f.menu
     if not b then return end
     local any = #HUD.VisibleShortcuts() > 0
-    if any and not HUD.Micro() then b:Show() else b:Hide() end
+    if any then b:Show() else b:Hide() end
     local open = self.menu and self.menu:IsShown()
     if open or b.hovered then try(b, 'SetBackdropBorderColor', .85, .63, .42, 1)
     else try(b, 'SetBackdropBorderColor', .27, .27, .29, 1) end
@@ -1061,7 +1061,7 @@ HUD.V_GAP = 5               -- between the value rows
 -- the session hover card; the whole line drags the window; the small grip scales it.
 HUD.MICRO_GPH_LABEL = '|cffd9a06bGP/H|r '
 HUD.MICRO_PAD, HUD.MICRO_GAP, HUD.MICRO_RIGHT, HUD.MICRO_BUTTON = 6, 10, 12, 18
-HUD.MICRO_HIDDEN = {'brand', 'head', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'menu', 'bar', 'ttl', 'ttlHit',
+HUD.MICRO_HIDDEN = {'brand', 'head', 'main', 'eye', 'rec', 'resume', 'passiveReset', 'bar', 'ttl', 'ttlHit',
     'vgph', 'vtotal', 'vkills', 'killsHit'}
 function HUD.Micro() return HUD.Collapsed() and HUD.CollapsedLayout() == 'micro' end
 -- Gold and silver from 1 g (no copper), gold only from 1,000 g (as CompactMoney), the usual form below 1 g.
@@ -1089,7 +1089,6 @@ function HUD:LayoutMicro()
             o:Hide()
         end
     end
-    if self.menu and self.menu:IsShown() then self:CloseMenu() end
     local b = HUD.MICRO_BUTTON
     local size = math.max(s.microGPH, s.microTime)
     local h = math.max(b, size) + 10
@@ -1103,14 +1102,23 @@ function HUD:LayoutMicro()
     x = x + gphW + HUD.MICRO_GAP
     try(f.microTime, 'ClearAllPoints'); f.microTime:SetPoint('TOPLEFT', x, tt); f.microTime:SetWidth(timeW); f.microTime:Show()
     x = x + timeW + HUD.MICRO_GAP
-    try(f.microReset, 'ClearAllPoints'); f.microReset:SetPoint('TOPLEFT', x, bt); f.microReset:SetSize(b, b); f.microReset:Show()
     local resetX = x
+    -- 3.13: the module menu button (the NgcFarm icon) first of the buttons on the right, as in every
+    -- layout: menu, R, X. No icon to show: no button and no room kept.
+    if f.menu then
+        self:PaintMenuButton()
+        if f.menu:IsShown() then
+            try(f.menu, 'ClearAllPoints'); f.menu:SetPoint('TOPLEFT', x, -math.floor((h - HUD.MENU_SIZE) / 2 + .5))
+            x = x + HUD.MENU_SIZE + 3
+        end
+    end
+    try(f.microReset, 'ClearAllPoints'); f.microReset:SetPoint('TOPLEFT', x, bt); f.microReset:SetSize(b, b); f.microReset:Show()
     -- 3.12: X (hide the window, as everywhere) right of R.
     x = x + b + 3
     try(f.close, 'ClearAllPoints'); f.close:SetPoint('TOPLEFT', x, bt); f.close:SetSize(20, b); f.close:Show()
     local width = x + 20 + HUD.MICRO_RIGHT
     -- The hover card over GP/H and the time (dragging there moves the window too). 3.12.1: it ends
-    -- before R - it covered R and X in 3.12.0, so a click on R never reached the button.
+    -- before the buttons - it covered R and X in 3.12.0, so a click on R never reached the button.
     try(f.barHit, 'ClearAllPoints'); f.barHit:SetPoint('TOPLEFT', gphX - 4, -3)
     f.barHit:SetSize(resetX - HUD.MICRO_GAP + 4 - (gphX - 4), h - 6); f.barHit:Show()
     f:SetSize(width, h)

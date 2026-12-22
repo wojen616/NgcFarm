@@ -620,6 +620,29 @@ test('3.12: modules are listed by their short name (Buff, not NgcFarm Buff) and 
     MODULES.buff = nil
 end)
 
+test('3.13: Micro has the module menu button on the right: menu, R, X; it opens the menu; none without icons', function()
+    install('mailer'); install('destroyer')
+    local f = open()
+    HUD:SetCollapsedLayout('micro'); HUD:SetCollapsed(true); HUD:Refresh()
+    local b = f.menu
+    assert(b:IsShown() and b.point[1] == 'TOPLEFT', 'shown in Micro')
+    local mx = b.point[2]
+    assert(f.microTime.point[2] + f.microTimeWidth <= mx and mx + HUD.MENU_SIZE < f.microReset.point[2] and f.microReset.point[2] < f.close.point[2], 'menu, R, X after the time')
+    assert(f.barHit.point[2] + f.barHit.width < mx, 'the hover area ends before the menu button')
+    assert(f.close.point[2] + 20 <= f.width - HUD.GRIP_COLLAPSED[1] - 1, 'inside the window')
+    local w = f.width
+    local m = openMenu(f)
+    assert(m and m:IsShown() and ids() == 'farms,destroyer,mailer', 'the same menu: ' .. ids())
+    click(f.menu)
+    for _, id in ipairs({'farms', 'mailer', 'destroyer'}) do HUD:SetShortcutShown(id, false) end
+    assert(not f.menu:IsShown() and f.width == w - HUD.MENU_SIZE - 3, 'no icons: no button and no room kept')
+    HUD:SetShortcutShown('mailer', true)
+    assert(f.menu:IsShown() and f.width == w)
+    -- Back to the full window: the menu button in the header row again, hanging on Rec.
+    HUD:SetCollapsed(false); HUD:Refresh()
+    assert(f.menu.point[1] == 'RIGHT' and f.menu.point[2] == f.rec, 'full window: first of the header buttons')
+end)
+
 for _, name in ipairs(order) do
     fresh({}, {})
     serial = 0

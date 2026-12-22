@@ -48,7 +48,7 @@ There is one kind of farm, with one or many mobs. Skinning and cloth are ordinar
   Micro -> Full; right-click goes back. Settings -> Session -> *Arrow cycles through* leaves layouts out.
   The other header buttons are the same everywhere: module menu, R, eye, Rec, main window, X.
 - **Micro**: one small line: the arrow, **GP/H** (the same number; gold and silver, `—` for the
-  first minute), the session time, **R** (Reset: a passive session asks first) and **X**.
+  first minute), the session time, the **module menu** button, **R** (Reset: a passive session asks first) and **X**.
   Hover GP/H or the time for the hover card; drag the line to move it; the grip scales it.
 - **Module menu**: the small NgcFarm icon in the header (right end of the title row in the vertical
   panel, first header button elsewhere) opens a grid of up to 4 icons per row: **Farms** (the farm
